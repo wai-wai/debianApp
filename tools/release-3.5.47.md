@@ -1,0 +1,21 @@
+# 3.5.47 回收站批量恢复与永久删除 · 发版记录
+
+- **版本**：`versionCode 339` / `3.5.47`
+- **APK**：`build-3547\app\outputs\apk\debug\app-debug.apk`
+  - 大小：191,009,350 B
+  - sha256：`2764ddfa9d9abc663d513b120586bff3f6dd829c531b4fb18851ecd2a266e07b`
+- **分卷**：`artifacts/apk-parts-3.5.47/`
+  - `apk-manifest.json`：662 B，sha256 `81e98f0862a22d4c92736923c46bc13b63ced855ec66d8fc4613904a7065ec45`
+  - `apk.part0`：83,886,080 B，sha256 `c01e2d91568a9c8276a44b3a290cb4c15d174b56dba1d09054b853d530c61ce3`
+  - `apk.part1`：83,886,080 B，sha256 `6bef51ed961f11ef38ae1807e9e228051dc2a06b21e0d19e0967e051a6509f96`
+  - `apk.part2`：23,237,190 B，sha256 `837fbda7cdcb1c8f3c9621aa7820d35f2ae74c08807bb062167bacaf66f0d2fe`
+- **构建**：`JAVA_HOME=D:\android\jdk17`、`ANDROID_HOME=D:\android\sdk`，`.\gradlew.bat clean assembleDebug -I artifacts\_build3547.gradle --offline --console=plain`，`BUILD SUCCESSFUL in 23s`（修正批量接口空白行处理后最终 clean 构建）。
+- **五号机真机验证**：`2020ba9a`（vivo V1921A Android 10，IP 192.168.0.5）安装成功（lastUpdateTime 2026-12-21 20:36:46），启动后 `/api/status` 返回 `vivo V1921A · Debian 环境 3.5.47 (339)`、`httpsAvailable=true`、`httpsPort=8446`。
+- **端到端验证**：`_test47.py`（HTTPS 8446 Basic Auth + HTTP 8086 入口）81 项断言全部通过：回收站复选框/全选/批量按钮与 JS；HTTP 8086 回收站页面；未认证 401；空选与纯空白 400；非法 id 404；同名冲突 409 原子拒绝不部分恢复、回收站仍 3 项；删除冲突文件后 4 项，批量恢复含重复 id 与空行仅恢复 3 项、横幅与内容完整、仅剩冲突槽位；批量永久删除混入非法 id 404 不误删，正常批量删除 3 项（含重复 id）横幅正确、回收站清空；清理后根目录恢复 3 项、回收站（0）。
+- **截图**：`artifacts/3.5.47/trash-batch-select.png`（1000x525，全选 3 项后显示「恢复选中项」「永久删除选中项」按钮）、`artifacts/3.5.47/trash-batch-restored.png`（1000x470，批量恢复 2 项后的横幅与剩余 1 项）。
+- **Gitee Release**：`v3.5.47`，Release id `1490333`，标题「v3.5.47 回收站批量恢复与永久删除」，tag `v3.5.47`。
+  - 附件：`apk-manifest.json`（`4271098`）、`apk.part0`（`4271104`）、`apk.part1`（`4271106`）、`apk.part2`（`4271108`）。
+  - 删除旧版 v3.5.45 的 4 个 APK 附件（`4269811`/`4269818`/`4269825`/`4269826`），仓库保留最近两版 APK（v3.5.46 / v3.5.47）；v3.5.45 part0 匿名下载已 404。
+  - 匿名下载 4 个附件均 HTTP 200，大小与 sha256 与本地一致；Release 页面 HTTP 200。
+- **文档回填**：README 顶部 P163 + 末尾 3.5.47 小节与两张截图；`tools/roadmap-remaining.md` 第 17 项已完成；`dist/app-update.json` 更新为 3.5.47 / 339；提交 `artifacts/_build3547.gradle`、`artifacts/_split.py`、截图与文档。
+- **设备说明**：本轮仅五号机安装验证；三号机 `d803a8e7` 数字密码锁屏保持旧版本，FRD-AL10 设备与四号机/ WiFi 机按约定晚上统一回归；frp 调研规划按用户要求暂不执行。
