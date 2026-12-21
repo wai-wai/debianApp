@@ -691,7 +691,7 @@ public final class LanPortal {
         }
         sb.append("<div class=\"foot\">服务列表每次刷新实时探测（只列本机 127.0.0.1 在监听的端口）。<br>")
                 .append("下方可直接启动 / 停止 / 重启手机上已登记的服务；电脑操作与手机 App 使用同一套启停逻辑。")
-                .append("每张服务卡片可点「查看日志」看最后 300 行或下载日志尾部（512 KB）；")
+                .append("每张服务卡片可点「查看日志」看最后 300 行或下载日志尾部（512 KB），支持关键字筛选、错误/警告高亮与自动刷新；")
                 .append("如服务本身有登录密码，请在手机 App 对应服务详情页查看；共享代理地址填到电脑系统代理或浏览器代理。</div>")
                 .append("<script>function svcSubmit(f,ask){if(ask&&!confirm(ask))return false;var b=f.querySelector('button');if(b){b.disabled=true;b.textContent='处理中…';}return true;}</script>")
                 .append("</div></body></html>");
@@ -840,11 +840,15 @@ public final class LanPortal {
             return;
         }
         String text = raw.length == 0 ? "" : new String(raw, StandardCharsets.UTF_8);
+        String kw = q.get("q");
+        kw = kw == null ? "" : kw.trim();
+        if (kw.length() > 80) kw = kw.substring(0, 80);
+        boolean auto = "1".equals(q.get("auto"));
         String pill = up ? "运行中" : (held ? "手动暂停" : "已停止");
         String pillCls = up ? "on" : (held ? "hold" : "off");
         String now = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(new Date());
         String shownPath = "/tmp/agentos-svc-" + sp + ".log";
-        StringBuilder sb = new StringBuilder(8192);
+        StringBuilder sb = new StringBuilder(12288);
         sb.append("<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">")
                 .append("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">")
                 .append("<title>服务日志 · ").append(esc(name)).append(" · Debian 环境</title><style>")
@@ -858,42 +862,120 @@ public final class LanPortal {
                 .append(".toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:16px 0 10px}")
                 .append(".btn{display:inline-block;border-radius:9px;padding:8px 13px;font-size:13px;text-decoration:none;background:#fff;color:#1b2330;border:1px solid #d5dcea}")
                 .append(".btn.primary{background:#2456d6;color:#fff;border-color:#2456d6}.btn.ghost{background:transparent}")
+                .append(".btn.on{background:#e7f7ed;color:#16733c;border-color:#9ed9b5;font-weight:600}")
+                .append(".search{display:flex;gap:6px;flex-wrap:wrap;align-items:center}")
+                .append(".search input[type=text]{border:1px solid #d5dcea;border-radius:9px;padding:8px 10px;font-size:13px;min-width:200px;background:#fff;color:#1b2330}")
                 .append(".meta{color:#657086;font-size:12.5px;margin:8px 0}")
+                .append(".cnt{display:inline-block;border-radius:999px;padding:1px 7px;font-size:11.5px;font-weight:600;margin-left:4px}")
+                .append(".cnt.err{background:#fdeaea;color:#b53535}.cnt.warn{background:#fff4df;color:#9a6200}.cnt.match{background:#e8efff;color:#2456d6}")
                 .append(".empty{background:#fff;border:1px dashed #cfd7e6;border-radius:14px;padding:18px;color:#657086;font-size:13px;line-height:1.7}")
                 .append(".log{background:#0f172a;color:#dbe4f3;padding:14px 16px;border-radius:14px;overflow:auto;white-space:pre-wrap;word-break:break-all;font:12.5px/1.6 ui-monospace,Consolas,\"SFMono-Regular\",monospace;max-height:70vh;margin:8px 0 0}")
+                .append(".log .ll{display:block;min-height:1.6em}.log .ll.e{color:#ff9b9b}.log .ll.w{color:#f6c177}")
+                .append(".log mark{background:#fde047;color:#111;border-radius:3px;padding:0 2px}")
                 .append(".foot{margin-top:18px;color:#8791a5;font-size:12px;line-height:1.7}")
                 .append("</style></head><body><div class=\"wrap\"><div class=\"hero\"><h1>服务日志 · ")
                 .append(esc(name)).append("<span class=\"pill ").append(pillCls).append("\">").append(pill).append("</span></h1>")
                 .append("<p>端口 ").append(esc(sp)).append(" · 手机内日志路径 ").append(esc(shownPath))
                 .append(" · 刷新于 ").append(now).append("</p></div>");
-        sb.append("<div class=\"toolbar\"><a class=\"btn primary\" href=\"/services/log?port=").append(attr(urlEnc(sp)))
-                .append("\">刷新日志</a><a class=\"btn\" href=\"/services/log?port=").append(attr(urlEnc(sp)))
-                .append("&amp;download=1\">下载日志（尾部 512 KB）</a><a class=\"btn ghost\" href=\"/\">← 返回内网服务台</a></div>");
+        sb.append("<div class=\"toolbar\"><a class=\"btn primary\" href=\"").append(attr(logUrl(sp, kw, auto, false)))
+                .append("\">刷新日志</a><a class=\"btn").append(auto ? " on" : "").append("\" href=\"")
+                .append(attr(logUrl(sp, kw, !auto, false))).append("\">")
+                .append(auto ? "自动刷新：开（3 秒）" : "自动刷新：关").append("</a>")
+                .append("<a class=\"btn\" href=\"").append(attr(logUrl(sp, "", false, true)))
+                .append("\">下载日志（尾部 512 KB）</a><a class=\"btn ghost\" href=\"/\">← 返回内网服务台</a>")
+                .append("<form class=\"search\" method=\"get\" action=\"/services/log\"><input type=\"hidden\" name=\"port\" value=\"")
+                .append(attr(sp)).append("\">");
+        if (auto) sb.append("<input type=\"hidden\" name=\"auto\" value=\"1\">");
+        sb.append("<input type=\"text\" name=\"q\" value=\"").append(attr(kw))
+                .append("\" placeholder=\"筛选关键字（如 error）\" maxlength=\"80\"><button class=\"btn\" type=\"submit\">筛选</button></form>");
+        if (!kw.isEmpty()) {
+            sb.append("<a class=\"btn ghost\" href=\"").append(attr(logUrl(sp, "", auto, false))).append("\">清除筛选</a>");
+        }
+        sb.append("</div>");
         if (!exists) {
             sb.append("<div class=\"empty\">还没有日志文件 ").append(esc(shownPath))
                     .append("。<br>这个服务可能从未启动过；在手机上启动后再点「刷新日志」。</div>");
         } else if (text.isEmpty()) {
             sb.append("<div class=\"empty\">日志还是空的（服务刚启动还没输出，或日志被清空）。<br>稍后点「刷新日志」，或回手机 App 服务详情页看跟随日志。</div>");
         } else {
-            String[] lines = text.split("\n", -1);
-            String display = text;
-            if (lines.length > MAX_LOG_LINES) {
-                StringBuilder tail = new StringBuilder();
-                for (int i = lines.length - MAX_LOG_LINES; i < lines.length; i++) {
-                    if (tail.length() > 0) tail.append('\n');
-                    tail.append(lines[i]);
-                }
-                display = "（仅显示最后 " + MAX_LOG_LINES + " 行，完整尾部 512 KB 请点「下载日志」）\n" + tail;
+            String[] all = text.split("\n", -1);
+            int startLine = Math.max(0, all.length - MAX_LOG_LINES);
+            int totalShown = all.length - startLine;
+            String kwL = kw.toLowerCase(Locale.ROOT);
+            int errCount = 0, warnCount = 0, matchCount = 0;
+            StringBuilder linesHtml = new StringBuilder();
+            for (int i = startLine; i < all.length; i++) {
+                String ln = all[i];
+                if (ln.endsWith("\r")) ln = ln.substring(0, ln.length() - 1);
+                int lv = logLevel(ln);
+                if (lv == 2) errCount++;
+                else if (lv == 1) warnCount++;
+                if (!kw.isEmpty() && !ln.toLowerCase(Locale.ROOT).contains(kwL)) continue;
+                matchCount++;
+                linesHtml.append("<span class=\"ll").append(lv == 2 ? " e" : (lv == 1 ? " w" : "")).append("\">")
+                        .append(ln.isEmpty() ? "&nbsp;" : highlightLine(ln, kw)).append("</span>");
             }
             sb.append("<div class=\"meta\">日志文件 ").append(esc(humanSize(log.length())))
-                    .append(" · 显示尾部 ").append(Math.min(lines.length, MAX_LOG_LINES)).append(" 行 · 只读</div>")
-                    .append("<pre class=\"log\">").append(esc(display)).append("</pre>");
+                    .append(" · 显示尾部 ").append(totalShown).append(" 行 · 只读");
+            if (errCount > 0) sb.append("<span class=\"cnt err\">错误/异常 ").append(errCount).append("</span>");
+            if (warnCount > 0) sb.append("<span class=\"cnt warn\">警告 ").append(warnCount).append("</span>");
+            if (!kw.isEmpty()) sb.append("<span class=\"cnt match\">匹配「").append(esc(kw)).append("」").append(matchCount).append(" 行</span>");
+            if (auto) sb.append("<span class=\"cnt match\">自动刷新 3 秒</span>");
+            sb.append("</div>");
+            if (!kw.isEmpty() && matchCount == 0) {
+                sb.append("<div class=\"empty\">最后 ").append(totalShown).append(" 行里没有包含「").append(esc(kw))
+                        .append("」的日志。<br>可以换个关键字，或点「清除筛选」查看全部；下载日志可拿完整尾部 512 KB。</div>");
+            } else {
+                sb.append("<pre class=\"log\">").append(linesHtml).append("</pre>");
+            }
         }
-        sb.append("<div class=\"foot\">电脑端只读展示服务日志尾部；日志不会自动刷新，点「刷新日志」取最新内容。")
+        sb.append("<div class=\"foot\">电脑端只读展示服务日志尾部；可输入关键字筛选并高亮错误/警告行，开启「自动刷新」后每 3 秒更新并保留筛选与滚动位置。")
                 .append("下载得到的是最后 512 KB 原始日志。清理或跟随日志请在手机 App 的服务详情页操作。</div>")
-                .append("</div></body></html>");
+                .append("</div>");
+        if (auto) {
+            sb.append("<script>(function(){try{var y=sessionStorage.getItem('agentosLogScroll');if(y){window.scrollTo(0,parseInt(y)||0);}}catch(e){}")
+                    .append("setTimeout(function(){try{sessionStorage.setItem('agentosLogScroll',String(window.scrollY));}catch(e){}location.reload();},3000);})();</script>");
+        }
+        sb.append("</body></html>");
         byte[] page = sb.toString().getBytes(StandardCharsets.UTF_8);
         send(out, 200, "OK", "text/html; charset=utf-8", "HEAD".equals(method) ? new byte[0] : page, "");
+    }
+
+    private static String logUrl(String sp, String kw, boolean auto, boolean download) {
+        StringBuilder u = new StringBuilder("/services/log?port=").append(urlEnc(sp));
+        if (download) {
+            u.append("&download=1");
+        } else {
+            if (kw != null && !kw.isEmpty()) u.append("&q=").append(urlEnc(kw));
+            if (auto) u.append("&auto=1");
+        }
+        return u.toString();
+    }
+
+    private static int logLevel(String line) {
+        String l = line.toLowerCase(Locale.ROOT);
+        if (l.contains("error") || l.contains("fatal") || l.contains("panic") || l.contains("exception")
+                || l.contains("[e]") || l.contains("failed") || l.contains("失败")) return 2;
+        if (l.contains("warn") || l.contains("[w]") || l.contains("警告")) return 1;
+        return 0;
+    }
+
+    private static String highlightLine(String line, String kw) {
+        if (kw == null || kw.isEmpty()) return esc(line);
+        StringBuilder r = new StringBuilder(line.length() + 32);
+        int n = line.length(), k = kw.length(), from = 0, i = 0;
+        while (i <= n - k) {
+            if (line.regionMatches(true, i, kw, 0, k)) {
+                r.append(esc(line.substring(from, i))).append("<mark>")
+                        .append(esc(line.substring(i, i + k))).append("</mark>");
+                i += k;
+                from = i;
+            } else {
+                i++;
+            }
+        }
+        r.append(esc(line.substring(from)));
+        return r.toString();
     }
 
     private static byte[] readTail(java.io.File f, int max) {
