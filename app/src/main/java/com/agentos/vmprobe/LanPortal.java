@@ -501,6 +501,10 @@ public final class LanPortal {
                 handleRenameBatch(in, out, h, hd);
                 return;
             }
+            if ("POST".equals(method) && "/files/unzip".equals(path)) {
+                handleUnzip(in, out, h, hd);
+                return;
+            }
             if (("GET".equals(method) || "HEAD".equals(method)) && "/files/trash".equals(path)) {
                 handleTrashPage(out, h, method, query);
                 return;
@@ -1995,6 +1999,229 @@ public final class LanPortal {
         sendRedirect(out, dirUrl(dirRel) + "?renamed=1&n=" + targets.size());
     }
 
+    /** 3.5.51：勾选当前目录 .zip 文件解压到同名文件夹（防越界、防炸弹、同名冲突拒绝、失败回滚） */
+    private static final int MAX_UNZIP_ENTRIES = 2000;
+    private static final long MAX_UNZIP_BYTES = 512L * 1024 * 1024;
+
+    private static void handleUnzip(InputStream in, OutputStream out, Host h,
+                                    Map<String, String> hd) throws IOException {
+        java.io.File root = shareRoot(h);
+        if (root == null) {
+            sendText(out, 500, "Internal Error", "共享目录不可用");
+            return;
+        }
+        Map<String, String> form = readForm(in, hd, 64 * 1024);
+        String dirRel = cleanRel(form.get("dir"));
+        if (isTrashRel(dirRel)) {
+            sendText(out, 403, "Forbidden", "路径不允许");
+            return;
+        }
+        java.io.File baseDir = safeResolve(root, dirRel);
+        if (baseDir == null) {
+            sendText(out, 403, "Forbidden", "路径不允许");
+            return;
+        }
+        if (!baseDir.isDirectory()) {
+            sendText(out, 404, "Not Found", "当前目录不存在");
+            return;
+        }
+        String item = cleanRel(form.get("path"));
+        if (item.isEmpty()) {
+            sendText(out, 400, "Bad Request", "请选择要解压的压缩包");
+            return;
+        }
+        if (isTrashRel(item)) {
+            sendText(out, 403, "Forbidden", "路径不允许");
+            return;
+        }
+        java.io.File zf = safeResolve(root, item);
+        if (zf == null) {
+            sendText(out, 403, "Forbidden", "路径不允许");
+            return;
+        }
+        if (!zf.exists()) {
+            sendText(out, 404, "Not Found", "压缩包不存在：" + item);
+            return;
+        }
+        String baseCanon = baseDir.getCanonicalPath();
+        java.io.File par = zf.getParentFile();
+        String parCanon = par == null ? "" : par.getCanonicalPath();
+        if (!parCanon.equals(baseCanon)) {
+            sendText(out, 403, "Forbidden", "只能解压当前目录内的压缩包");
+            return;
+        }
+        if (!zf.isFile()) {
+            sendText(out, 400, "Bad Request", "只能解压 .zip 压缩包");
+            return;
+        }
+        String zipName = zf.getName();
+        if (zipName.length() <= 4 || !zipName.toLowerCase(Locale.ROOT).endsWith(".zip")) {
+            sendText(out, 400, "Bad Request", "只能解压 .zip 压缩包");
+            return;
+        }
+        String baseName = zipName.substring(0, zipName.length() - 4);
+        if (baseName.isEmpty() || baseName.startsWith(".") || TRASH_DIR.equals(baseName)
+                || !validAffix(baseName) || baseName.length() > 120) {
+            sendText(out, 400, "Bad Request", "压缩包名称不合法，无法生成解压文件夹");
+            return;
+        }
+        java.io.File target = new java.io.File(baseDir, baseName);
+        if (target.exists()) {
+            sendText(out, 409, "Conflict", "当前目录已存在同名文件夹或文件，无法解压：" + baseName);
+            return;
+        }
+        java.util.zip.ZipFile zip;
+        try {
+            zip = new java.util.zip.ZipFile(zf);
+        } catch (IOException e) {
+            String em = e.getMessage() == null ? "" : e.getMessage().toLowerCase(Locale.ROOT);
+            if (em.contains("duplicate")) {
+                sendText(out, 400, "Bad Request", "压缩包内存在重复条目：" + zipName);
+            } else {
+                sendText(out, 400, "Bad Request", "无法读取压缩包（文件损坏或不是有效的 ZIP）：" + zipName);
+            }
+            return;
+        }
+        int fileCount = 0;
+        boolean ok = false;
+        String failMsg = null;
+        int failCode = 500;
+        try {
+            LinkedHashMap<String, Boolean> entries = new LinkedHashMap<>();
+            int totalEntries = 0;
+            long declared = 0;
+            java.util.Enumeration<? extends java.util.zip.ZipEntry> en = zip.entries();
+            while (en.hasMoreElements()) {
+                java.util.zip.ZipEntry ze = en.nextElement();
+                if (++totalEntries > MAX_UNZIP_ENTRIES) {
+                    sendText(out, 413, "Payload Too Large", "压缩包条目超过 " + MAX_UNZIP_ENTRIES + " 个，无法解压");
+                    return;
+                }
+                String rawName = ze.getName();
+                boolean isDir = ze.isDirectory() || (rawName != null && (rawName.endsWith("/") || rawName.endsWith("\\")));
+                String norm = zipSafeName(rawName);
+                if (norm == null) {
+                    sendText(out, 400, "Bad Request", "压缩包包含不安全或非法路径：" + rawName);
+                    return;
+                }
+                if (norm.isEmpty()) {
+                    if (isDir) continue;
+                    sendText(out, 400, "Bad Request", "压缩包包含无效条目：" + rawName);
+                    return;
+                }
+                if (entries.containsKey(norm)) {
+                    sendText(out, 400, "Bad Request", "压缩包内存在重复条目：" + norm);
+                    return;
+                }
+                entries.put(norm, isDir);
+                if (ze.getSize() > 0) {
+                    declared += ze.getSize();
+                    if (declared > MAX_UNZIP_BYTES) {
+                        sendText(out, 413, "Payload Too Large", "解压后总大小超过 512 MB，无法解压");
+                        return;
+                    }
+                }
+            }
+            if (entries.isEmpty()) {
+                sendText(out, 400, "Bad Request", "压缩包是空的，没有可解压的内容");
+                return;
+            }
+            for (String k : entries.keySet()) {
+                int slash = k.lastIndexOf('/');
+                while (slash > 0) {
+                    String anc = k.substring(0, slash);
+                    Boolean ancDir = entries.get(anc);
+                    if (ancDir != null && !ancDir) {
+                        sendText(out, 400, "Bad Request", "压缩包内条目路径冲突：" + k);
+                        return;
+                    }
+                    slash = anc.lastIndexOf('/');
+                }
+            }
+            String targetCanon = target.getCanonicalPath();
+            if (!target.mkdirs()) {
+                failMsg = "无法创建解压文件夹：" + baseName;
+            } else {
+                long total = 0;
+                en = zip.entries();
+                while (en.hasMoreElements()) {
+                    java.util.zip.ZipEntry ze = en.nextElement();
+                    String rawName = ze.getName();
+                    boolean isDir = ze.isDirectory() || (rawName != null && (rawName.endsWith("/") || rawName.endsWith("\\")));
+                    String norm = zipSafeName(rawName);
+                    if (norm == null || norm.isEmpty()) {
+                        if (isDir) continue;
+                        throw new IOException("bad entry");
+                    }
+                    java.io.File dest = new java.io.File(target, norm);
+                    String dc = dest.getCanonicalPath();
+                    if (!dc.equals(targetCanon) && !dc.startsWith(targetCanon + java.io.File.separator)) {
+                        throw new IOException("unsafe path");
+                    }
+                    if (isDir) {
+                        if (!dest.isDirectory() && !dest.mkdirs()) throw new IOException("mkdir failed");
+                        continue;
+                    }
+                    java.io.File parent = dest.getParentFile();
+                    if (parent != null && !parent.isDirectory() && !parent.mkdirs()) throw new IOException("mkdir failed");
+                    if (dest.exists()) throw new IOException("target exists");
+                    byte[] buf = new byte[8192];
+                    try (InputStream zin = zip.getInputStream(ze); OutputStream fos = new java.io.FileOutputStream(dest)) {
+                        int n;
+                        while ((n = zin.read(buf)) > 0) {
+                            total += n;
+                            if (total > MAX_UNZIP_BYTES) {
+                                failCode = 413;
+                                throw new ZipLimitException("解压后总大小超过 512 MB，无法解压");
+                            }
+                            fos.write(buf, 0, n);
+                        }
+                    }
+                    if (ze.getTime() > 0) dest.setLastModified(ze.getTime());
+                    fileCount++;
+                }
+                ok = true;
+            }
+        } catch (ZipLimitException e) {
+            failMsg = e.getMessage();
+            failCode = 413;
+        } catch (Exception e) {
+            failMsg = "解压失败，已回滚，请检查压缩包是否损坏或加密";
+            failCode = 500;
+        } finally {
+            try { zip.close(); } catch (IOException ignored) {}
+        }
+        if (!ok) {
+            deleteRec(target);
+            sendText(out, failCode, failCode == 413 ? "Payload Too Large" : "Internal Error",
+                    failMsg == null ? "解压失败，已回滚" : failMsg);
+            return;
+        }
+        sendRedirect(out, dirUrl(dirRel) + "?unzipped=1&n=" + fileCount + "&folder=" + urlEnc(baseName));
+    }
+
+    /** 3.5.51：规整压缩包条目路径；含绝对路径 / .. / 盘符 / 控制字符时返回 null 拒绝 */
+    private static String zipSafeName(String raw) {
+        if (raw == null) return null;
+        if (raw.indexOf('\0') >= 0) return null;
+        String s = raw.replace('\\', '/');
+        if (s.startsWith("/")) return null;
+        StringBuilder b = new StringBuilder();
+        for (String seg : s.split("/")) {
+            if (seg.isEmpty() || ".".equals(seg)) continue;
+            if ("..".equals(seg)) return null;
+            if (seg.length() > 255) return null;
+            for (int i = 0; i < seg.length(); i++) {
+                char c = seg.charAt(i);
+                if (c < 0x20 || c == 0x7f) return null;
+            }
+            if (seg.indexOf(':') >= 0) return null;
+            if (b.length() > 0) b.append('/');
+            b.append(seg);
+        }
+        return b.toString();
+    }
+
     private static boolean validAffix(String s) {
         if (s == null || s.isEmpty()) return true;
         for (int i = 0; i < s.length(); i++) {
@@ -2200,7 +2427,7 @@ public final class LanPortal {
                 .append("select{padding:8px 8px;border:1px solid #d5dcea;border-radius:9px;font-size:13px;background:#fff;max-width:220px;outline:none}")
                 .append("button{background:#19934f;color:#fff;border:0;border-radius:9px;padding:9px 16px;font-size:14px;cursor:pointer}")
                 .append("button.dir{background:#2456d6;padding:8px 12px;font-size:13px}button.move{background:#2456d6;padding:8px 12px;font-size:13px}button.copy{background:#19934f;padding:8px 12px;font-size:13px}button.renameb{background:#657086;padding:8px 12px;font-size:13px}input[type=text].rn{width:86px;padding:7px 8px}button.danger{background:#d64545;padding:6px 10px;font-size:12.5px}button.batchdel{background:#d64545;padding:8px 12px;font-size:13px}")
-                .append("button.rename{background:#657086;padding:6px 10px;font-size:12.5px;margin-right:6px}.mini{display:inline-block;background:#eef3ff;color:#2456d6;border-radius:8px;padding:6px 10px;font-size:12.5px;margin-right:6px}")
+                .append("button.rename{background:#657086;padding:6px 10px;font-size:12.5px;margin-right:6px}button.unzip{background:#0f7b8a;padding:6px 10px;font-size:12.5px;margin-right:6px}.mini{display:inline-block;background:#eef3ff;color:#2456d6;border-radius:8px;padding:6px 10px;font-size:12.5px;margin-right:6px}")
                 .append(".thumb{width:44px;height:44px;object-fit:cover;border-radius:8px;border:1px solid #e3e8f2;vertical-align:middle;margin-right:8px;background:#fff}")
                 .append(".banner{background:#e9f8ef;border:1px solid #bfe3cc;color:#166534;border-radius:12px;padding:11px 14px;margin-top:12px;font-size:14px;line-height:1.5}")
                 .append(".banner.warn{background:#fff8e6;border-color:#f1d58a;color:#7a5600}")
@@ -2246,6 +2473,13 @@ public final class LanPortal {
             if (rn != null && rn.matches("[0-9]+") && rn.length() <= 3 && Integer.parseInt(rn) >= 1 && Integer.parseInt(rn) <= 200) {
                 sb.append("<div class=\"banner\">✓ 已批量重命名 ").append(rn).append(" 项</div>");
             }
+        }
+        if ("1".equals(q.get("unzipped"))) {
+            String un = q.get("n");
+            String uf = q.get("folder") == null ? "" : q.get("folder").trim();
+            if (uf.length() > 120) uf = uf.substring(0, 120);
+            String nLabel = (un != null && un.matches("[0-9]+") && un.length() <= 4 && Integer.parseInt(un) <= MAX_UNZIP_ENTRIES) ? un : "0";
+            sb.append("<div class=\"banner\">✓ 已解压 ").append(nLabel).append(" 个文件到文件夹「").append(esc(uf)).append("」</div>");
         }
         sb.append("<div class=\"card up\"><form id=\"upForm\" method=\"post\" action=\"").append(attr(uploadAction))
                 .append("\" enctype=\"multipart/form-data\" style=\"display:flex;gap:10px;flex-wrap:wrap;align-items:center;width:100%\"")
@@ -2349,6 +2583,14 @@ public final class LanPortal {
                 if (!k.isDirectory()) {
                     sb.append("<a class=\"mini\" href=\"/files/edit?path=").append(attr(urlEnc(itemRel))).append("\">编辑</a>");
                     sb.append("<a class=\"mini\" href=\"/files/download?path=").append(attr(urlEnc(itemRel))).append("\">下载</a>");
+                    if (name.toLowerCase(java.util.Locale.ROOT).endsWith(".zip") && name.length() > 4) {
+                        String folderName = name.substring(0, name.length() - 4);
+                        sb.append("<form class=\"inline\" method=\"post\" action=\"/files/unzip\" onsubmit=\"return confirm('确定解压 ")
+                                .append(esc(jsStr(name))).append(" 到同名文件夹「").append(esc(jsStr(folderName))).append("」？')\">")
+                                .append("<input type=\"hidden\" name=\"dir\" value=\"").append(attr(cleanRel)).append("\">")
+                                .append("<input type=\"hidden\" name=\"path\" value=\"").append(attr(itemRel)).append("\">")
+                                .append("<button class=\"unzip\" type=\"submit\">解压</button></form>");
+                    }
                 } else {
                     sb.append("<a class=\"mini\" href=\"/files/download?path=").append(attr(urlEnc(itemRel))).append("\">打包 ZIP</a>");
                 }
@@ -2408,7 +2650,7 @@ public final class LanPortal {
                 .append("<button class=\"dir\" type=\"submit\">新建文本文件</button></form>")
                 .append("<a class=\"mini\" href=\"/files/trash\">🗑 回收站（").append(trashN).append("）</a>")
                 .append("<span class=\"muted\">删除会先移入回收站，可恢复或永久删除</span></div></div>")
-                .append("<div class=\"muted\" style=\"margin-top:14px\">支持按名称搜索当前目录、按名称 / 大小 / 修改时间升序或降序排序；删除的文件 / 文件夹会先移入回收站，可随时恢复或永久删除；可新建文本文件（未写后缀自动补 .txt）并直接进入在线编辑；支持一次选择多个文件批量上传；可勾选多个文件 / 文件夹后点「打包下载选中项（ZIP）」一次下载，也可点「批量移入回收站」一次移入回收站（可恢复），或勾选后选择目标目录点「移动到…」跨目录整理文件 / 文件夹，或点「复制到…」在目标目录生成副本（两种操作的目标同名冲突都会整批拒绝、不会覆盖，复制失败自动回滚）；也可填写前缀/后缀后点「批量重命名」给选中项统一加前缀或后缀（后缀加在完整文件名末尾，同名冲突整批拒绝）；也可点单行「下载」/「打包 ZIP」或「打包下载当前目录」整体压缩（单次上限 512 MB / 5000 个条目，最多选 200 项）；图片（png / jpg / jpeg / gif / webp / bmp）会显示缩略图并可点「预览」看大图；上传/下载/编辑/管理都需要手机 App 里显示的账号 agentos 与随机密码；文本文件可在线编辑，保存直接覆盖原文件。</div>")
+                .append("<div class=\"muted\" style=\"margin-top:14px\">支持按名称搜索当前目录、按名称 / 大小 / 修改时间升序或降序排序；删除的文件 / 文件夹会先移入回收站，可随时恢复或永久删除；可新建文本文件（未写后缀自动补 .txt）并直接进入在线编辑；支持一次选择多个文件批量上传；可勾选多个文件 / 文件夹后点「打包下载选中项（ZIP）」一次下载，也可点「批量移入回收站」一次移入回收站（可恢复），或勾选后选择目标目录点「移动到…」跨目录整理文件 / 文件夹，或点「复制到…」在目标目录生成副本（两种操作的目标同名冲突都会整批拒绝、不会覆盖，复制失败自动回滚）；也可填写前缀/后缀后点「批量重命名」给选中项统一加前缀或后缀（后缀加在完整文件名末尾，同名冲突整批拒绝）；.zip 文件行内会显示「解压」，可解压到当前目录下的同名文件夹（防越界路径、同名冲突 409 不覆盖、失败自动回滚，上限 2000 个条目 / 512 MB）；也可点单行「下载」/「打包 ZIP」或「打包下载当前目录」整体压缩（单次上限 512 MB / 5000 个条目，最多选 200 项）；图片（png / jpg / jpeg / gif / webp / bmp）会显示缩略图并可点「预览」看大图；上传/下载/编辑/管理都需要手机 App 里显示的账号 agentos 与随机密码；文本文件可在线编辑，保存直接覆盖原文件。</div>")
                 .append("<iframe name=\"zipFrame\" style=\"display:none\"></iframe>")
                 .append("<script>function upInfo(){var i=document.getElementById('upFile');var f=i&&i.files?i.files:[];var s=0;for(var k=0;k<f.length;k++)s+=f[k].size;var el=document.getElementById('pickInfo');if(!el)return;if(!f.length){el.textContent='可一次选多个文件 · 单文件上限 32 MB · 整批上限 64 MB';return;}el.textContent='已选 '+f.length+' 个文件 · '+(s>=1048576?(s/1048576).toFixed(1)+' MB':(s/1024).toFixed(0)+' KB');}")
                 .append("function toggleAll(c){var a=document.querySelectorAll('input[name=ck]');for(var i=0;i<a.length;i++)a[i].checked=c.checked;}")
