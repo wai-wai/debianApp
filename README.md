@@ -12,6 +12,7 @@
 
 | 阶段 | 状态 | 说明 |
 | --- | --- | --- |
+| P155 内网服务台日志总览卡片直接启动/重启服务（`3.5.39`） | ✅ 完成 | 日志总览每张卡片新增「重启服务」/「启动服务」按钮，复用启停通道并带 `back=logs` 返回总览对应卡片与结果横幅；未运行卡片黄框并汇总「已停止 N」；五号机真机与电脑端重启/启动实测通过 |
 | P154 内网服务台服务日志总览（`3.5.38`） | ✅ 完成 | 新增只读 `/services/logs` 日志总览：一屏汇总全部已登记服务的日志大小、更新时间、错误/异常与警告计数、最近一行，并直达查看/下载日志；错误卡片红框标识；首页新增「查看日志总览 →」入口；五号机真机与电脑端验证通过 |
 | P153 内网服务台日志筛选高亮与自动刷新（`3.5.37`） | ✅ 完成 | 日志页新增关键字筛选、命中高亮与匹配计数、错误/警告行高亮与计数、3 秒自动刷新开关（保留筛选与滚动位置）；下载仍返回最后 512 KB 原始日志；五号机真机与电脑端验证通过 |
 | P152 内网服务台电脑端服务日志查看与下载（`3.5.36`） | ✅ 完成 | `LanPortal` 新增只读 `/services/log?port=<端口>`（最后 300 行）与 `?download=1`（最后 512 KB），首页每张服务控制卡新增「查看日志」；仅允许已登记端口对应 `/tmp/agentos-svc-<port>.log`，Basic Auth 保护；五号机真机与电脑端验证通过 |
@@ -7264,3 +7265,15 @@ rootfs.tar.gz 148MB 超 Gitee 单附件 100MB 上限，改「分卷 + manifest�
 ![3.5.38 内网服务台服务日志总览：17 个已登记服务的日志大小、最后更新时间、错误/异常与警告计数、最近一行，红框标出有错误的卡片](artifacts/3.5.38/logs-overview.png)
 
 ![3.5.38 首页服务控制标题行右侧新增「查看日志总览 →」入口](artifacts/3.5.38/home-logs-link.png)
+#### 3.5.39 内网服务台日志总览卡片直接启动 / 重启服务
+
+1. **3.5.39-A 总览卡片服务控制**（`LanPortal.java`）：每张日志总览卡片新增 `<form method="post" action="/services/control">`，携带 `port`、`action` 与 `back=logs`；运行中提供服务显示蓝色「重启服务」，未运行（含手动暂停）显示绿色「启动服务」。复用 `handleServiceControl` 与 `h.controlService`，沿用 Basic Auth 保护与 25 秒回调等待；按钮提交后禁用并显示「处理中…」。
+2. **3.5.39-B 回到总览与结果反馈**（`LanPortal.java`）：`handleServiceControl` 读取可选字段 `back`，为 `logs` 时 303 重定向到 `/services/logs?msg=<结果>#svc-<端口>`，否则保持原首页跳转；`handleServiceLogs` 读取 `msg` 在工具栏下方显示绿色结果横幅。卡片新增 `id="svc-<端口>"`；未运行卡片黄框淡黄底（`.stopcard`，错误红框优先），meta 增加「已停止 N」胶囊；hero 副标题更新为「可在卡片上直接启动 / 重启服务」，hint 与页脚同步说明。`versionCode 331` / `versionName 3.5.39`。
+3. **3.5.39-C 真机与电脑端验证**：五号机 `2020ba9a`（vivo V1921A Android 10，IP 192.168.0.5）安装 3.5.39 / 331，`/api/status` 返回 3.5.39 (331)、`httpsAvailable=true`。电脑端 HTTPS 8446：`/services/logs` 200（18,459 字节），17 张卡片中 9 个「重启服务」、8 个「启动服务」、17 个 `back=logs` 表单、2 张黄框停止卡、11 张红框错误卡、meta 含「已停止 8」。实测 POST `port=3000&action=restart&back=logs` → 303 回 `/services/logs?msg=...#svc-3000` 并显示「Gitea 私有 Git 已重启」横幅；POST `port=8080&action=start&back=logs` → 303 并显示「FileBrowser 文件管理 已启动」横幅；非法 action 400、未登记端口 404、未认证 401、HEAD 200、HTTP 8086 总览 200。本轮五号机验证；三号机仍为数字密码锁屏保持 3.5.27 / 319 未装，四号机离线、WiFi 机跳过，其余手机晚上统一回归，frp 保持暂停。
+4. **发版**：Gitee Release `v3.5.39`（id `1487445`，标题「v3.5.39 日志总览卡片直接启动与重启服务」）已上传 `apk-manifest.json`（`4260564`）/ `apk.part0`（`4260568`）/ `apk.part1`（`4260571`）/ `apk.part2`（`4260572`）；上传前删除旧版 v3.5.37 的 4 个 APK 附件（`4260184`/`4260190`/`4260194`/`4260196`），仓库保留最近两版 APK（v3.5.38 / v3.5.39）；匿名下载 4 个附件均 HTTP 200，大小与 sha256 一致；`dist/app-update.json` 更新为 3.5.39 / 331；`artifacts/_split.py` 指向 `build-3539` / `apk-parts-3.5.39` / 3.5.39 / 331；路线图第 9 项已完成。详见 `tools/plan-3.5.39-lanportal-logs-actions.md` 与 `tools/release-3.5.39.md`。
+
+**版本**：`versionCode 331` / `3.5.39`，APK 190,992,966 B（sha256 `6df9c6f3c0d9bca9bba93f49c0562efec59720cc9317039c5ce43358647398ca`，五号机已装最终版 + 分卷上传的同一份；其余手机晚上统一回归）。
+
+![3.5.39 日志总览每张卡片新增「重启服务」/「启动服务」，未运行卡片黄框并汇总「已停止 2」，顶部显示操作结果横幅](artifacts/3.5.39/logs-actions.png)
+
+![3.5.39 日志总览顶部特写：FileBrowser 已启动结果横幅与 Gitea 重启/启动按钮](artifacts/3.5.39/logs-banner-action.png)
