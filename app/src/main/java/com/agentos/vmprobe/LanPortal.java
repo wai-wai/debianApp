@@ -485,6 +485,22 @@ public final class LanPortal {
                 handleDownloadBatch(in, out, h, hd);
                 return;
             }
+            if (("GET".equals(method) || "HEAD".equals(method)) && "/files/trash".equals(path)) {
+                handleTrashPage(out, h, method, query);
+                return;
+            }
+            if ("POST".equals(method) && "/files/trash/restore".equals(path)) {
+                handleTrashRestore(in, out, h, hd);
+                return;
+            }
+            if ("POST".equals(method) && "/files/trash/delete".equals(path)) {
+                handleTrashDeleteForever(in, out, h, hd);
+                return;
+            }
+            if ("POST".equals(method) && "/files/trash/empty".equals(path)) {
+                handleTrashEmpty(in, out, h, hd);
+                return;
+            }
             if (("GET".equals(method) || "HEAD".equals(method))
                     && ("/files".equals(path) || path.startsWith("/files/"))) {
                 handleFiles(out, h, method, path, query);
@@ -1256,6 +1272,10 @@ public final class LanPortal {
             sendRedirect(out, "/files/");
             return;
         }
+        if (isTrashRel(rel)) {
+            sendRedirect(out, "/files/trash");
+            return;
+        }
         java.io.File f = safeResolve(root, rel);
         if (f == null) {
             sendText(out, 403, "Forbidden", "路径不允许");
@@ -1298,6 +1318,10 @@ public final class LanPortal {
             return;
         }
         String rel = cleanRel(q.get("path"));
+        if (isTrashRel(rel)) {
+            sendText(out, 404, "Not Found", "文件或文件夹不存在");
+            return;
+        }
         java.io.File f = safeResolve(root, rel);
         if (f == null) {
             sendText(out, 403, "Forbidden", "路径不允许");
@@ -1395,6 +1419,10 @@ public final class LanPortal {
         for (String line : raw.split("\n")) {
             String item = cleanRel(line);
             if (item.isEmpty()) continue;
+            if (isTrashRel(item)) {
+                sendText(out, 403, "Forbidden", "路径不允许");
+                return;
+            }
             java.io.File f = safeResolve(root, item);
             if (f == null) {
                 sendText(out, 403, "Forbidden", "路径不允许");
@@ -1606,6 +1634,12 @@ public final class LanPortal {
         if (skipped != null && !skipped.trim().isEmpty()) {
             sb.append("<div class=\"banner warn\">以下文件未上传：").append(esc(skipped.trim())).append("</div>");
         }
+        if ("1".equals(q.get("trash"))) {
+            sb.append("<div class=\"banner\">✓ 已移入回收站，可恢复或永久删除 · <a href=\"/files/trash\">打开回收站</a></div>");
+        }
+        if ("1".equals(q.get("restored"))) {
+            sb.append("<div class=\"banner\">✓ 已从回收站恢复到原路径</div>");
+        }
         sb.append("<div class=\"card up\"><form id=\"upForm\" method=\"post\" action=\"").append(attr(uploadAction))
                 .append("\" enctype=\"multipart/form-data\" style=\"display:flex;gap:10px;flex-wrap:wrap;align-items:center;width:100%\"")
                 .append(" onsubmit=\"var b=this.querySelector('button');if(b){b.disabled=true;b.textContent='上传中…';}return true;\">")
@@ -1640,7 +1674,10 @@ public final class LanPortal {
         }
         java.io.File[] kids = dir.listFiles();
         List<java.io.File> all = new ArrayList<>();
-        if (kids != null) for (java.io.File k : kids) all.add(k);
+        if (kids != null) for (java.io.File k : kids) {
+            if (TRASH_DIR.equals(k.getName())) continue;
+            all.add(k);
+        }
         int totalCount = all.size();
         if (!kw.isEmpty()) {
             String lkw = kw.toLowerCase(java.util.Locale.ROOT);
@@ -1714,11 +1751,12 @@ public final class LanPortal {
                         .append("<input type=\"hidden\" name=\"name\" value=\"\">")
                         .append("<button class=\"rename\" type=\"submit\">重命名</button></form>")
                         .append("<form class=\"inline\" method=\"post\" action=\"/files/delete\" onsubmit=\"return confirm('确定删除 ")
-                        .append(esc(jsStr(name))).append(" ？").append(k.isDirectory() ? "文件夹会连同里面内容一起删除。" : "删除后不可恢复。").append("')\">")
+                        .append(esc(jsStr(name))).append(" ？").append(k.isDirectory() ? "文件夹会连同里面内容一起移入回收站，可恢复。" : "将移入回收站，可恢复。").append("')\">")
                         .append("<input type=\"hidden\" name=\"path\" value=\"").append(attr(itemRel)).append("\">")
                         .append("<button class=\"danger\" type=\"submit\">删除</button></form></td></tr>");
             }
         }
+        int trashN = trashSlots(trashRoot(root)).size();
         sb.append("</table>")
                 .append("<div class=\"tools\"><form class=\"inline\" id=\"zipForm\" method=\"post\" action=\"/files/download-batch\" target=\"zipFrame\" onsubmit=\"return submitZip()\">")
                 .append("<input type=\"hidden\" name=\"dir\" value=\"").append(attr(cleanRel)).append("\">")
@@ -1730,8 +1768,9 @@ public final class LanPortal {
                 .append("<input type=\"hidden\" name=\"dir\" value=\"").append(attr(cleanRel)).append("\">")
                 .append("<input type=\"text\" name=\"name\" placeholder=\"新文件夹名\" maxlength=\"80\" required>")
                 .append("<button class=\"dir\" type=\"submit\">新建文件夹</button></form>")
-                .append("<span class=\"muted\">删除文件夹会连同里面的内容一起删除</span></div></div>")
-                .append("<div class=\"muted\" style=\"margin-top:14px\">支持按名称搜索当前目录、按名称 / 大小 / 修改时间升序或降序排序；支持一次选择多个文件批量上传；可勾选多个文件 / 文件夹后点「打包下载选中项（ZIP）」一次下载，也可点单行「下载」/「打包 ZIP」或「打包下载当前目录」整体压缩（单次上限 512 MB / 5000 个条目，最多选 200 项）；图片（png / jpg / jpeg / gif / webp / bmp）会显示缩略图并可点「预览」看大图；上传/下载/编辑/管理都需要手机 App 里显示的账号 agentos 与随机密码；文本文件可在线编辑，保存直接覆盖原文件。</div>")
+                .append("<a class=\"mini\" href=\"/files/trash\">🗑 回收站（").append(trashN).append("）</a>")
+                .append("<span class=\"muted\">删除会先移入回收站，可恢复或永久删除</span></div></div>")
+                .append("<div class=\"muted\" style=\"margin-top:14px\">支持按名称搜索当前目录、按名称 / 大小 / 修改时间升序或降序排序；删除的文件 / 文件夹会先移入回收站，可随时恢复或永久删除；支持一次选择多个文件批量上传；可勾选多个文件 / 文件夹后点「打包下载选中项（ZIP）」一次下载，也可点单行「下载」/「打包 ZIP」或「打包下载当前目录」整体压缩（单次上限 512 MB / 5000 个条目，最多选 200 项）；图片（png / jpg / jpeg / gif / webp / bmp）会显示缩略图并可点「预览」看大图；上传/下载/编辑/管理都需要手机 App 里显示的账号 agentos 与随机密码；文本文件可在线编辑，保存直接覆盖原文件。</div>")
                 .append("<iframe name=\"zipFrame\" style=\"display:none\"></iframe>")
                 .append("<script>function upInfo(){var i=document.getElementById('upFile');var f=i&&i.files?i.files:[];var s=0;for(var k=0;k<f.length;k++)s+=f[k].size;var el=document.getElementById('pickInfo');if(!el)return;if(!f.length){el.textContent='可一次选多个文件 · 单文件上限 32 MB · 整批上限 64 MB';return;}el.textContent='已选 '+f.length+' 个文件 · '+(s>=1048576?(s/1048576).toFixed(1)+' MB':(s/1024).toFixed(0)+' KB');}")
                 .append("function toggleAll(c){var a=document.querySelectorAll('input[name=ck]');for(var i=0;i<a.length;i++)a[i].checked=c.checked;}")
@@ -1827,6 +1866,10 @@ public final class LanPortal {
             return;
         }
         String name = sanitizeName(raw);
+        if (TRASH_DIR.equals(name)) {
+            sendText(out, 403, "Forbidden", "该名称为系统保留目录");
+            return;
+        }
         java.io.File dst = safeResolve(parent, name);
         if (dst == null) {
             sendText(out, 403, "Forbidden", "文件夹名不允许");
@@ -1855,6 +1898,10 @@ public final class LanPortal {
             sendText(out, 403, "Forbidden", "不能删除共享根目录");
             return;
         }
+        if (isTrashRel(rel)) {
+            sendText(out, 403, "Forbidden", "不能通过删除接口操作回收站");
+            return;
+        }
         java.io.File f = safeResolve(root, rel);
         if (f == null) {
             sendText(out, 403, "Forbidden", "路径不允许");
@@ -1864,22 +1911,239 @@ public final class LanPortal {
             sendText(out, 404, "Not Found", "文件不存在");
             return;
         }
-        boolean ok;
-        boolean symlink = false;
-        try {
-            symlink = java.nio.file.Files.isSymbolicLink(f.toPath());
-        } catch (Throwable ignored) {}
-        if (f.isDirectory() && !symlink) {
-            ok = deleteRec(f);
-        } else {
-            ok = f.delete();
+        // 3.5.44：删除改为移入共享根目录下的隐藏回收站，可恢复或永久删除
+        java.io.File tRoot = trashRoot(root);
+        if (!tRoot.isDirectory() && !tRoot.mkdirs()) {
+            sendText(out, 500, "Internal Error", "无法创建回收站");
+            return;
         }
-        if (!ok) {
-            sendText(out, 500, "Internal Error", "删除失败，请重试");
+        java.io.File slot;
+        long now = System.currentTimeMillis();
+        do {
+            slot = new java.io.File(tRoot, now + "-" + Long.toHexString(System.nanoTime() & 0xffffffffL));
+        } while (slot.exists());
+        if (!slot.mkdirs()) {
+            sendText(out, 500, "Internal Error", "无法创建回收站条目");
+            return;
+        }
+        java.io.File moved = new java.io.File(slot, "item");
+        if (!f.renameTo(moved)) {
+            slot.delete();
+            sendText(out, 500, "Internal Error", "移入回收站失败，请重试");
+            return;
+        }
+        try {
+            java.nio.file.Files.write(new java.io.File(slot, "meta.txt").toPath(), rel.getBytes(StandardCharsets.UTF_8));
+        } catch (Throwable e) {
+            moved.renameTo(f);
+            slot.delete();
+            sendText(out, 500, "Internal Error", "移入回收站失败，请重试");
             return;
         }
         int slash = rel.lastIndexOf('/');
-        sendRedirect(out, dirUrl(slash > 0 ? rel.substring(0, slash) : ""));
+        sendRedirect(out, dirUrl(slash > 0 ? rel.substring(0, slash) : "") + "?trash=1");
+    }
+
+    /** 3.5.44：共享文件夹回收站（删除移入、恢复、永久删除、清空） */
+    private static final String TRASH_DIR = ".agentos-trash";
+
+    private static boolean isTrashRel(String rel) {
+        String c = cleanRel(rel);
+        return c.equals(TRASH_DIR) || c.startsWith(TRASH_DIR + "/");
+    }
+
+    private static java.io.File trashRoot(java.io.File shareRoot) {
+        return new java.io.File(shareRoot, TRASH_DIR);
+    }
+
+    private static java.util.List<java.io.File> trashSlots(java.io.File tRoot) {
+        java.util.List<java.io.File> slots = new ArrayList<>();
+        java.io.File[] kids = tRoot.listFiles();
+        if (kids != null) {
+            for (java.io.File k : kids) {
+                if (k.isDirectory() && k.getName().matches("[0-9]+-[0-9a-f]+")
+                        && new java.io.File(k, "item").exists() && new java.io.File(k, "meta.txt").isFile()) {
+                    slots.add(k);
+                }
+            }
+        }
+        slots.sort((a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+        return slots;
+    }
+
+    private static String trashMeta(java.io.File slot) {
+        try {
+            byte[] b = java.nio.file.Files.readAllBytes(new java.io.File(slot, "meta.txt").toPath());
+            return cleanRel(new String(b, StandardCharsets.UTF_8));
+        } catch (Throwable e) {
+            return "";
+        }
+    }
+
+    private static String trashSlotId(String raw) {
+        if (raw == null) return null;
+        String id = raw.trim();
+        return id.matches("[0-9]+-[0-9a-f]+") ? id : null;
+    }
+
+    private static void handleTrashPage(OutputStream out, Host h, String method, String query) throws IOException {
+        java.io.File root = shareRoot(h);
+        if (root == null) {
+            sendText(out, 500, "Internal Error", "共享目录不可用");
+            return;
+        }
+        byte[] page = trashHtml(root, query).getBytes(StandardCharsets.UTF_8);
+        send(out, 200, "OK", "text/html; charset=utf-8", "HEAD".equals(method) ? new byte[0] : page, "");
+    }
+
+    private static String trashHtml(java.io.File root, String query) {
+        Map<String, String> q = parseUrlEncoded(query);
+        String msg = q.get("msg") == null ? "" : q.get("msg").trim();
+        if (msg.length() > 200) msg = msg.substring(0, 200);
+        java.io.File tRoot = trashRoot(root);
+        java.util.List<java.io.File> slots = trashSlots(tRoot);
+        java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.CHINA);
+        StringBuilder sb = new StringBuilder(4096);
+        sb.append("<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">")
+                .append("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">")
+                .append("<title>回收站 · 共享文件夹</title><style>")
+                .append("body{margin:0;background:#f3f5f9;color:#1b2330;font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",\"PingFang SC\",\"Microsoft YaHei\",sans-serif}")
+                .append(".wrap{max-width:880px;margin:0 auto;padding:24px 16px 40px}a{color:#2456d6;text-decoration:none}")
+                .append(".card{background:#fff;border:1px solid #e3e8f2;border-radius:14px;padding:16px;margin-top:14px}")
+                .append("table{width:100%;border-collapse:collapse}td{padding:10px 6px;border-bottom:1px solid #eef1f7;font-size:14px;vertical-align:middle}")
+                .append("td.sz{text-align:right;color:#657086;white-space:nowrap;font-size:12.5px}td.act{text-align:right;white-space:nowrap;width:1%}")
+                .append("tr.hdr td{font-size:12px;color:#8791a5;font-weight:600;padding-top:4px;padding-bottom:6px}")
+                .append(".banner{background:#e9f8ef;border:1px solid #bfe3cc;color:#166534;border-radius:12px;padding:11px 14px;margin-top:12px;font-size:14px;line-height:1.5}")
+                .append(".muted{color:#657086;font-size:12.5px;line-height:1.6}h1{font-size:20px;margin:0 0 4px}")
+                .append("form.inline{display:inline-flex;gap:6px;align-items:center;margin:0}")
+                .append("button{background:#19934f;color:#fff;border:0;border-radius:9px;padding:8px 12px;font-size:13px;cursor:pointer}")
+                .append("button.gray{background:#657086}button.danger{background:#d64545}.mini{display:inline-block;background:#eef3ff;color:#2456d6;border-radius:8px;padding:7px 11px;font-size:12.5px}")
+                .append(".top{display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between}")
+                .append("@media(max-width:560px){.wrap{padding:14px 8px 28px}.card{padding:10px}tr{display:flex;flex-wrap:wrap;align-items:center;border-bottom:1px solid #eef1f7;padding:8px 0}td{display:block;border:0;padding:3px 4px;font-size:13px}tr.hdr{display:none}td.path{flex:0 0 100%;font-weight:600;word-break:break-word}td.sz{text-align:left;padding-left:4px}td.act{width:auto;text-align:left;padding-left:4px;margin-left:auto}button{padding:6px 9px;font-size:12px}.mini{padding:6px 9px;font-size:12px}}")
+                .append("</style></head><body><div class=\"wrap\">")
+                .append("<h1>🗑 回收站</h1><div class=\"muted\">删除的文件和文件夹会先移到这里，可随时恢复或永久删除 · 手机内路径 /root/share/")
+                .append(esc(TRASH_DIR)).append(" · <a href=\"/files/\">← 返回共享文件夹</a></div>");
+        if (!msg.isEmpty()) {
+            sb.append("<div class=\"banner\">").append(esc(msg)).append("</div>");
+        }
+        if (slots.isEmpty()) {
+            sb.append("<div class=\"card\"><div class=\"muted\">回收站是空的。在共享文件夹里点击「删除」后，文件会先进入这里，不会立即丢失。</div></div>");
+        } else {
+            sb.append("<div class=\"card\"><div class=\"top\"><div><b>共 ").append(slots.size())
+                    .append(" 项</b><div class=\"muted\">恢复会把文件放回原路径；若原位置已有同名项会拒绝恢复，请先处理冲突。</div></div>")
+                    .append("<form class=\"inline\" method=\"post\" action=\"/files/trash/empty\" onsubmit=\"return confirm('确定永久删除回收站里的全部 ").append(slots.size()).append(" 项？此操作不可恢复。')\">")
+                    .append("<button class=\"danger\" type=\"submit\">清空回收站</button></form></div></div>");
+            sb.append("<div class=\"card\"><table><tr class=\"hdr\"><td>原路径</td><td class=\"sz\">类型 / 大小</td><td class=\"sz\">删除时间</td><td class=\"act\">操作</td></tr>");
+            for (java.io.File slot : slots) {
+                String rel = trashMeta(slot);
+                if (rel.isEmpty()) rel = "（原路径丢失）";
+                java.io.File item = new java.io.File(slot, "item");
+                String sizeLabel = item.isDirectory() ? "文件夹" : humanSize(item.length());
+                sb.append("<tr><td class=\"path\">📄 ").append(esc(rel)).append("</td><td class=\"sz\">").append(sizeLabel)
+                        .append("</td><td class=\"sz\">").append(fmt.format(new java.util.Date(slot.lastModified()))).append("</td><td class=\"act\">")
+                        .append("<form class=\"inline\" method=\"post\" action=\"/files/trash/restore\">")
+                        .append("<input type=\"hidden\" name=\"id\" value=\"").append(attr(slot.getName())).append("\">")
+                        .append("<button type=\"submit\">恢复</button></form> ")
+                        .append("<form class=\"inline\" method=\"post\" action=\"/files/trash/delete\" onsubmit=\"return confirm('确定永久删除 ")
+                        .append(esc(jsStr(rel))).append(" ？删除后不可恢复。')\">")
+                        .append("<input type=\"hidden\" name=\"id\" value=\"").append(attr(slot.getName())).append("\">")
+                        .append("<button class=\"danger\" type=\"submit\">永久删除</button></form></td></tr>");
+            }
+            sb.append("</table></div>");
+        }
+        sb.append("<div class=\"muted\" style=\"margin-top:14px\">删除会先把文件 / 文件夹移动到 <code>").append(esc(TRASH_DIR))
+                .append("</code> 回收站目录；恢复时按原相对路径放回，原目录不存在会自动创建；永久删除或清空回收站不可恢复。</div>")
+                .append("</div></body></html>");
+        return sb.toString();
+    }
+
+    private static java.io.File trashSlotFor(java.io.File root, String rawId) throws IOException {
+        String id = trashSlotId(rawId);
+        if (id == null) return null;
+        java.io.File tRoot = trashRoot(root);
+        java.io.File slot = new java.io.File(tRoot, id);
+        String tc = tRoot.getCanonicalPath() + java.io.File.separator;
+        String sc = slot.getCanonicalPath();
+        if (!sc.startsWith(tc) || !slot.isDirectory()) return null;
+        return slot;
+    }
+
+    private static void handleTrashRestore(InputStream in, OutputStream out, Host h, Map<String, String> hd) throws IOException {
+        java.io.File root = shareRoot(h);
+        if (root == null) {
+            sendText(out, 500, "Internal Error", "共享目录不可用");
+            return;
+        }
+        Map<String, String> form = readForm(in, hd);
+        java.io.File slot = trashSlotFor(root, form.get("id"));
+        if (slot == null) {
+            sendText(out, 404, "Not Found", "回收站条目不存在");
+            return;
+        }
+        String rel = trashMeta(slot);
+        java.io.File item = new java.io.File(slot, "item");
+        if (rel.isEmpty() || !item.exists()) {
+            sendText(out, 404, "Not Found", "回收站条目已损坏或文件已丢失");
+            return;
+        }
+        java.io.File dst = safeResolve(root, rel);
+        if (dst == null || rel.isEmpty()) {
+            sendText(out, 403, "Forbidden", "原路径不允许恢复");
+            return;
+        }
+        if (dst.exists()) {
+            sendText(out, 409, "Conflict", "原位置已存在同名文件或文件夹，无法恢复：" + rel);
+            return;
+        }
+        java.io.File parent = dst.getParentFile();
+        if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+            sendText(out, 500, "Internal Error", "无法创建原目录");
+            return;
+        }
+        if (!item.renameTo(dst)) {
+            sendText(out, 500, "Internal Error", "恢复失败，请重试");
+            return;
+        }
+        new java.io.File(slot, "meta.txt").delete();
+        slot.delete();
+        int slash = rel.lastIndexOf('/');
+        sendRedirect(out, dirUrl(slash > 0 ? rel.substring(0, slash) : "") + "?restored=1");
+    }
+
+    private static void handleTrashDeleteForever(InputStream in, OutputStream out, Host h, Map<String, String> hd) throws IOException {
+        java.io.File root = shareRoot(h);
+        if (root == null) {
+            sendText(out, 500, "Internal Error", "共享目录不可用");
+            return;
+        }
+        Map<String, String> form = readForm(in, hd);
+        java.io.File slot = trashSlotFor(root, form.get("id"));
+        if (slot == null) {
+            sendText(out, 404, "Not Found", "回收站条目不存在");
+            return;
+        }
+        if (!deleteRec(slot)) {
+            sendText(out, 500, "Internal Error", "永久删除失败，请重试");
+            return;
+        }
+        sendRedirect(out, "/files/trash?msg=" + urlEnc("已永久删除 1 项"));
+    }
+
+    private static void handleTrashEmpty(InputStream in, OutputStream out, Host h, Map<String, String> hd) throws IOException {
+        java.io.File root = shareRoot(h);
+        if (root == null) {
+            sendText(out, 500, "Internal Error", "共享目录不可用");
+            return;
+        }
+        readForm(in, hd);
+        java.util.List<java.io.File> slots = trashSlots(trashRoot(root));
+        for (java.io.File slot : slots) {
+            if (!deleteRec(slot)) {
+                sendText(out, 500, "Internal Error", "清空回收站失败，请重试");
+                return;
+            }
+        }
+        sendRedirect(out, "/files/trash?msg=" + urlEnc("回收站已清空（共 " + slots.size() + " 项）"));
     }
 
     private static void handleEditGet(OutputStream out, Host h, String method, String query) throws IOException {
@@ -1890,7 +2154,7 @@ public final class LanPortal {
         }
         Map<String, String> q = parseUrlEncoded(query);
         String rel = cleanRel(q.get("path"));
-        if (rel.isEmpty()) {
+        if (rel.isEmpty() || isTrashRel(rel)) {
             sendText(out, 400, "Bad Request", "缺少文件路径");
             return;
         }
@@ -2010,7 +2274,7 @@ public final class LanPortal {
         }
         Map<String, String> form = readForm(in, hd, MAX_FORM);
         String rel = cleanRel(form.get("path"));
-        if (rel.isEmpty()) {
+        if (rel.isEmpty() || isTrashRel(rel)) {
             sendText(out, 400, "Bad Request", "缺少文件路径");
             return;
         }
@@ -2056,8 +2320,8 @@ public final class LanPortal {
         }
         Map<String, String> form = readForm(in, hd);
         String rel = cleanRel(form.get("path"));
-        if (rel.isEmpty()) {
-            sendText(out, 403, "Forbidden", "不能重命名共享根目录");
+        if (rel.isEmpty() || isTrashRel(rel)) {
+            sendText(out, 403, "Forbidden", "不能重命名共享根目录或回收站");
             return;
         }
         java.io.File f = safeResolve(root, rel);
@@ -2075,6 +2339,10 @@ public final class LanPortal {
             return;
         }
         String name = sanitizeName(raw);
+        if (TRASH_DIR.equals(name)) {
+            sendText(out, 403, "Forbidden", "该名称为系统保留目录");
+            return;
+        }
         int slash = rel.lastIndexOf('/');
         String parentRel = slash > 0 ? rel.substring(0, slash) : "";
         if (name.equals(f.getName())) {
@@ -2138,7 +2406,7 @@ public final class LanPortal {
         }
         Map<String, String> q = parseUrlEncoded(query);
         String rel = cleanRel(q.get("path"));
-        if (rel.isEmpty()) {
+        if (rel.isEmpty() || isTrashRel(rel)) {
             sendText(out, 400, "Bad Request", "缺少文件路径");
             return;
         }
