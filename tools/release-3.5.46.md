@@ -1,0 +1,21 @@
+# 3.5.46 共享文件夹批量移入回收站 · 发版记录
+
+- **版本**：`versionCode 338` / `3.5.46`
+- **APK**：`build-3546\app\outputs\apk\debug\app-debug.apk`
+  - 大小：191,009,350 B
+  - sha256：`43d6c5a1454bccc9eaf9a444280152e72802df55ebc308574010a10df9b26be4`
+- **分卷**：`artifacts/apk-parts-3.5.46/`
+  - `apk-manifest.json`：662 B，sha256 `e2334ab6a34a4cf07a8ebdca123917d7ff17a6ba2f98e76f7aa9e5b6bcaf1c02`
+  - `apk.part0`：83,886,080 B，sha256 `8b6906942ac06ba47d4371a3bc82bfbccd2e73a4844a6b9f68d7712b357c7e48`
+  - `apk.part1`：83,886,080 B，sha256 `6bef51ed961f11ef38ae1807e9e228051dc2a06b21e0d19e0967e051a6509f96`
+  - `apk.part2`：23,237,190 B，sha256 `839b7768e270931e51cb6a9593a2fcc7576e981e82877f4a3228491b185f42de`
+- **构建**：`JAVA_HOME=D:\android\jdk17`、`ANDROID_HOME=D:\android\sdk`，`.\gradlew.bat clean assembleDebug -I artifacts\_build3546.gradle --offline --console=plain`，`BUILD SUCCESSFUL in 32s`（修正子目录 meta 路径后最终 clean 构建）。
+- **五号机真机验证**：`2020ba9a`（vivo V1921A Android 10，IP 192.168.0.5）安装成功（lastUpdateTime 2026-12-21 20:23:30），启动后 `/api/status` 返回 `vivo V1921A · Debian 环境 3.5.46 (338)`、`httpsAvailable=true`、`httpsPort=8446`。
+- **端到端验证**：`_test46.py`（HTTPS 8446 Basic Auth + HTTP 8086 入口）43 项断言全部通过：目录页入口与 JS；未认证 401；空选 400；目录不存在/为文件 404；回收站目录与内部项 403；不存在条目 404；越出当前目录 403；3 项批量移入（含嵌套文件夹、带后缀文件与重复项去重）303 `/files/?trash=1&n=3`、横幅「已将 3 项移入回收站」、原路径 404、回收站「共 3 项」；全部恢复且文件与嵌套内容完整、回收站清空；子目录内批量移入（完整相对路径 meta）与恢复正确；HTTP 8086 入口正常；清理后根目录恢复 3 项、回收站（0）。
+- **截图**：`artifacts/3.5.46/files-batch-select.png`（1000x863，勾选两项后显示「批量移入回收站」按钮）、`artifacts/3.5.46/files-batch-banner.png`（1000x816，批量移入 2 项后的横幅与「回收站（2）」）。
+- **Gitee Release**：`v3.5.46`，Release id `1490243`，标题「v3.5.46 共享文件夹批量移入回收站」，tag `v3.5.46`。
+  - 附件：`apk-manifest.json`（`4270711`）、`apk.part0`（`4270744`）、`apk.part1`（`4270769`）、`apk.part2`（`4270772`）。
+  - 删除旧版 v3.5.44 的 4 个 APK 附件（`4264694`/`4264702`/`4264705`/`4264707`），仓库保留最近两版 APK（v3.5.45 / v3.5.46）；v3.5.44 part0 匿名下载已 404。
+  - 匿名下载 4 个附件均 HTTP 200，大小与 sha256 与本地一致。
+- **文档回填**：README 顶部 P162 + 末尾 3.5.46 小节与两张截图；`tools/roadmap-remaining.md` 第 16 项已完成；`dist/app-update.json` 更新为 3.5.46 / 338；提交 `artifacts/_build3546.gradle`、`artifacts/_split.py`、截图与文档。
+- **设备说明**：本轮仅五号机安装验证；三号机 `d803a8e7` 数字密码锁屏保持旧版本，FRD-AL10 设备与四号机/ WiFi 机按约定晚上统一回归；frp 调研规划按用户要求暂不执行。
