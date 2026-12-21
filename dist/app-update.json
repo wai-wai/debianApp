@@ -1,7 +1,7 @@
 {
-  "versionName": "3.5.40",
-  "versionCode": 332,
-  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.40",
-  "notes": "## 3.5.40 · 日志总览状态筛选、搜索与自动刷新\n\n- 服务日志总览 `/services/logs` 新增状态筛选胶囊：全部 / 有错误 / 有警告 / 未运行 / 运行中，数量实时统计；仅显示匹配卡片并提示「显示 X / 共 17」。\n- 新增关键字搜索框：在服务名、端口与最近一行日志内大小写不敏感匹配（最多 80 字符，HTML 转义）；无匹配显示空状态并可一键清除筛选。\n- 新增「自动刷新：关 / 开（5 秒）」开关：开启后每 5 秒刷新总览，保留当前筛选与搜索关键字，并用 `sessionStorage` 恢复滚动位置。\n- 保留 3.5.39 卡片直接「重启服务」/「启动服务」与结果横幅；Basic Auth、HEAD、HTTP 8086 / HTTPS 8446 均不回归。\n- 五号机 3.5.40/332 真机验证通过：全部 17 / 有错误 11 / 有警告 3 / 未运行 6 / 运行中 11；`q=gitea` 命中 1；`q=<b>x&y</b>` 正确转义且显示空状态；`auto=1` 页面含绿色开关、隐藏参数、`location.reload()` 与滚动位置保存；非法 f 回退全部。其余手机晚上统一回归，frp 保持暂停。\n- APK 分三卷（apk.part0 + apk.part1 + apk.part2，合并即可），sha256 见 apk-manifest.json。versionCode 332。",
-  "publishedAt": "2026-12-21 12:28:00"
+  "versionName": "3.5.41",
+  "versionCode": 333,
+  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.41",
+  "notes": "## 3.5.41 · 共享文件夹单文件下载与目录 ZIP 打包下载\n\n- 新增 `GET/HEAD /files/download?path=<相对路径>`（Basic Auth）：文件直接以附件下载；文件夹在手机端递归打包为 UTF-8 ZIP 后下载（子目录 `<目录名>.zip`，根目录 `share.zip`）。\n- 共享文件夹目录页：每个文件新增「下载」按钮，每个文件夹新增「打包 ZIP」按钮，工具行新增「📦 打包下载当前目录（ZIP）」，保留原有上传、预览、编辑、重命名、删除与新建文件夹。\n- ZIP 打包安全：规范路径校验阻止越界与符号链接逃逸，避免目录环；单次上限 512 MB / 5000 条目，超限 413 中文提示；中文文件名与目录名使用 UTF-8；临时 ZIP 发送后立即删除。\n- 五号机 3.5.41/333 真机验证通过：`/files/` 页面含 1 个下载 / 2 个打包 ZIP / 当前目录 ZIP 入口；单文件下载 40 B 且 sha256 与手机原文件一致；`配置示例` 目录 ZIP 条目与内容正确、`testzip()` 通过；根目录 ZIP 含全部 3 个文件/子目录；HEAD 200；缺失 path 400、越界 403、不存在 404、未认证 401、HTTP 8086 正常。其余手机晚上统一回归，frp 保持暂停。\n- APK 分三卷（apk.part0 + apk.part1 + apk.part2，合并即可），sha256 见 apk-manifest.json。versionCode 333。",
+  "publishedAt": "2026-12-21 12:55:00"
 }

@@ -12,6 +12,7 @@
 
 | 阶段 | 状态 | 说明 |
 | --- | --- | --- |
+| P157 共享文件夹单文件下载与目录 ZIP 打包下载（`3.5.41`） | ✅ 完成 | `/files/download?path=` 新增文件附件下载与目录递归 ZIP 打包（根目录 share.zip、子目录原名、UTF-8 文件名、512 MB / 5000 条目上限）；目录页每行新增「下载」/「打包 ZIP」，底部新增「打包下载当前目录（ZIP）」；五号机真机与电脑端验证通过 |
 | P156 内网服务台日志总览状态筛选、搜索与自动刷新（`3.5.40`） | ✅ 完成 | 日志总览新增全部/有错误/有警告/未运行/运行中状态胶囊筛选、服务名/端口/最近一行搜索与 5 秒自动刷新（保留筛选和滚动位置），无匹配空状态；五号机真机与电脑端验证通过 |
 | P155 内网服务台日志总览卡片直接启动/重启服务（`3.5.39`） | ✅ 完成 | 日志总览每张卡片新增「重启服务」/「启动服务」按钮，复用启停通道并带 `back=logs` 返回总览对应卡片与结果横幅；未运行卡片黄框并汇总「已停止 N」；五号机真机与电脑端重启/启动实测通过 |
 | P154 内网服务台服务日志总览（`3.5.38`） | ✅ 完成 | 新增只读 `/services/logs` 日志总览：一屏汇总全部已登记服务的日志大小、更新时间、错误/异常与警告计数、最近一行，并直达查看/下载日志；错误卡片红框标识；首页新增「查看日志总览 →」入口；五号机真机与电脑端验证通过 |
@@ -7290,3 +7291,15 @@ rootfs.tar.gz 148MB 超 Gitee 单附件 100MB 上限，改「分卷 + manifest�
 ![3.5.40 日志总览按「有错误」筛选：胶囊显示全部 17 / 有错误 11 / 有警告 3 / 未运行 6 / 运行中 11，当前显示 11 / 17 张卡片](artifacts/3.5.40/overview-filter.png)
 
 ![3.5.40 日志总览自动刷新开启：绿色「自动刷新：开（5 秒）」与筛选胶囊、搜索框、首行卡片](artifacts/3.5.40/overview-auto.png)
+#### 3.5.41 共享文件夹单文件下载与目录 ZIP 打包下载
+
+1. **3.5.41-A 统一下载路由**（`LanPortal.java`）：新增 `GET/HEAD /files/download?path=<相对路径>`（Basic Auth，放在通用 `/files/` 之前）；`path` 缺失返回 400，经 `safeResolve` 拒绝 `..`、`.`、NUL 与越界规范路径（403），不存在返回 404；文件沿用 `sendFile(..., inline=false)` 以 `attachment` 返回并使用 RFC 5987 UTF-8 文件名；HTTP 8086 / HTTPS 8446 均可。
+2. **3.5.41-B 目录 ZIP 打包**（`LanPortal.java`）：`handleDownload` 对目录用 `File.createTempFile("agentos-zip-", ".zip")` 生成临时 ZIP，`zipAddDir` 递归写入目录与文件（顶层目录为文件夹原名，根目录为 `share/`，UTF-8 文件名，保留修改时间）；每个子项用 `getCanonicalPath()` 校验仍在源目录下、用规范路径集合避免目录环；总大小上限 512 MB、条目上限 5000，超限返回 413 中文提示；空目录写入目录条目；响应 `Content-Type: application/zip`、`Content-Length`、`Content-Disposition: attachment; filename="download.zip"; filename*=UTF-8''<原名>.zip`、`X-Content-Type-Options: nosniff`、`Cache-Control: no-store`；HEAD 只返回响应头，临时文件 `finally` 删除。
+3. **3.5.41-C 目录页入口与真机验证**（`LanPortal.java`）：文件行新增「下载」，文件夹行新增「打包 ZIP」，工具行新增「📦 打包下载当前目录（ZIP）」，页脚更新说明与上限。五号机 `2020ba9a`（vivo V1921A Android 10，IP 192.168.0.5）安装 3.5.41 / 333，`/api/status` 返回 3.5.41 (333)、`httpsAvailable=true`；`/files/` 200（6,518 字节）含 1 个下载、2 个打包 ZIP 与当前目录 ZIP 入口。单文件 `测试文件 3.5.28.txt` 下载 200（40 B，sha256 `dbaaf403d661a636e2979b487eee2c21a819cb96e8c5c1ad0a69a4c7da47b13b`）与手机原文件一致；`配置示例` 目录 ZIP 200（410 B，`filename*=UTF-8''...zip`），条目 `配置示例/`、`配置示例/启动说明.txt`，内容正确；根目录 ZIP 200（1,034 B）含 `share/` 及全部 3 个文件/子目录；HEAD 200 带 ZIP `Content-Length: 410`；缺失 path 400、`../etc` 403、不存在 404、未认证 401、HTTP 8086 目录 ZIP 200。本轮仅五号机验证；三号机仍为数字密码锁屏保持 3.5.27 / 319 未装，四号机离线、WiFi 机跳过，其余手机晚上统一回归，frp 保持暂停。
+4. **发版**：Gitee Release `v3.5.41`（id `1487720`，标题「v3.5.41 共享文件夹单文件下载与目录 ZIP 打包下载」）已上传 `apk-manifest.json`（`4261417`）/ `apk.part0`（`4261422`）/ `apk.part1`（`4261430`）/ `apk.part2`（`4261431`）；上传前删除旧版 v3.5.39 的 4 个 APK 附件（`4260564`/`4260568`/`4260571`/`4260572`），仓库保留最近两版 APK（v3.5.40 / v3.5.41）；匿名下载 4 个附件均 HTTP 200，大小与 sha256 一致；`dist/app-update.json` 更新为 3.5.41 / 333；`artifacts/_split.py` 指向 `build-3541` / `apk-parts-3.5.41` / 3.5.41 / 333；路线图第 11 项已完成。详见 `tools/plan-3.5.41-files-download-zip.md` 与 `tools/release-3.5.41.md`。
+
+**版本**：`versionCode 333` / `3.5.41`，APK 190,992,966 B（sha256 `ce3f0070ee0ea985a00a93d775ab917fcc801b8b9eb132d85b3c62a8b408eb3d`，五号机已装最终版 + 分卷上传的同一份；其余手机晚上统一回归）。
+
+![3.5.41 共享文件夹桌面布局：文件新增「下载」、文件夹新增「打包 ZIP」、底部新增「打包下载当前目录（ZIP）」](artifacts/3.5.41/files-download.png)
+
+![3.5.41 共享文件夹窄屏布局：下载与打包入口自适应换行](artifacts/3.5.41/files-download-mobile.png)

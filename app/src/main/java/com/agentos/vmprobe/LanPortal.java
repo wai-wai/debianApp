@@ -477,6 +477,10 @@ public final class LanPortal {
                 handlePreview(out, h, method, query);
                 return;
             }
+            if (("GET".equals(method) || "HEAD".equals(method)) && "/files/download".equals(path)) {
+                handleDownload(out, h, method, query);
+                return;
+            }
             if (("GET".equals(method) || "HEAD".equals(method))
                     && ("/files".equals(path) || path.startsWith("/files/"))) {
                 handleFiles(out, h, method, path, query);
@@ -1270,6 +1274,132 @@ public final class LanPortal {
         sendFile(out, method, f, rel, inline);
     }
 
+    /** 3.5.41：共享文件夹单文件下载与目录 ZIP 打包下载（单次上限 512 MB / 5000 条目） */
+    private static final long MAX_ZIP_BYTES = 512L * 1024 * 1024;
+    private static final int MAX_ZIP_ENTRIES = 5000;
+
+    private static class ZipLimitException extends Exception {
+        ZipLimitException(String msg) { super(msg); }
+    }
+
+    private static void handleDownload(OutputStream out, Host h, String method, String query) throws IOException {
+        java.io.File root = shareRoot(h);
+        if (root == null) {
+            sendText(out, 500, "Internal Error", "共享目录不可用");
+            return;
+        }
+        Map<String, String> q = parseUrlEncoded(query);
+        if (q.get("path") == null) {
+            sendText(out, 400, "Bad Request", "缺少 path 参数");
+            return;
+        }
+        String rel = cleanRel(q.get("path"));
+        java.io.File f = safeResolve(root, rel);
+        if (f == null) {
+            sendText(out, 403, "Forbidden", "路径不允许");
+            return;
+        }
+        if (!f.exists()) {
+            sendText(out, 404, "Not Found", "文件或文件夹不存在");
+            return;
+        }
+        if (f.isFile()) {
+            sendFile(out, method, f, rel, false);
+            return;
+        }
+        if (!f.isDirectory()) {
+            sendText(out, 404, "Not Found", "不能下载这个路径");
+            return;
+        }
+        java.io.File tmp = null;
+        try {
+            tmp = java.io.File.createTempFile("agentos-zip-", ".zip");
+            String baseCanon = f.getCanonicalPath();
+            int[] counts = new int[1];
+            long[] total = new long[1];
+            java.util.zip.ZipOutputStream zos = new java.util.zip.ZipOutputStream(
+                    new java.io.BufferedOutputStream(new java.io.FileOutputStream(tmp)), StandardCharsets.UTF_8);
+            try {
+                String top = rel.isEmpty() ? "share" : f.getName();
+                zipAddDir(zos, f, top, baseCanon, counts, total, new java.util.HashSet<String>());
+                zos.finish();
+            } finally {
+                zos.close();
+            }
+        } catch (ZipLimitException e) {
+            if (tmp != null) tmp.delete();
+            sendText(out, 413, "Payload Too Large", e.getMessage());
+            return;
+        } catch (Throwable e) {
+            if (tmp != null) tmp.delete();
+            sendText(out, 500, "Internal Error", "打包下载失败：" + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
+            return;
+        }
+        try {
+            String zipName = (rel.isEmpty() ? "share" : f.getName()) + ".zip";
+            long size = tmp.length();
+            StringBuilder hd = new StringBuilder(256);
+            hd.append("HTTP/1.1 200 OK\r\n");
+            hd.append("Content-Type: application/zip\r\n");
+            hd.append("Content-Length: ").append(size).append("\r\n");
+            hd.append("Content-Disposition: attachment; filename=\"download.zip\"; filename*=UTF-8''")
+                    .append(urlEnc(zipName)).append("\r\n");
+            hd.append("X-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n");
+            out.write(hd.toString().getBytes(StandardCharsets.ISO_8859_1));
+            if ("HEAD".equals(method)) {
+                out.flush();
+                return;
+            }
+            try (InputStream in = new java.io.FileInputStream(tmp)) {
+                byte[] buf = new byte[64 * 1024];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                out.flush();
+            }
+        } finally {
+            tmp.delete();
+        }
+    }
+
+    private static void zipAddDir(java.util.zip.ZipOutputStream zos, java.io.File dir, String prefix,
+                                  String baseCanon, int[] counts, long[] total,
+                                  java.util.HashSet<String> visited) throws IOException, ZipLimitException {
+        String dirCanon = dir.getCanonicalPath();
+        if (!dirCanon.equals(baseCanon) && !dirCanon.startsWith(baseCanon + java.io.File.separator)) return;
+        if (!visited.add(dirCanon)) return;
+        if (++counts[0] > MAX_ZIP_ENTRIES) throw new ZipLimitException("目录条目超过 " + MAX_ZIP_ENTRIES + " 个，无法打包下载");
+        java.util.zip.ZipEntry de = new java.util.zip.ZipEntry(prefix + "/");
+        de.setTime(dir.lastModified());
+        zos.putNextEntry(de);
+        zos.closeEntry();
+        java.io.File[] kids = dir.listFiles();
+        if (kids == null) return;
+        List<java.io.File> sorted = new ArrayList<>();
+        for (java.io.File k : kids) sorted.add(k);
+        Collections.sort(sorted, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+        for (java.io.File k : sorted) {
+            String kanon = k.getCanonicalPath();
+            if (!kanon.startsWith(baseCanon + java.io.File.separator)) continue;
+            if (k.isDirectory()) {
+                zipAddDir(zos, k, prefix + "/" + k.getName(), baseCanon, counts, total, visited);
+            } else if (k.isFile()) {
+                long sz = k.length();
+                total[0] += sz;
+                if (total[0] > MAX_ZIP_BYTES) throw new ZipLimitException("目录内文件总大小超过 512 MB，无法打包下载");
+                if (++counts[0] > MAX_ZIP_ENTRIES) throw new ZipLimitException("目录条目超过 " + MAX_ZIP_ENTRIES + " 个，无法打包下载");
+                java.util.zip.ZipEntry ze = new java.util.zip.ZipEntry(prefix + "/" + k.getName());
+                ze.setTime(k.lastModified());
+                zos.putNextEntry(ze);
+                try (InputStream in = new java.io.FileInputStream(k)) {
+                    byte[] buf = new byte[64 * 1024];
+                    int n;
+                    while ((n = in.read(buf)) > 0) zos.write(buf, 0, n);
+                }
+                zos.closeEntry();
+            }
+        }
+    }
+
     private static java.io.File safeResolve(java.io.File root, String rel) {
         try {
             String r = rel == null ? "" : rel;
@@ -1387,6 +1517,9 @@ public final class LanPortal {
                 }
                 if (!k.isDirectory()) {
                     sb.append("<a class=\"mini\" href=\"/files/edit?path=").append(attr(urlEnc(itemRel))).append("\">编辑</a>");
+                    sb.append("<a class=\"mini\" href=\"/files/download?path=").append(attr(urlEnc(itemRel))).append("\">下载</a>");
+                } else {
+                    sb.append("<a class=\"mini\" href=\"/files/download?path=").append(attr(urlEnc(itemRel))).append("\">打包 ZIP</a>");
                 }
                 sb.append("<form class=\"inline\" method=\"post\" action=\"/files/rename\" data-old=\"").append(attr(name))
                         .append("\" onsubmit=\"var n=prompt('重命名', this.dataset.old); if(n===null) return false; n=n.trim(); if(!n){alert('名称不能为空');return false;} this.elements['name'].value=n; return true;\">")
@@ -1400,12 +1533,14 @@ public final class LanPortal {
             }
         }
         sb.append("</table>")
-                .append("<div class=\"tools\"><form class=\"inline\" method=\"post\" action=\"/files/mkdir\">")
+                .append("<div class=\"tools\"><a class=\"mini\" href=\"/files/download?path=").append(attr(urlEnc(cleanRel)))
+                .append("\">📦 打包下载当前目录（ZIP）</a>")
+                .append("<form class=\"inline\" method=\"post\" action=\"/files/mkdir\">")
                 .append("<input type=\"hidden\" name=\"dir\" value=\"").append(attr(cleanRel)).append("\">")
                 .append("<input type=\"text\" name=\"name\" placeholder=\"新文件夹名\" maxlength=\"80\" required>")
                 .append("<button class=\"dir\" type=\"submit\">新建文件夹</button></form>")
                 .append("<span class=\"muted\">删除文件夹会连同里面的内容一起删除</span></div></div>")
-                .append("<div class=\"muted\" style=\"margin-top:14px\">支持一次选择多个文件批量上传；图片（png / jpg / jpeg / gif / webp / bmp）会显示缩略图并可点「预览」看大图；上传/下载/编辑/管理都需要手机 App 里显示的账号 agentos 与随机密码；文本文件可在线编辑，保存直接覆盖原文件。</div>")
+                .append("<div class=\"muted\" style=\"margin-top:14px\">支持一次选择多个文件批量上传；文件可点「下载」保存到电脑，文件夹可点「打包 ZIP」或「打包下载当前目录」整体压缩下载（单次上限 512 MB / 5000 个条目）；图片（png / jpg / jpeg / gif / webp / bmp）会显示缩略图并可点「预览」看大图；上传/下载/编辑/管理都需要手机 App 里显示的账号 agentos 与随机密码；文本文件可在线编辑，保存直接覆盖原文件。</div>")
                 .append("<script>function upInfo(){var i=document.getElementById('upFile');var f=i&&i.files?i.files:[];var s=0;for(var k=0;k<f.length;k++)s+=f[k].size;var el=document.getElementById('pickInfo');if(!el)return;if(!f.length){el.textContent='可一次选多个文件 · 单文件上限 32 MB · 整批上限 64 MB';return;}el.textContent='已选 '+f.length+' 个文件 · '+(s>=1048576?(s/1048576).toFixed(1)+' MB':(s/1024).toFixed(0)+' KB');}</script>")
                 .append("</div></body></html>");
         return sb.toString();
