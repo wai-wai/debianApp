@@ -1559,6 +1559,12 @@ public final class LanPortal {
         Map<String, String> q = parseUrlEncoded(query);
         String uploaded = q.get("up");
         String skipped = q.get("skip");
+        String kw = q.get("q") == null ? "" : q.get("q").trim();
+        if (kw.length() > 80) kw = kw.substring(0, 80);
+        String sort = q.get("sort") == null ? "name" : q.get("sort");
+        if (!"name".equals(sort) && !"size".equals(sort) && !"time".equals(sort)) sort = "name";
+        String order = q.get("order") == null ? "" : q.get("order");
+        if (!"asc".equals(order) && !"desc".equals(order)) order = "time".equals(sort) ? "desc" : "asc";
         StringBuilder sb = new StringBuilder(3072);
         sb.append("<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">")
                 .append("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">")
@@ -1572,6 +1578,9 @@ public final class LanPortal {
                 .append("td.ck{width:1%;padding-right:2px;text-align:center}td.ck input{width:16px;height:16px;vertical-align:middle}")
                 .append("tr.hdr td{font-size:12px;color:#8791a5;font-weight:600;padding-top:4px;padding-bottom:6px}")
                 .append("button.zip{background:#19934f;padding:8px 12px;font-size:13px}")
+                .append(".bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:8px}")
+                .append(".pills{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.pill{display:inline-block;background:#eef3ff;color:#2456d6;border-radius:999px;padding:6px 11px;font-size:12.5px}.pill.on{background:#2456d6;color:#fff}")
+                .append(".bar input[type=text]{width:170px}.bar button.dir{padding:8px 12px}")
                 .append(".card{overflow-x:auto}")
                 .append(".up{background:#f7fdf9;border-color:#bfe3cc;display:flex;gap:10px;flex-wrap:wrap;align-items:center}")
                 .append(".tools{display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-top:10px;padding-top:10px;border-top:1px dashed #e0e6f0}")
@@ -1587,6 +1596,7 @@ public final class LanPortal {
                 .append("@media(max-width:560px){html,body{overflow-x:hidden}.wrap{padding:14px 8px 28px;box-sizing:border-box;width:100%}.card{padding:10px}")
                 .append("@media(max-width:560px){.up{display:block}.up form{width:100%!important;flex-wrap:wrap!important;gap:8px!important;box-sizing:border-box}.up form button{width:100%;box-sizing:border-box}.up form input[type=file]{max-width:100%}.up form span{display:block;flex-basis:100%}}")
                 .append("@media(max-width:560px){table,tbody{display:block}tr{display:flex;flex-wrap:wrap;align-items:center;border-bottom:1px solid #eef1f7;padding:7px 0}td{display:block;border:0;padding:3px 4px;font-size:13px}tr.hdr td:nth-child(3),tr.hdr td:nth-child(4){display:none}td.ck{flex:0 0 24px}td:nth-child(2){flex:1;min-width:0;word-break:break-word}td.sz{flex:0 0 auto;text-align:right;padding-left:8px}td.act{flex:0 0 100%;text-align:left;padding-left:28px;white-space:normal}.act .mini,.act button{font-size:11.5px;padding:5px 8px;margin-right:4px;margin-top:3px}.act form.inline{margin-right:4px;margin-top:3px}input[type=text]{width:118px;max-width:48%;box-sizing:border-box}button.zip{padding:7px 10px;font-size:12px}.tools{gap:8px}.muted{word-break:break-word}}")
+                .append("@media(max-width:560px){.bar{align-items:stretch;gap:8px}.bar form.inline{width:100%;flex-wrap:wrap;gap:6px}.bar input[type=text]{flex:1;width:auto;max-width:none;min-width:0}.pills{width:100%}.pill{padding:6px 10px;font-size:12px}.bar button.dir{padding:7px 12px;font-size:12.5px}}")
                 .append("</style></head><body><div class=\"wrap\">")
                 .append("<h1>共享文件夹</h1><div class=\"muted\">手机内路径 ").append(esc(where))
                 .append(" · <a href=\"/\">← 返回内网服务台</a></div>");
@@ -1601,7 +1611,26 @@ public final class LanPortal {
                 .append(" onsubmit=\"var b=this.querySelector('button');if(b){b.disabled=true;b.textContent='上传中…';}return true;\">")
                 .append("<input type=\"file\" id=\"upFile\" name=\"file\" multiple required onchange=\"upInfo()\"> <button type=\"submit\">批量上传到当前目录</button>")
                 .append("<span id=\"pickInfo\" class=\"muted\">可一次选多个文件 · 单文件上限 32 MB · 整批上限 64 MB · 保存在 ").append(esc(where)).append("</span></form></div>");
-        sb.append("<div class=\"card\"><div class=\"muted\" style=\"margin-bottom:6px\">当前目录：").append(esc(where)).append("</div><table>");
+        sb.append("<div class=\"card\"><div class=\"muted\" style=\"margin-bottom:8px\">当前目录：").append(esc(where)).append("</div>");
+        // 3.5.43：当前目录名称搜索 + 按名称 / 大小 / 修改时间排序
+        sb.append("<div class=\"bar\"><form class=\"inline\" method=\"get\" action=\"").append(attr(base)).append("\">")
+                .append("<input type=\"hidden\" name=\"sort\" value=\"").append(attr(sort)).append("\">")
+                .append("<input type=\"hidden\" name=\"order\" value=\"").append(attr(order)).append("\">")
+                .append("<input type=\"text\" name=\"q\" value=\"").append(attr(kw)).append("\" placeholder=\"搜索当前目录文件名\" maxlength=\"80\">")
+                .append("<button class=\"dir\" type=\"submit\">搜索</button>");
+        if (!kw.isEmpty()) {
+            sb.append("<a class=\"mini\" href=\"").append(attr(dirViewUrl(base, "", sort, order))).append("\">× 清除</a>");
+        }
+        sb.append("</form><div class=\"pills\">");
+        String[][] sortOpts = {{"name", "名称"}, {"size", "大小"}, {"time", "修改时间"}};
+        for (String[] opt : sortOpts) {
+            String sk = opt[0];
+            String arrow = sk.equals(sort) ? ("asc".equals(order) ? " ↑" : " ↓") : "";
+            String nextOrder = sk.equals(sort) ? ("asc".equals(order) ? "desc" : "asc") : ("time".equals(sk) ? "desc" : "asc");
+            sb.append("<a class=\"pill").append(sk.equals(sort) ? " on" : "").append("\" href=\"")
+                    .append(attr(dirViewUrl(base, kw, sk, nextOrder))).append("\">").append(opt[1]).append(arrow).append("</a>");
+        }
+        sb.append("</div></div><table>");
         if (!cleanRel.isEmpty()) {
             int slash = cleanRel.lastIndexOf('/');
             String parent = slash > 0 ? cleanRel.substring(0, slash) : "";
@@ -1612,14 +1641,48 @@ public final class LanPortal {
         java.io.File[] kids = dir.listFiles();
         List<java.io.File> all = new ArrayList<>();
         if (kids != null) for (java.io.File k : kids) all.add(k);
+        int totalCount = all.size();
+        if (!kw.isEmpty()) {
+            String lkw = kw.toLowerCase(java.util.Locale.ROOT);
+            List<java.io.File> matched = new ArrayList<>();
+            for (java.io.File k : all) {
+                if (k.getName().toLowerCase(java.util.Locale.ROOT).contains(lkw)) matched.add(k);
+            }
+            all = matched;
+        }
+        final String sortKey = sort;
+        final boolean desc = "desc".equals(order);
         Collections.sort(all, (a, b) -> {
             if (a.isDirectory() != b.isDirectory()) return a.isDirectory() ? -1 : 1;
-            return a.getName().compareToIgnoreCase(b.getName());
+            int c;
+            if ("size".equals(sortKey)) {
+                c = Long.compare(a.isDirectory() ? 0L : a.length(), b.isDirectory() ? 0L : b.length());
+            } else if ("time".equals(sortKey)) {
+                c = Long.compare(a.lastModified(), b.lastModified());
+            } else {
+                c = a.getName().compareToIgnoreCase(b.getName());
+            }
+            if (desc) c = -c;
+            if (c == 0) c = a.getName().compareToIgnoreCase(b.getName());
+            return c;
         });
+        if (!kw.isEmpty()) {
+            sb.append("<div class=\"muted\" style=\"margin-bottom:6px\">搜索「").append(esc(kw)).append("」：显示 ")
+                    .append(all.size()).append(" / 共 ").append(totalCount).append(" 项</div>");
+        } else {
+            String sortName = "size".equals(sort) ? "大小" : ("time".equals(sort) ? "修改时间" : "名称");
+            sb.append("<div class=\"muted\" style=\"margin-bottom:6px\">共 ").append(totalCount).append(" 项 · 按").append(sortName)
+                    .append("排序（").append("asc".equals(order) ? "升序" : "降序").append("）</div>");
+        }
         sb.append("<tr class=\"hdr\"><td class=\"ck\"><input type=\"checkbox\" id=\"ckAll\" onclick=\"toggleAll(this)\" title=\"全选当前目录\"></td>")
                 .append("<td>名称</td><td class=\"sz\">大小</td><td class=\"act\">操作</td></tr>");
         if (all.isEmpty()) {
-            sb.append("<tr><td colspan=\"4\" class=\"muted\">这个目录还是空的，上面选个文件传到手机，或在下方新建文件夹。</td></tr>");
+            if (totalCount == 0) {
+                sb.append("<tr><td colspan=\"4\" class=\"muted\">这个目录还是空的，上面选个文件传到手机，或在下方新建文件夹。</td></tr>");
+            } else {
+                sb.append("<tr><td colspan=\"4\" class=\"muted\">没有匹配「").append(esc(kw)).append("」的文件或文件夹 · <a href=\"")
+                        .append(attr(dirViewUrl(base, "", sort, order))).append("\">清除搜索</a></td></tr>");
+            }
         } else {
             for (java.io.File k : all) {
                 String name = k.getName();
@@ -1668,7 +1731,7 @@ public final class LanPortal {
                 .append("<input type=\"text\" name=\"name\" placeholder=\"新文件夹名\" maxlength=\"80\" required>")
                 .append("<button class=\"dir\" type=\"submit\">新建文件夹</button></form>")
                 .append("<span class=\"muted\">删除文件夹会连同里面的内容一起删除</span></div></div>")
-                .append("<div class=\"muted\" style=\"margin-top:14px\">支持一次选择多个文件批量上传；可勾选多个文件 / 文件夹后点「打包下载选中项（ZIP）」一次下载，也可点单行「下载」/「打包 ZIP」或「打包下载当前目录」整体压缩（单次上限 512 MB / 5000 个条目，最多选 200 项）；图片（png / jpg / jpeg / gif / webp / bmp）会显示缩略图并可点「预览」看大图；上传/下载/编辑/管理都需要手机 App 里显示的账号 agentos 与随机密码；文本文件可在线编辑，保存直接覆盖原文件。</div>")
+                .append("<div class=\"muted\" style=\"margin-top:14px\">支持按名称搜索当前目录、按名称 / 大小 / 修改时间升序或降序排序；支持一次选择多个文件批量上传；可勾选多个文件 / 文件夹后点「打包下载选中项（ZIP）」一次下载，也可点单行「下载」/「打包 ZIP」或「打包下载当前目录」整体压缩（单次上限 512 MB / 5000 个条目，最多选 200 项）；图片（png / jpg / jpeg / gif / webp / bmp）会显示缩略图并可点「预览」看大图；上传/下载/编辑/管理都需要手机 App 里显示的账号 agentos 与随机密码；文本文件可在线编辑，保存直接覆盖原文件。</div>")
                 .append("<iframe name=\"zipFrame\" style=\"display:none\"></iframe>")
                 .append("<script>function upInfo(){var i=document.getElementById('upFile');var f=i&&i.files?i.files:[];var s=0;for(var k=0;k<f.length;k++)s+=f[k].size;var el=document.getElementById('pickInfo');if(!el)return;if(!f.length){el.textContent='可一次选多个文件 · 单文件上限 32 MB · 整批上限 64 MB';return;}el.textContent='已选 '+f.length+' 个文件 · '+(s>=1048576?(s/1048576).toFixed(1)+' MB':(s/1024).toFixed(0)+' KB');}")
                 .append("function toggleAll(c){var a=document.querySelectorAll('input[name=ck]');for(var i=0;i<a.length;i++)a[i].checked=c.checked;}")
@@ -1688,6 +1751,13 @@ public final class LanPortal {
     private static String dirUrl(String rel) {
         String c = cleanRel(rel);
         return "/files/" + (c.isEmpty() ? "" : encodePath(c).substring(1) + "/");
+    }
+
+    /** 3.5.43：目录页搜索 / 排序链接（保留关键字与排序状态） */
+    private static String dirViewUrl(String base, String kw, String sort, String order) {
+        StringBuilder u = new StringBuilder(base).append("?sort=").append(urlEnc(sort)).append("&order=").append(urlEnc(order));
+        if (kw != null && !kw.isEmpty()) u.append("&q=").append(urlEnc(kw));
+        return u.toString();
     }
 
     private static String jsStr(String s) {
