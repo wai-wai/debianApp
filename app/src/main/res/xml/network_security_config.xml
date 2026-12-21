@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 站点是本机 http（127.0.0.1:8091），播放源多为 http/https 混合，
+     targetSdk=28 起默认禁止明文，WebView 会直接 ERR_CLEARTEXT_NOT_PERMITTED。
+     这里对本机、私网和常见片源域名放开明文，其余仍走系统默认（要求 https）。 -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

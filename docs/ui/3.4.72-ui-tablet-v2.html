@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>3.4.72 UI 设计稿 v2 · 平板优化</title>
+<style>
+  :root{
+    --bg:#0B0F15; --panel:#151B24; --panel-hi:#1B2430; --line:#2A3441;
+    --text:#EAF0F7; --dim:#94A3B8; --accent:#4C8DFF; --ok:#34C77B; --warn:#F0B429; --err:#F2555A;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-font-smoothing:antialiased}
+  body{background:#05070A;color:var(--text);font-family:-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;padding:28px 26px 30px}
+  .bt{font-size:18px;margin-bottom:4px}
+  .bs{color:var(--dim);font-size:12px;margin-bottom:18px;line-height:1.6}
+  .frames{display:flex;gap:26px;align-items:flex-start}
+  .fw{flex:none}
+  .cap{font-size:12px;color:var(--dim);margin-bottom:8px;display:flex;gap:8px;align-items:center}
+  .cap b{color:var(--text);font-size:13px;font-weight:600}
+  .tag{font-size:10px;color:var(--accent);border:1px solid rgba(76,141,255,.4);border-radius:999px;padding:1px 7px}
+  /* ===== 横屏 ===== */
+  .tabL{width:1010px;height:584px;background:var(--bg);border:1px solid #1d2530;border-radius:16px;
+        overflow:hidden;display:flex}
+  /* 展开式侧栏（替代 rail） */
+  .side{width:186px;flex:none;background:#0F141B;border-right:1px solid var(--line);
+        display:flex;flex-direction:column;padding:14px 10px 12px}
+  .brand{display:flex;align-items:center;gap:9px;padding:0 6px 16px}
+  .brand .lg{width:30px;height:30px;border-radius:9px;background:rgba(76,141,255,.16);
+             border:1px solid rgba(76,141,255,.4);display:flex;align-items:center;justify-content:center;font-size:12px;color:#cfe0ff}
+  .brand .bn{font-size:13px;font-weight:600;letter-spacing:.3px}
+  .brand .bv{font-size:9.5px;color:var(--dim);margin-top:1px}
+  .nav{display:flex;flex-direction:column;gap:3px}
+  .ni{display:flex;align-items:center;gap:9px;padding:9px 10px;border-radius:10px;color:#8b9bb0;font-size:12px}
+  .ni .g{font-size:14px;width:16px;text-align:center;color:#7d8ea3}
+  .ni.on{background:rgba(76,141,255,.13);color:#cfe0ff}
+  .ni.on .g{color:var(--accent)}
+  .badge{margin-left:auto;font-size:9.5px;background:rgba(76,141,255,.2);color:#9dc0ff;
+         border-radius:999px;padding:1px 6px;min-width:18px;text-align:center}
+  .badge.warn{background:rgba(240,180,41,.18);color:#ffd47a}
+  .devbox{margin-top:auto;background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:9px 10px}
+  .devbox .dl{font-size:9.5px;color:var(--dim);margin-bottom:6px;letter-spacing:.5px}
+  .devbox .dr{display:flex;justify-content:space-between;font-size:10.5px;padding:2px 0}
+  .devbox .dr span:last-child{font-family:ui-monospace,Consolas,monospace;color:#c7d3e1}
+  /* 主区 */
+  .main{flex:1;min-width:0;display:flex;flex-direction:column}
+  .top{padding:14px 16px 10px;display:flex;align-items:center;gap:12px;flex:none}
+  .top h3{font-size:17px;font-weight:600}
+  .top .hm{font-size:10.5px;color:var(--dim);margin-top:2px}
+  .search{margin-left:auto;width:248px;height:32px;border-radius:10px;background:#101620;border:1px solid var(--line);
+          display:flex;align-items:center;gap:7px;padding:0 11px;font-size:11.5px;color:#6f8095}
+  .filters{display:flex;gap:7px;padding:0 16px 10px;flex:none}
+  .chip{font-size:11.5px;color:var(--dim);border:1px solid var(--line);border-radius:999px;padding:5px 12px;background:#101620}
+  .chip b{color:#c9d6e5;font-weight:600;margin-left:3px}
+  .chip.on{color:#fff;background:rgba(76,141,255,.16);border-color:rgba(76,141,255,.55)}
+  .scrollbox{flex:1;overflow:hidden;padding:0 16px 14px}
+  .grp{font-size:10px;color:#7f8ea3;letter-spacing:1.3px;margin:6px 0 7px;display:flex;align-items:center;gap:7px}
+  .grp:before{content:"";width:5px;height:5px;border-radius:50%;background:#3a4657}
+  .grp.ok:before{background:var(--ok)} .grp.stop:before{background:var(--warn)} .grp.none:before{background:#41506a}
+  .g2{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+  /* 卡片：统一高度，desc 两行截断 */
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:11px 12px 10px;
+        height:122px;display:flex;flex-direction:column}
+  .card.inst{height:136px;border-color:rgba(240,180,41,.5)}
+  .card.sel{border-color:rgba(76,141,255,.6);background:#18212E;box-shadow:0 0 0 1px rgba(76,141,255,.15) inset}
+  .cr{display:flex;align-items:center;gap:8px}
+  .ico{width:30px;height:30px;border-radius:9px;background:#20293A;flex:none;display:flex;
+       align-items:center;justify-content:center;font-size:13px;color:#cbd5e1}
+  .nm{font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .mt{font-size:9.5px;color:var(--dim);margin-top:1px;font-family:ui-monospace,Consolas,monospace}
+  .gr{flex:1;min-width:0}
+  .pill{font-size:10px;padding:2px 8px;border-radius:999px;flex:none;white-space:nowrap}
+  .pill.run{color:var(--ok);background:rgba(52,199,123,.13);border:1px solid rgba(52,199,123,.35)}
+  .pill.stop{color:var(--warn);background:rgba(240,180,41,.12);border:1px solid rgba(240,180,41,.32)}
+  .pill.none{color:var(--dim);background:#101620;border:1px solid var(--line)}
+  .pill.i{color:var(--accent);background:rgba(76,141,255,.13);border:1px solid rgba(76,141,255,.38)}
+  .ds{font-size:10.5px;color:var(--dim);line-height:1.5;margin-top:6px;flex:none;overflow:hidden;
+      display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+  .btns{display:flex;gap:7px;margin-top:auto;padding-top:8px}
+  .btn{flex:1;height:34px;border-radius:9px;background:var(--panel-hi);border:1px solid var(--line);
+       display:flex;align-items:center;justify-content:center;font-size:11.5px;color:var(--text)}
+  .btn.primary{background:rgba(76,141,255,.16);border-color:rgba(76,141,255,.5);color:#cfe0ff}
+  .btn.ok{background:rgba(52,199,123,.15);border-color:rgba(52,199,123,.45);color:#b8f0d3}
+  .btn.warn{background:rgba(240,180,41,.13);border-color:rgba(240,180,41,.42);color:#ffe3a6}
+  .btn.ghost{flex:0 0 78px;color:var(--dim)}
+  .pb{height:4px;border-radius:9px;background:#0e141c;margin-top:8px;overflow:hidden}
+  .pb i{display:block;height:100%;width:42%;background:linear-gradient(90deg,#F0B429,#ffd47a)}
+  .pt{display:flex;justify-content:space-between;font-size:9.5px;color:var(--warn);margin-top:5px}
+  /* 右侧详情面板 */
+  .drag{width:6px;flex:none;background:#0F141B;display:flex;align-items:center;justify-content:center}
+  .drag span{width:2px;height:34px;border-radius:2px;background:#2f3a48}
+  .panel{width:322px;flex:none;background:#0F141B;display:flex;flex-direction:column;min-width:0}
+  .ph{padding:14px 14px 10px;display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line)}
+  .ph .ico{width:32px;height:32px}
+  .ph .n{font-size:14px;font-weight:600}
+  .ph .s{font-size:10px;color:var(--dim);margin-top:2px}
+  .pbody{flex:1;overflow:hidden;padding:11px 14px 6px;display:flex;flex-direction:column;gap:9px}
+  .sec{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:9px 11px}
+  .sec h5{font-size:10px;color:var(--dim);letter-spacing:.8px;font-weight:500;margin-bottom:5px}
+  .kv{display:flex;justify-content:space-between;gap:8px;font-size:10.5px;padding:4px 0;
+      border-bottom:1px dashed rgba(42,52,65,.65)}
+  .kv:last-child{border-bottom:0}
+  .kv .k{color:var(--dim)} .kv .v{font-family:ui-monospace,Consolas,monospace;color:#d7e2ee}
+  .kv .v.a{color:var(--accent);font-family:inherit}
+  .log{font-family:ui-monospace,Consolas,monospace;font-size:9.5px;color:#8b9bb0;line-height:1.75;
+       max-height:56px;overflow:hidden}
+  .log b{color:#b8c6d6;font-weight:400}
+  .pfoot{flex:none;padding:9px 14px 12px;border-top:1px solid var(--line);background:#0B0F15;
+         display:flex;gap:7px;align-items:center}
+  /* ===== 竖屏 ===== */
+  .tabP{width:604px;height:800px;background:var(--bg);border:1px solid #1d2530;border-radius:20px;
+        overflow:hidden;display:flex;flex-direction:column;position:relative}
+  .ptop{padding:12px 14px 8px;display:flex;align-items:center;gap:10px;flex:none}
+  .ptop h3{font-size:16px;font-weight:600;flex:1}
+  .icobtn{width:32px;height:32px;border-radius:10px;background:#101620;border:1px solid var(--line);
+          display:flex;align-items:center;justify-content:center;font-size:13px;color:#9fb0c6}
+  .pfilters{display:flex;gap:7px;padding:0 14px 10px;flex:none;overflow:hidden}
+  .pscroll{flex:1;overflow:hidden;padding:0 14px 130px}
+  .pcard{height:122px}
+  /* 底部抽屉 */
+  .sheet{position:absolute;left:0;right:0;bottom:0;background:#101720;border-top:1px solid rgba(76,141,255,.35);
+         border-radius:16px 16px 0 0;box-shadow:0 -14px 30px rgba(0,0,0,.5);padding:8px 14px 12px}
+  .grab{width:38px;height:4px;border-radius:4px;background:#39465a;margin:0 auto 9px}
+  .srow{display:flex;align-items:center;gap:9px}
+  .srow .ico{width:30px;height:30px}
+  .kn{font-size:12.5px;font-weight:600}
+  .km{font-size:9.5px;color:var(--dim);margin-top:1px;font-family:ui-monospace,Consolas,monospace}
+  .sbtns{display:flex;gap:7px;margin-top:9px}
+  .pnav{position:absolute;left:0;right:0;bottom:0;height:52px;background:#0F141B;border-top:1px solid var(--line);
+        display:flex;align-items:center;transform:translateY(52px)}
+  /* 说明列 */
+  .notes{width:430px;flex:none;background:#0F141B;border:1px solid var(--line);border-radius:14px;padding:16px 18px}
+  .notes h4{font-size:13px;margin-bottom:10px}
+  .notes .it{font-size:11px;color:#a9b8c9;line-height:1.65;padding:8px 0;border-bottom:1px dashed rgba(42,52,65,.8)}
+  .notes .it:last-child{border-bottom:0}
+  .notes .it b{color:#dbe6f2;font-weight:600}
+  .notes .k2{color:var(--accent)}
+</style>
+</head>
+<body>
+<div class="bt">3.4.72 UI 设计稿 v2 · 平板优化（横屏 master-detail + 竖屏抽屉；同一份代码两套断点）</div>
+<div class="bs">改的点：侧栏从图标 rail 换成 186dp 展开栏（带角标） · 顶部搜索 · 卡片按状态分组且统一高度 · 右侧面板加「最近日志」+ 底部固定操作条 · 平板触控 34dp · 竖屏 768dp 不硬套双列，改单列 + 底部抽屉</div>
+
+<div class="frames">
+
+  <!-- 横屏 v2 -->
+  <div class="fw">
+    <div class="cap"><b>① 平板横屏（≥1000dp）</b><span class="tag">v2</span>左侧栏能塞字、能挂角标</div>
+    <div class="tabL">
+      <div class="side">
+        <div class="brand">
+          <div class="lg">OS</div>
+          <div><div class="bn">AgentOS</div><div class="bv">Debian 运行时</div></div>
+        </div>
+        <div class="nav">
+          <div class="ni"><span class="g">⌂</span>概览</div>
+          <div class="ni on"><span class="g">▦</span>服务商店<span class="badge">11</span></div>
+          <div class="ni"><span class="g">☰</span>任务<span class="badge warn">2</span></div>
+          <div class="ni"><span class="g">▭</span>文件</div>
+          <div class="ni"><span class="g">⋯</span>我的</div>
+        </div>
+        <div class="devbox">
+          <div class="dl">这台设备</div>
+          <div class="dr"><span>电量</span><span>78%</span></div>
+          <div class="dr"><span>局域网</span><span>192.168.0.14</span></div>
+          <div class="dr"><span>在跑</span><span>3 / 11</span></div>
+        </div>
+      </div>
+
+      <div class="main">
+        <div class="top">
+          <div><h3>服务商店</h3><div class="hm">11 个模板 · 已装 3 · 在跑 2</div></div>
+          <div class="search">⌕ 搜模板，如 git / 笔记 / 下载</div>
+        </div>
+        <div class="filters">
+          <span class="chip on">全部<b>11</b></span>
+          <span class="chip">在跑<b>2</b></span>
+          <span class="chip">已停止<b>1</b></span>
+          <span class="chip">未安装<b>8</b></span>
+        </div>
+        <div class="scrollbox">
+          <div class="grp ok">在跑 · 2</div>
+          <div class="g2">
+            <div class="card sel">
+              <div class="cr"><div class="ico">▶</div>
+                <div class="gr"><div class="nm">影视站 · 苹果CMS</div><div class="mt">:8091 · 已跑 2 小时</div></div>
+                <span class="pill run">运行中</span></div>
+              <div class="ds">前台后台都齐，采集已开；片库 11.8 万条。</div>
+              <div class="btns"><div class="btn primary">打开站点</div></div>
+            </div>
+            <div class="card">
+              <div class="cr"><div class="ico">⇄</div>
+                <div class="gr"><div class="nm">代理加速 · Clash</div><div class="mt">:7890 · 已跑 41 分钟</div></div>
+                <span class="pill run">运行中</span></div>
+              <div class="ds">命令默认走代理已开；订阅 3 节点，代理通 150 ms。</div>
+              <div class="btns"><div class="btn primary">打开控制台</div></div>
+            </div>
+          </div>
+
+          <div class="grp stop">已停止 · 1</div>
+          <div class="g2">
+            <div class="card">
+              <div class="cr"><div class="ico">✎</div>
+                <div class="gr"><div class="nm">Memos · 随手记</div><div class="mt">:5230 · 停了 6 分钟</div></div>
+                <span class="pill stop">已停止</span></div>
+              <div class="ds">起不来会在日志里说断在哪一步，不用猜。</div>
+              <div class="btns"><div class="btn ok">启动</div><div class="btn ghost">日志</div></div>
+            </div>
+            <div class="card inst">
+              <div class="cr"><div class="ico">▤</div>
+                <div class="gr"><div class="nm">FileBrowser</div><div class="mt">:8080 · 8.9 MB</div></div>
+                <span class="pill i">安装中 42%</span></div>
+              <div class="pb"><i></i></div>
+              <div class="pt"><span>3.7 / 8.9 MB · 1.2 MB/s</span><span>约 5 秒</span></div>
+              <div class="btns"><div class="btn warn">停下</div><div class="btn ghost">放后台</div></div>
+            </div>
+          </div>
+
+          <div class="grp none">未安装 · 8</div>
+          <div class="g2">
+            <div class="card">
+              <div class="cr"><div class="ico">⎇</div>
+                <div class="gr"><div class="nm">Gitea · 私有 Git</div><div class="mt">:3000 · 102 MB</div></div>
+                <span class="pill none">未安装</span></div>
+              <div class="ds">手机上的私有 Git 仓库，装前会让你定管理员密码。</div>
+              <div class="btns"><div class="btn primary">安装</div><div class="btn ghost">说明</div></div>
+            </div>
+            <div class="card">
+              <div class="cr"><div class="ico">↓</div>
+                <div class="gr"><div class="nm">aria2 · AriaNg</div><div class="mt">:6800 · 1.2 MB</div></div>
+                <span class="pill none">未安装</span></div>
+              <div class="ds">HTTP / BT / 磁力都能挂，装完 RPC 已配好。</div>
+              <div class="btns"><div class="btn primary">安装</div><div class="btn ghost">说明</div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="drag"><span></span></div>
+
+      <div class="panel">
+        <div class="ph">
+          <div class="ico">▶</div>
+          <div class="gr"><div class="n">影视站</div><div class="s">苹果CMS 10 · 采集 Pro</div></div>
+          <span class="pill run">运行中</span>
+        </div>
+        <div class="pbody">
+          <div class="sec">
+            <h5>访问</h5>
+            <div class="kv"><span class="k">本机</span><span class="v a">127.0.0.1:8091 ›</span></div>
+            <div class="kv"><span class="k">同 WiFi</span><span class="v a">192.168.0.14:8091 ›</span></div>
+            <div class="kv"><span class="k">看着</span><span class="v a">内置浏览器 ›</span></div>
+          </div>
+          <div class="sec">
+            <h5>门户 + HTTPS</h5>
+            <div class="kv"><span class="k">状态</span><span class="v" style="color:#34C77B">已开 · 8443 / 8444</span></div>
+            <div class="kv"><span class="k">门户</span><span class="v a">...:8443/ ›</span></div>
+            <div class="btns" style="margin-top:6px"><div class="btn">下载 CA</div><div class="btn ghost">关掉</div></div>
+          </div>
+          <div class="sec">
+            <h5>最近日志</h5>
+            <div class="log">
+              <div><b>[12:04]</b> php-fpm 已就绪 :9000</div>
+              <div><b>[12:04]</b> nginx 8091 / 8443 ok</div>
+              <div><b>[11:58]</b> 采集 新增 128 部</div>
+            </div>
+            <div class="kv" style="border:0;padding-top:6px"><span class="k"> </span><span class="v a">全部日志 ›</span></div>
+          </div>
+        </div>
+        <div class="pfoot">
+          <div class="btn ok" style="flex:0 0 96px">重启</div>
+          <div class="btn" style="flex:0 0 84px">配置</div>
+          <div class="btn primary">打开站点</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 竖屏 v2 -->
+  <div class="fw">
+    <div class="cap"><b>② 平板竖屏（720–1000dp）</b><span class="tag">单列 + 抽屉</span>不硬套双列</div>
+    <div class="tabP">
+      <div class="ptop">
+        <h3>服务商店</h3>
+        <div class="icobtn">⌕</div>
+        <div class="icobtn">⇅</div>
+      </div>
+      <div class="pfilters">
+        <span class="chip on">全部<b>11</b></span>
+        <span class="chip">在跑<b>2</b></span>
+        <span class="chip">已停止<b>1</b></span>
+        <span class="chip">未安装<b>8</b></span>
+      </div>
+      <div class="pscroll">
+        <div class="grp ok">在跑 · 2</div>
+        <div class="card pcard">
+          <div class="cr"><div class="ico">▶</div>
+            <div class="gr"><div class="nm">影视站 · 苹果CMS</div><div class="mt">:8091 · 已跑 2 小时</div></div>
+            <span class="pill run">运行中</span></div>
+          <div class="ds">前台后台都齐，采集已开；片库 11.8 万条。</div>
+          <div class="btns"><div class="btn primary">打开站点</div></div>
+        </div>
+        <div class="card pcard">
+          <div class="cr"><div class="ico">⇄</div>
+            <div class="gr"><div class="nm">代理加速 · Clash</div><div class="mt">:7890 · 已跑 41 分钟</div></div>
+            <span class="pill run">运行中</span></div>
+          <div class="ds">命令默认走代理已开；订阅 3 节点，代理通 150 ms。</div>
+          <div class="btns"><div class="btn primary">打开控制台</div></div>
+        </div>
+        <div class="grp stop">已停止 · 1</div>
+        <div class="card pcard">
+          <div class="cr"><div class="ico">✎</div>
+            <div class="gr"><div class="nm">Memos · 随手记</div><div class="mt">:5230 · 停了 6 分钟</div></div>
+            <span class="pill stop">已停止</span></div>
+          <div class="ds">起不来会在日志里说断在哪一步。</div>
+          <div class="btns"><div class="btn ok">启动</div><div class="btn ghost">日志</div></div>
+        </div>
+      </div>
+
+      <!-- 抽屉：点卡片就地展开，不跳页 -->
+      <div class="sheet">
+        <div class="grab"></div>
+        <div class="srow">
+          <div class="ico">▶</div>
+          <div class="gr"><div class="kn">影视站 · 苹果CMS</div><div class="km">:8091 · 8444 https · 片库 11.8 万</div></div>
+          <span class="pill run">运行中</span>
+        </div>
+        <div class="sbtns">
+          <div class="btn primary">打开站点</div>
+          <div class="btn">配置</div>
+          <div class="btn ghost">日志</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 说明 -->
+  <div class="notes">
+    <h4>v2 具体改了什么</h4>
+    <div class="it"><b>① 侧栏 rail → 186dp 展开栏</b><br>76dp 只能放图标，平板这么宽是浪费；展开后能显示「服务商店」全称、任务角标（2 个在跑）、底部还挂一张「这台设备」小卡（电量/局域网 IP/在跑数）。&lt;1000dp 时自动退回图标 rail。</div>
+    <div class="it"><b>② 顶部加搜索 + 数字可点的筛选</b><br>模板会越装越多，11 个能翻，30 个就找不着了。chips 上的数字就是数量，点「在跑 2」直接筛。</div>
+    <div class="it"><b>③ 卡片按状态分组，且统一高度</b><br>v1 混排会出现「一张高一张矮」的锯齿洞；现在分「在跑 / 已停止 / 未安装」三组，卡片固定 122dp（安装中 136dp 带进度），描述截两行，网格永远齐。</div>
+    <div class="it"><b>④ 右侧面板补「最近日志」+ 底部固定操作条</b><br>平板空间够，把这服务最近 3 行日志直接摊在面板里，不用点进日志页；「重启 / 配置 / 打开」固定在底部，列表再长也不用滚回去找按钮。</div>
+    <div class="it"><b>⑤ 面板可拖宽（6dp 分隔条）</b><br>要看清日志就拖宽一点；嫌挤就拖窄，网格会自己多一列。</div>
+    <div class="it"><b>⑥ 触控目标 30 → 34dp</b><br>平板手指离屏幕更远，v1 的 30dp 按钮偏小；正文 10.5 → 11px，状态胶囊 9.5 → 10px。</div>
+    <div class="it"><b>⑦ 竖屏不套双列</b><br>720–1000dp 竖屏用单列 + <span class="k2">底部抽屉</span>：点卡片从下面滑出摘要（状态/端口/主按钮），要全看再「展开详情」。比横屏双列在窄屏上更好按。</div>
+    <div class="it"><b>⑧ 一套代码三种形态</b><br>&lt;720dp 手机（底部 tab + 单列）｜720–1000dp 竖屏（单列 + 抽屉）｜≥1000dp 横屏（侧栏 + 双列 + 面板）。只切布局，卡片组件完全复用。</div>
+  </div>
+
+</div>
+</body>
+</html>

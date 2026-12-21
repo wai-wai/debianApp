@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>3.4.73 UI 方案 v3 · 浅/深双主题 + 两列卡片</title>
+<style>
+:root{--f:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#e9edf3;font-family:var(--f);color:#0F172A;padding:28px 32px 40px}
+h1{font-size:24px;letter-spacing:.2px}
+.sub{color:#5b6b82;font-size:13px;margin-top:6px}
+.wrap{display:flex;gap:26px;flex-wrap:wrap;margin-top:22px;align-items:flex-start}
+.phone{width:390px;height:820px;border-radius:40px;overflow:hidden;box-shadow:0 24px 60px rgba(15,23,42,.22),0 2px 6px rgba(15,23,42,.12);position:relative;display:flex;flex-direction:column;border:6px solid #0b1018}
+.phone.light{border-color:#d7deea}
+.cap{text-align:center;font-size:13px;color:#42526b;margin-top:10px;font-weight:600}
+.frame{display:flex;flex-direction:column;align-items:center}
+
+/* ===== dark ===== */
+.dark{--bg:#0A0D12;--sf:#141A22;--sf2:#1B2330;--ln:rgba(255,255,255,.075);--tx:#F2F5FA;--dm:#8B98AB;--ac:#5B8DFF;--ok:#34C77B;--wn:#F0B429;--er:#F2555A;--pri:#3D6FF5;--okb:rgba(52,199,123,.14);--acb:rgba(91,141,255,.14);--grayb:rgba(255,255,255,.06);--shadow:none}
+.light{--bg:#F2F5F9;--sf:#FFFFFF;--sf2:#F1F5FA;--ln:rgba(15,23,42,.07);--tx:#0F172A;--dm:#64748B;--ac:#3B6FF6;--ok:#16A56B;--wn:#C98A0B;--er:#E5484D;--pri:#3B6FF6;--okb:rgba(22,165,107,.10);--acb:rgba(59,111,246,.10);--grayb:rgba(15,23,42,.05);--shadow:0 1px 2px rgba(15,23,42,.05)}
+
+.screen{background:var(--bg);color:var(--tx);flex:1;overflow:hidden;display:flex;flex-direction:column}
+.top{padding:16px 16px 8px;display:flex;align-items:center;justify-content:space-between}
+.brand{display:flex;align-items:center;gap:10px}
+.logo{width:36px;height:36px;border-radius:11px;background:linear-gradient(145deg,#5B8DFF,#3B5BDB);display:grid;place-items:center;color:#fff;font-weight:700;font-size:15px;letter-spacing:-.5px}
+.brand b{font-size:16.5px;font-weight:700;display:block;line-height:1.2}
+.brand small{font-size:11px;color:var(--dm)}
+.chip{font-size:11px;padding:5px 10px;border-radius:999px;background:var(--grayb);color:var(--dm);display:flex;align-items:center;gap:5px}
+.chip i{width:6px;height:6px;border-radius:50%;background:var(--ok);display:block}
+.body{flex:1;overflow:hidden;padding:4px 14px 90px}
+
+/* summary stats 2x2 */
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:6px}
+.stat{background:var(--sf);border-radius:16px;padding:12px 13px;border:1px solid var(--ln);box-shadow:var(--shadow)}
+.stat .k{font-size:11px;color:var(--dm)}
+.stat .v{font-size:19px;font-weight:700;letter-spacing:-.2px;margin-top:3px}
+.stat .v span{font-size:11.5px;font-weight:500;color:var(--dm);margin-left:2px}
+.stat .bar{height:4px;border-radius:2px;background:var(--grayb);margin-top:8px;overflow:hidden}
+.stat .bar i{display:block;height:100%;border-radius:2px;background:var(--ac)}
+
+.sec{display:flex;align-items:center;justify-content:space-between;margin:16px 2px 9px}
+.sec b{font-size:13.5px;font-weight:700}
+.sec a{font-size:11.5px;color:var(--ac);text-decoration:none}
+
+/* two-column card grid */
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.card{background:var(--sf);border:1px solid var(--ln);border-radius:16px;padding:12px;display:flex;flex-direction:column;gap:8px;box-shadow:var(--shadow);position:relative;min-height:118px}
+.card .row{display:flex;align-items:center;justify-content:space-between}
+.ico{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;flex:none}
+.ico svg{width:18px;height:18px;stroke-width:1.8;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round}
+.ico.blue{background:var(--acb);color:var(--ac)}
+.ico.green{background:var(--okb);color:var(--ok)}
+.ico.gray{background:var(--grayb);color:var(--dm)}
+.pill{font-size:10px;padding:3px 8px;border-radius:999px;font-weight:600;letter-spacing:.2px}
+.pill.ok{color:var(--ok);background:var(--okb)}
+.pill.off{color:var(--dm);background:var(--grayb)}
+.pill.run{color:var(--ac);background:var(--acb)}
+.card h4{font-size:13.5px;font-weight:650;line-height:1.25}
+.card .meta{font-size:11px;color:var(--dm);margin-top:-3px}
+.card .foot{display:flex;gap:6px;margin-top:auto}
+.btn{flex:1;text-align:center;font-size:11.5px;font-weight:600;padding:7px 0;border-radius:10px;border:1px solid var(--ln);color:var(--tx);background:transparent}
+.btn.pri{background:var(--pri);border-color:transparent;color:#fff}
+.btn.soft{background:var(--acb);color:var(--ac);border-color:transparent}
+.btn.warn{color:var(--er);border-color:rgba(242,85,90,.25)}
+
+/* progress card spans two cols */
+.card.wide{grid-column:1 / span 2;min-height:0}
+.prog{height:6px;border-radius:3px;background:var(--grayb);overflow:hidden}
+.prog i{display:block;height:100%;background:linear-gradient(90deg,var(--ac),#6ea8ff);border-radius:3px;width:62%}
+.pmeta{display:flex;justify-content:space-between;font-size:11px;color:var(--dm)}
+
+/* bottom nav */
+.nav{position:absolute;left:0;right:0;bottom:0;height:66px;background:color-mix(in srgb,var(--bg) 86%,transparent);backdrop-filter:blur(14px);border-top:1px solid var(--ln);display:flex;align-items:center;justify-content:space-around;padding:0 8px 6px}
+.nav div{font-size:10.5px;color:var(--dm);display:flex;flex-direction:column;align-items:center;gap:3px;font-weight:500}
+.nav div.on{color:var(--ac)}
+.nav svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+
+/* detail screen */
+.dhead{padding:14px 16px 6px}
+.back{font-size:12px;color:var(--ac);margin-bottom:8px;display:block}
+.ttl{display:flex;align-items:center;gap:11px}
+.ttl h2{font-size:19px;font-weight:700;letter-spacing:-.2px}
+.ttl .meta{font-size:11.5px;color:var(--dm);margin-top:2px}
+.group{background:var(--sf);border:1px solid var(--ln);border-radius:16px;padding:4px 14px;margin-top:12px;box-shadow:var(--shadow)}
+.item{display:flex;align-items:center;justify-content:space-between;padding:11px 0;border-bottom:1px solid var(--ln);font-size:12.5px}
+.item:last-child{border-bottom:none}
+.item .l{color:var(--dm);font-size:11.5px;display:flex;align-items:center;gap:8px}
+.item .r{font-weight:600}
+.item .r.ok{color:var(--ok)}
+.item .r.ac{color:var(--ac)}
+.dot{width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.hero{display:flex;gap:8px;margin-top:12px}
+.hero .btn{padding:12px 0;font-size:12.5px;border-radius:12px}
+.cmdbox{background:var(--sf2);border-radius:12px;padding:11px 12px;font-family:ui-monospace,Menlo,monospace;font-size:11px;color:var(--dm);line-height:1.5;margin-top:8px;word-break:break-all}
+.tag{font-size:10px;padding:2px 7px;border-radius:6px;background:var(--acb);color:var(--ac);font-weight:600;margin-left:6px}
+
+/* color board */
+.board{background:#fff;border-radius:20px;padding:20px 22px;box-shadow:0 2px 8px rgba(15,23,42,.06);width:420px}
+.board h3{font-size:14px;margin-bottom:12px}
+.sw{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}
+.sw div{width:58px;height:44px;border-radius:10px;font-size:9px;color:#fff;display:flex;align-items:flex-end;padding:3px 4px}
+.note{font-size:12px;color:#5b6b82;line-height:1.75}
+.note li{margin-left:16px}
+</style></head><body>
+<h1>Debian 环境 3.4.73 · UI 方案 v3（评审稿）</h1>
+<p class="sub">浅色 / 深色双主题 · 手机两列卡片 · 卡片点进去看细节 · 命令行只留在「我的 → 终端」</p>
+<div class="wrap">
+
+<!-- 1 dark overview -->
+<div class="frame"><div class="phone dark"><div class="screen">
+  <div class="top"><div class="brand"><div class="logo">D</div><div><b>Debian 环境</b><small>arm64 · 3.4.73</small></div></div><div class="chip"><i></i>5 个服务在跑</div></div>
+  <div class="body">
+    <div class="stats">
+      <div class="stat"><div class="k">分区剩余</div><div class="v">76.0<span>GB</span></div><div class="bar"><i style="width:35%"></i></div></div>
+      <div class="stat"><div class="k">rootfs 占用</div><div class="v">2.2<span>GB</span></div><div class="bar"><i style="width:62%"></i></div></div>
+    </div>
+    <div class="sec"><b>我的服务</b><a>全部 ›</a></div>
+    <div class="grid">
+      <div class="card"><div class="row"><div class="ico blue"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/></svg></div><span class="pill ok">运行中</span></div><h4>苹果CMS 影视站</h4><div class="meta">:8091 · 已跑 12 分钟</div><div class="foot"><div class="btn pri">打开</div></div></div>
+      <div class="card"><div class="row"><div class="ico green"><svg viewBox="0 0 24 24"><path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg></div><span class="pill ok">运行中</span></div><h4>FileBrowser</h4><div class="meta">:8080 · 已跑 12 分钟</div><div class="foot"><div class="btn pri">打开</div></div></div>
+      <div class="card"><div class="row"><div class="ico blue"><svg viewBox="0 0 24 24"><path d="M12 3l8 4v5c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V7z"/></svg></div><span class="pill ok">运行中</span></div><h4>AdGuard Home</h4><div class="meta">:5060 · 广告过滤</div><div class="foot"><div class="btn soft">打开</div></div></div>
+      <div class="card"><div class="row"><div class="ico green"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg></div><span class="pill ok">运行中</span></div><h4>Memos 笔记</h4><div class="meta">:5230 · 随手记</div><div class="foot"><div class="btn soft">打开</div></div></div>
+    </div>
+    <div class="sec"><b>服务商店</b><a>全部 11 个 ›</a></div>
+    <div class="grid">
+      <div class="card"><div class="row"><div class="ico gray"><svg viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg></div><span class="pill run">未安装</span></div><h4>OpenList 网盘</h4><div class="meta">:5244 · 需 57 MB</div><div class="foot"><div class="btn pri">安装</div></div></div>
+      <div class="card"><div class="row"><div class="ico gray"><svg viewBox="0 0 24 24"><path d="M6 3v12a3 3 0 0 0 3 3h6"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/><path d="M18 9v4"/></svg></div><span class="pill run">未安装</span></div><h4>Gitea 私有 Git</h4><div class="meta">:3000 · 需 102 MB</div><div class="foot"><div class="btn pri">安装</div></div></div>
+    </div>
+  </div>
+  <div class="nav">
+    <div class="on"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>概览</div>
+    <div><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>功能</div>
+    <div><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg>任务</div>
+    <div><svg viewBox="0 0 24 24"><path d="M4 4h6l2 2h8v13H4z"/></svg>文件</div>
+    <div><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>我的</div>
+  </div>
+</div></div><div class="cap">深色 · 概览（两列卡片）</div></div>
+
+<!-- 2 light overview -->
+<div class="frame"><div class="phone light"><div class="screen">
+  <div class="top"><div class="brand"><div class="logo">D</div><div><b>Debian 环境</b><small>arm64 · 3.4.73</small></div></div><div class="chip"><i></i>5 个服务在跑</div></div>
+  <div class="body">
+    <div class="stats">
+      <div class="stat"><div class="k">分区剩余</div><div class="v">76.0<span>GB</span></div><div class="bar"><i style="width:35%"></i></div></div>
+      <div class="stat"><div class="k">rootfs 占用</div><div class="v">2.2<span>GB</span></div><div class="bar"><i style="width:62%"></i></div></div>
+    </div>
+    <div class="sec"><b>我的服务</b><a>全部 ›</a></div>
+    <div class="grid">
+      <div class="card"><div class="row"><div class="ico blue"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/></svg></div><span class="pill ok">运行中</span></div><h4>苹果CMS 影视站</h4><div class="meta">:8091 · 已跑 12 分钟</div><div class="foot"><div class="btn pri">打开</div></div></div>
+      <div class="card"><div class="row"><div class="ico green"><svg viewBox="0 0 24 24"><path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg></div><span class="pill ok">运行中</span></div><h4>FileBrowser</h4><div class="meta">:8080 · 已跑 12 分钟</div><div class="foot"><div class="btn pri">打开</div></div></div>
+      <div class="card"><div class="row"><div class="ico blue"><svg viewBox="0 0 24 24"><path d="M12 3l8 4v5c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V7z"/></svg></div><span class="pill ok">运行中</span></div><h4>AdGuard Home</h4><div class="meta">:5060 · 广告过滤</div><div class="foot"><div class="btn soft">打开</div></div></div>
+      <div class="card"><div class="row"><div class="ico green"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg></div><span class="pill ok">运行中</span></div><h4>Memos 笔记</h4><div class="meta">:5230 · 随手记</div><div class="foot"><div class="btn soft">打开</div></div></div>
+      <div class="card wide"><div class="row"><div style="display:flex;align-items:center;gap:9px"><div class="ico blue"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 21h16"/></svg></div><div><h4>正在安装 · OpenList 网盘</h4><div class="meta">正在下载安装包</div></div></div><span class="pill run">62%</span></div><div class="prog"><i></i></div><div class="pmeta"><span>3.4 / 5.5 MB · 128 KB/s</span><span>约 40 秒后装好</span></div></div>
+    </div>
+  </div>
+  <div class="nav">
+    <div class="on"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>概览</div>
+    <div><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>功能</div>
+    <div><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg>任务</div>
+    <div><svg viewBox="0 0 24 24"><path d="M4 4h6l2 2h8v13H4z"/></svg>文件</div>
+    <div><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>我的</div>
+  </div>
+</div></div><div class="cap">浅色 · 概览 + 安装进度卡（跨两列）</div></div>
+
+<!-- 3 dark detail -->
+<div class="frame"><div class="phone dark"><div class="screen">
+  <div class="dhead">
+    <span class="back">‹ 服务商店</span>
+    <div class="ttl"><div class="ico blue" style="width:42px;height:42px;border-radius:12px"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/></svg></div><div><h2>苹果CMS 影视站</h2><div class="meta">:8091 · 运行中 · 已跑 12 分钟</div></div></div>
+    <div class="hero"><div class="btn pri">在 App 里看片</div><div class="btn soft">查看日志</div></div>
+  </div>
+  <div class="body" style="padding-top:2px">
+    <div class="group">
+      <div class="item"><span class="l"><span class="dot"></span>运行状态</span><span class="r ok">正常</span></div>
+      <div class="item"><span class="l">内存 / CPU</span><span class="r">7.6 MB · 空闲</span></div>
+      <div class="item"><span class="l">局域网访问</span><span class="r ac">http://192.168.0.5:8091/</span></div>
+    </div>
+    <div class="sec"><b>配置与管理</b></div>
+    <div class="group">
+      <div class="item"><span class="l">后台账号</span><span class="r">admin · 随机密码</span></div>
+      <div class="item"><span class="l">门户 + HTTPS</span><span class="r ok">已开</span></div>
+      <div class="item"><span class="l">站点备份</span><span class="r">2 份 · 最新 100 MB</span></div>
+      <div class="item"><span class="l">开机自启 / 掉线拉起</span><span class="r ok">开 · 开</span></div>
+    </div>
+    <div class="sec"><b>高级（一般不用动）</b></div>
+    <div class="group" style="padding-bottom:12px">
+      <div class="item" style="border-bottom:none"><span class="l">启动方式</span><span class="r ac">查看 / 编辑 ›</span></div>
+      <div class="cmdbox">sh /opt/maccms10/start-all.sh …<span class="tag">点开后可直接编辑</span></div>
+    </div>
+  </div>
+  <div class="nav">
+    <div class="on"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>概览</div>
+    <div><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>功能</div>
+    <div><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg>任务</div>
+    <div><svg viewBox="0 0 24 24"><path d="M4 4h6l2 2h8v13H4z"/></svg>文件</div>
+    <div><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>我的</div>
+  </div>
+</div></div><div class="cap">深色 · 服务详情（卡片分组，命令行默认折叠）</div></div>
+
+<!-- 4 light store -->
+<div class="frame"><div class="phone light"><div class="screen">
+  <div class="dhead">
+    <div style="display:flex;align-items:center;justify-content:space-between"><h2 style="font-size:21px;font-weight:700">服务商店</h2><span class="chip">11 个模板 · 5 个已装</span></div>
+    <div style="margin-top:12px;display:flex;gap:8px;overflow:hidden">
+      <span class="chip" style="background:var(--ac);color:#fff;border-radius:999px;padding:6px 12px">全部 11</span>
+      <span class="chip">在跑 5</span><span class="chip">已停 0</span><span class="chip">未装 6</span>
+    </div>
+  </div>
+  <div class="body" style="padding-top:6px">
+    <div class="grid">
+      <div class="card"><div class="row"><div class="ico gray"><svg viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg></div><span class="pill run">未安装</span></div><h4>OpenList 网盘</h4><div class="meta">:5244 · 需 57 MB</div><div class="foot"><div class="btn pri">安装</div><div class="btn">说明</div></div></div>
+      <div class="card"><div class="row"><div class="ico gray"><svg viewBox="0 0 24 24"><path d="M12 2v4m0 12v4M2 12h4m12 0h4M5 5l3 3m8 8l3 3M19 5l-3 3M8 16l-3 3"/></svg></div><span class="pill run">未安装</span></div><h4>mihomo 代理</h4><div class="meta">:7890 · 需 22 MB</div><div class="foot"><div class="btn pri">安装</div><div class="btn">说明</div></div></div>
+      <div class="card"><div class="row"><div class="ico gray"><svg viewBox="0 0 24 24"><path d="M6 3v12a3 3 0 0 0 3 3h6"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/></svg></div><span class="pill run">未安装</span></div><h4>Gitea</h4><div class="meta">:3000 · 需 102 MB</div><div class="foot"><div class="btn pri">安装</div><div class="btn">说明</div></div></div>
+      <div class="card"><div class="row"><div class="ico gray"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 21h16"/></svg></div><span class="pill run">未安装</span></div><h4>aria2 下载机</h4><div class="meta">:6800 · 需 40 MB</div><div class="foot"><div class="btn pri">安装</div><div class="btn">说明</div></div></div>
+    </div>
+    <div class="sec"><b>装过代理后 · 导入配置</b></div>
+    <div class="grid">
+      <div class="card" style="min-height:86px"><div class="row"><div class="ico blue"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6"/><rect x="14" y="4" width="6" height="6"/><rect x="4" y="14" width="6" height="6"/><path d="M14 14h3v3h3"/></svg></div></div><h4>扫码导入</h4><div class="meta">扫订阅二维码</div></div>
+      <div class="card" style="min-height:86px"><div class="row"><div class="ico green"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/></svg></div></div><h4>粘贴板导入</h4><div class="meta">复制链接后一点</div></div>
+      <div class="card" style="min-height:86px"><div class="row"><div class="ico blue"><svg viewBox="0 0 24 24"><path d="M4 6h16v12H4z"/><path d="M4 10h16"/></svg></div></div><h4>本地文件导入</h4><div class="meta">选 .yaml / 链接文本</div></div>
+      <div class="card" style="min-height:86px"><div class="row"><div class="ico green"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4-4"/></svg></div></div><h4>本地扫描导入</h4><div class="meta">自动找 Download 里的订阅</div></div>
+    </div>
+  </div>
+  <div class="nav">
+    <div><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>概览</div>
+    <div class="on"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>功能</div>
+    <div><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg>任务</div>
+    <div><svg viewBox="0 0 24 24"><path d="M4 4h6l2 2h8v13H4z"/></svg>文件</div>
+    <div><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>我的</div>
+  </div>
+</div></div><div class="cap">浅色 · 服务商店（两列 + 代理四种导入卡）</div></div>
+
+<!-- 5 spec board -->
+<div class="board">
+  <h3>设计令牌</h3>
+  <div class="sw">
+    <div style="background:#0A0D12">深底</div><div style="background:#141A22">深卡</div><div style="background:#1B2330">深内</div>
+    <div style="background:#F2F5F9;color:#0F172A">浅底</div><div style="background:#FFFFFF;color:#0F172A;border:1px solid #e2e8f0">浅卡</div>
+    <div style="background:#5B8DFF">主色</div><div style="background:#34C77B">成功</div><div style="background:#F0B429">警告</div><div style="background:#F2555A">危险</div>
+  </div>
+  <div class="note">
+    <b>规则</b>
+    <ul>
+      <li>全 App 两列卡片（手机竖屏）；平板横屏三列 + 左侧栏</li>
+      <li>卡片 16dp 圆角、无硬描边、间距 10–12dp、卡内 12dp</li>
+      <li>状态用彩色胶囊：绿=运行中 / 蓝=进行中 / 灰=未装、已停</li>
+      <li>每张卡只放「图标 + 名称 + 一行信息 + 状态 + 一个主按钮」，其余点进去看详情</li>
+      <li>首页顶部 2×2 数据小卡（分区/rootfs/服务/采集），不再堆文字</li>
+      <li>命令行只出现在「我的 → 终端」，其他页默认折叠在“高级”里，支持编辑保存</li>
+      <li>安装卡跨两列：进度条 + 百分比 + 网速 + 剩余时间</li>
+      <li>深浅主题一键切换（我的 → 外观），跟随系统可选</li>
+    </ul>
+  </div>
+</div>
+</div>
+</body></html>

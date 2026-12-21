@@ -1,0 +1,90 @@
+# Gradle / Android
+.gradle/
+build/
+.gradle-cache/
+local.properties
+*.iml
+.idea/
+.kotlin/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# 构建产物（APK 走 Release 附件，不进仓库）
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+
+# rootfs 缓存/产物（几十 MB，不入库）
+rootfs-tools/cache/
+rootfs-tools/out/
+*.tar.gz
+*.tar.xz
+
+# 系统
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 日志与临时文件
+*.log
+*.tmp
+*.bak
+# 调试产物：一次性脚本、中间 HTML、抓包文本、临时压缩包（不入库）
+# 已入库的文件不受影响；以后确实要留的证据件用 git add -f 强加
+artifacts/**/*.html
+artifacts/**/*.txt
+artifacts/**/*.xml
+artifacts/**/*.tgz
+artifacts/**/*.tar
+artifacts/dev/*
+!artifacts/dev/mycj-pkg2/
+# 以 _ 开头的调试截图（正式证据图不带下划线前缀）
+artifacts/**/_*.png
+# artifacts 根目录的一次性脚本与临时目录（安装脚本除外）
+artifacts/_*/
+artifacts/*.sh
+artifacts/*.php
+artifacts/*.jsh
+artifacts/*.zip
+artifacts/*.png
+!artifacts/install-apk.ps1
+!artifacts/tpl-install.ps1
+# 仓库根的临时图片
+/*.png
+# 其余历史证据图与散件（新截图入库时用 git add -f）
+artifacts/_*
+artifacts/*.py
+artifacts/*.sed
+artifacts/*.js
+artifacts/*.json
+artifacts/*.toml
+artifacts/shim/
+artifacts/*/*.png
+artifacts/**/_*.sh
+artifacts/**/_*.sql
+# 3.4.25 全量采集的原始 JSON、生成的 SQL 与离线翻译模型（几百 MB，不入库）
+artifacts/3.4.25/raw/
+artifacts/3.4.25/models/
+artifacts/3.4.25/sql1/
+artifacts/3.4.25/sql2/
+artifacts/3.4.25/sqldocker/
+artifacts/3.4.25/pipchk/
+artifacts/3.4.25/x/
+artifacts/3.4.25/*.tgz
+artifacts/3.4.25/*.sql
+artifacts/3.4.25/*.jsonl
+
+# 站点/数据库备份包（单份 240 MB 起，不入库）
+backups/
+
+dist/*-src.zip
+
+# 片库/站点 SQL 含账号 hash 与片单数据，不入公开仓（上传走 Gitee Release 附件）
+artifacts/**/*.sql
+artifacts/**/*.sql.gz
+artifacts/**/site-sync/
+
+artifacts/apk-parts-*/

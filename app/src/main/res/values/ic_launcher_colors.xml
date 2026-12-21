@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 应用图标底色：比界面底色再深一点，白色线条压上去才够亮；
+     真机桌面壁纸大多是亮的，深底白线的图标在桌面上一眼能挑出来 -->
+<resources>
+    <color name="ic_launcher_background">#0C1420</color>
+    <color name="ic_launcher_stroke">#F1F5F9</color>
+    <color name="ic_launcher_accent">#4C8DFF</color>
+    <color name="ic_launcher_ok">#34C77B</color>
+</resources>

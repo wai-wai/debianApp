@@ -1,0 +1,1440 @@
+package com.agentos.vmprobe;
+
+import android.content.Context;
+import android.util.Base64;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.net.URLDecoder;
+import java.net.URLEncoder;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CodingErrorAction;
+import java.nio.channels.SelectionKey;
+import java.nio.channels.Selector;
+import java.nio.channels.ServerSocketChannel;
+import java.nio.channels.SocketChannel;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Date;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * 3.5.28 内网电脑访问中心：手机自己当一台小服务器，同 WiFi 的电脑用浏览器打开
+ * {@code http://手机IP:8086/}，就能看到当前在跑的服务入口、共享代理和共享文件夹。
+ *
+ * <p>只跑在 Java 层（普通 socket），不依赖 guest 进程；Basic Auth 保护（账号 agentos +
+ * App 里随机生成的密码）；共享文件夹固定为 {@code rootfs/root/share}（guest 内 /root/share），
+ * 支持浏览、下载、浏览器表单上传（multipart，单文件上限 32 MB）。
+ */
+public final class LanPortal {
+
+    public interface ServiceAction {
+        void done(boolean ok, String message);
+    }
+
+    public interface Host {
+        String password();
+        String deviceName();
+        String ip();
+        /** 每项 {标题, 地址, 说明}，由 App 每次请求实时探测生成 */
+        List<String[]> links();
+        /** 3.5.31：每项 {名称, 端口, 运行中(1/0), 手动暂停(1/0)}，用于电脑端直接启停服务 */
+        List<String[]> services();
+        void controlService(String port, String action, ServiceAction done);
+        File shareDir();
+    }
+
+    private static final int[] PORTS = {8086, 8087, 8089, 8091, 8094, 8096, 8097};
+    private static final int MAX_HEADER = 32 * 1024;
+    private static final int MAX_UPLOAD = 32 * 1024 * 1024;
+    /** 3.5.33：一次批量上传总大小上限（单个文件仍限 32 MB） */
+    private static final int MAX_BATCH_UPLOAD = 64 * 1024 * 1024;
+    private static final int MAX_TEXT = 512 * 1024;
+    private static final int MAX_FORM = 2 * 1024 * 1024;
+    private static final ExecutorService POOL = Executors.newCachedThreadPool();
+
+    private static volatile boolean running;
+    private static volatile int port;
+    private static volatile Host host;
+    private static volatile ServerSocketChannel server;
+    private static volatile Selector selector;
+    private static volatile Thread loopThread;
+    private static volatile String lastError = "";
+
+    private LanPortal() {
+    }
+
+    static synchronized int start(Context ctx, Host h, int preferPort) {
+        if (running && port > 0 && h != null && preferPort == port) {
+            host = h;
+            return port;
+        }
+        stop();
+        if (h == null) return 0;
+        host = h;
+        lastError = "";
+        List<Integer> order = new ArrayList<>();
+        if (preferPort > 0) order.add(preferPort);
+        for (int p : PORTS) if (!order.contains(p)) order.add(p);
+        for (int p : order) {
+            ServerSocketChannel ch = null;
+            Selector sel = null;
+            try {
+                ch = ServerSocketChannel.open();
+                ch.configureBlocking(false);
+                ch.socket().setReuseAddress(true);
+                ch.bind(new InetSocketAddress("0.0.0.0", p), 16);
+                sel = Selector.open();
+                ch.register(sel, SelectionKey.OP_ACCEPT);
+                final ServerSocketChannel cur = ch;
+                final Selector curSel = sel;
+                server = ch;
+                selector = sel;
+                port = p;
+                running = true;
+                Thread t = new Thread(() -> {
+                    try {
+                        loop(cur, curSel);
+                    } finally {
+                        try { cur.close(); } catch (Throwable ignored) {}
+                        try { curSel.close(); } catch (Throwable ignored) {}
+                    }
+                }, "lan-portal");
+                t.setDaemon(true);
+                loopThread = t;
+                t.start();
+                return p;
+            } catch (Throwable e) {
+                lastError = e.getClass().getSimpleName();
+                try {
+                    if (ch != null) ch.close();
+                } catch (Throwable ignored) {
+                }
+                try {
+                    if (sel != null) sel.close();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        running = false;
+        port = 0;
+        server = null;
+        selector = null;
+        return 0;
+    }
+
+    static synchronized void stop() {
+        running = false;
+        ServerSocketChannel ch = server;
+        Selector sel = selector;
+        server = null;
+        selector = null;
+        port = 0;
+        if (sel != null) {
+            try { sel.wakeup(); } catch (Throwable ignored) {}
+        }
+        if (ch != null) {
+            try { ch.close(); } catch (Throwable ignored) {}
+        }
+        if (sel != null) {
+            try { sel.close(); } catch (Throwable ignored) {}
+        }
+        Thread t = loopThread;
+        loopThread = null;
+        if (t != null && t != Thread.currentThread()) {
+            try {
+                t.join(900);
+            } catch (InterruptedException ignored) {
+            }
+        }
+    }
+
+    static boolean isRunning() {
+        return running;
+    }
+
+    static int port() {
+        return running ? port : 0;
+    }
+
+    static String lastError() {
+        return lastError == null ? "" : lastError;
+    }
+
+    private static void loop(ServerSocketChannel ch, Selector sel) {
+        while (running && server == ch) {
+            try {
+                sel.select(400);
+                Iterator<SelectionKey> it = sel.selectedKeys().iterator();
+                while (it.hasNext()) {
+                    SelectionKey k = it.next();
+                    it.remove();
+                    if (!k.isValid() || !k.isAcceptable()) continue;
+                    SocketChannel sc;
+                    while ((sc = ch.accept()) != null) {
+                        final Socket s = sc.socket();
+                        final Host h = host;
+                        if (h == null) {
+                            try { s.close(); } catch (Throwable ignored) {}
+                            continue;
+                        }
+                        POOL.execute(() -> serve(s, h));
+                    }
+                }
+            } catch (Throwable e) {
+                if (!running || server != ch) break;
+                try { Thread.sleep(300); } catch (InterruptedException ignored) {}
+            }
+        }
+    }
+
+    private static void serve(Socket s, Host h) {
+        try {
+            s.setSoTimeout(20000);
+            InputStream in = s.getInputStream();
+            OutputStream out = s.getOutputStream();
+            byte[] headBytes = readHeadBytes(in);
+            if (headBytes == null || headBytes.length == 0) return;
+            String head = new String(headBytes, StandardCharsets.ISO_8859_1);
+            String[] lines = head.split("\r\n");
+            if (lines.length == 0) return;
+            String[] req = lines[0].split(" ");
+            if (req.length < 2) return;
+            String method = req[0].toUpperCase(Locale.ROOT);
+            String target = req[1];
+            int q = target.indexOf('?');
+            String query = q >= 0 ? target.substring(q + 1) : "";
+            if (q >= 0) target = target.substring(0, q);
+            String path;
+            try {
+                path = URLDecoder.decode(target.replace("+", "%2B"), "UTF-8");
+            } catch (Throwable e) {
+                path = target;
+            }
+            Map<String, String> hd = new LinkedHashMap<>();
+            for (int i = 1; i < lines.length; i++) {
+                int c = lines[i].indexOf(':');
+                if (c <= 0) continue;
+                hd.put(lines[i].substring(0, c).trim().toLowerCase(Locale.ROOT),
+                        lines[i].substring(c + 1).trim());
+            }
+
+            if (!authorized(hd.get("authorization"), h.password())) {
+                drainBody(in, hd);
+                send(out, 401, "Unauthorized", "text/html; charset=utf-8",
+                        ("<!doctype html><meta charset=\"utf-8\"><title>需要登录</title>"
+                                + "<body style=\"font-family:system-ui;padding:32px;background:#f5f6f8\">"
+                                + "<h2>AgentOS 内网服务台</h2><p>需要账号密码：账号 <b>agentos</b>，"
+                                + "密码在手机 App「概览 → 电脑访问」里查看。</p></body>").getBytes(StandardCharsets.UTF_8),
+                        "WWW-Authenticate: Basic realm=\"AgentOS LAN Portal\", charset=\"UTF-8\"\r\n");
+                return;
+            }
+
+            if ("GET".equals(method) && "/api/status".equals(path)) {
+                sendJson(out, statusJson(h));
+                return;
+            }
+            if (("GET".equals(method) || "HEAD".equals(method))
+                    && ("/".equals(path) || "/index.html".equals(path))) {
+                String flash = parseUrlEncoded(query).get("msg");
+                byte[] page = pageHtml(h, flash).getBytes(StandardCharsets.UTF_8);
+                send(out, 200, "OK", "text/html; charset=utf-8", "HEAD".equals(method) ? new byte[0] : page, "");
+                return;
+            }
+            if ("POST".equals(method) && "/services/control".equals(path)) {
+                handleServiceControl(in, out, h, hd);
+                return;
+            }
+            if ("GET".equals(method) && "/files/edit".equals(path)) {
+                handleEditGet(out, h, method, query);
+                return;
+            }
+            if (("GET".equals(method) || "HEAD".equals(method)) && "/files/preview".equals(path)) {
+                handlePreview(out, h, method, query);
+                return;
+            }
+            if (("GET".equals(method) || "HEAD".equals(method))
+                    && ("/files".equals(path) || path.startsWith("/files/"))) {
+                handleFiles(out, h, method, path, query);
+                return;
+            }
+            if ("POST".equals(method) && "/files/upload".equals(path)) {
+                handleUpload(in, out, h, hd, query);
+                return;
+            }
+            if ("POST".equals(method) && "/files/mkdir".equals(path)) {
+                handleMkdir(in, out, h, hd);
+                return;
+            }
+            if ("POST".equals(method) && "/files/delete".equals(path)) {
+                handleDelete(in, out, h, hd);
+                return;
+            }
+            if ("POST".equals(method) && "/files/save".equals(path)) {
+                handleSave(in, out, h, hd);
+                return;
+            }
+            if ("POST".equals(method) && "/files/rename".equals(path)) {
+                handleRename(in, out, h, hd);
+                return;
+            }
+            sendText(out, 404, "Not Found", "没有这个页面");
+        } catch (Throwable ignored) {
+        } finally {
+            try { s.close(); } catch (Throwable ignored) {}
+        }
+    }
+
+    private static void drainBody(InputStream in, Map<String, String> hd) {
+        try {
+            long len = Long.parseLong(hd.getOrDefault("content-length", "0"));
+            if (len <= 0 || len > MAX_FORM) return;
+            byte[] buf = new byte[8192];
+            long left = len;
+            while (left > 0) {
+                int n = in.read(buf, 0, (int) Math.min(buf.length, left));
+                if (n < 0) break;
+                left -= n;
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static boolean authorized(String header, String pwd) {
+        if (header == null || pwd == null || pwd.isEmpty()) return false;
+        if (!header.regionMatches(true, 0, "Basic ", 0, 6)) return false;
+        try {
+            String dec = new String(Base64.decode(header.substring(6).trim(), Base64.DEFAULT),
+                    StandardCharsets.UTF_8);
+            return dec.equals("agentos:" + pwd);
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    private static byte[] readHeadBytes(InputStream in) throws IOException {
+        ByteArrayOutputStream bo = new ByteArrayOutputStream(256);
+        int state = 0;
+        while (bo.size() < MAX_HEADER) {
+            int c = in.read();
+            if (c < 0) return bo.size() == 0 ? null : bo.toByteArray();
+            bo.write(c);
+            if (c == '\r') {
+                if (state == 0) state = 1;
+                else if (state == 2) state = 3;
+            } else if (c == '\n') {
+                if (state == 1) state = 2;
+                else if (state == 3) {
+                    byte[] all = bo.toByteArray();
+                    return java.util.Arrays.copyOf(all, all.length - 4);
+                }
+            } else {
+                state = 0;
+            }
+        }
+        return null;
+    }
+
+    // ---------------- 首页 / 状态 JSON ----------------
+
+    private static String pageHtml(Host h, String flash) {
+        String ip = safe(h.ip(), "手机IP");
+        String dev = esc(safe(h.deviceName(), "Android 手机"));
+        String p = String.valueOf(port);
+        String now = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(new Date());
+        StringBuilder sb = new StringBuilder(4096);
+        sb.append("<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">")
+                .append("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">")
+                .append("<title>Debian 环境 · 内网服务台</title><style>")
+                .append("*{box-sizing:border-box}body{margin:0;background:#f3f5f9;color:#1b2330;")
+                .append("font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",\"PingFang SC\",\"Microsoft YaHei\",sans-serif}")
+                .append(".wrap{max-width:960px;margin:0 auto;padding:26px 18px 40px}")
+                .append(".hero{background:linear-gradient(135deg,#2456d6,#5b3fd6);color:#fff;border-radius:18px;padding:24px 24px 20px;box-shadow:0 10px 30px rgba(36,86,214,.18)}")
+                .append(".hero h1{margin:0 0 6px;font-size:24px}.hero p{margin:4px 0;opacity:.92;font-size:14px}")
+                .append(".addr{display:inline-block;margin-top:12px;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.35);border-radius:10px;padding:8px 12px;font-family:ui-monospace,Consolas,monospace;font-size:15px;word-break:break-all}")
+                .append("h2{font-size:16px;margin:26px 0 12px}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}")
+                .append(".card{background:#fff;border:1px solid #e3e8f2;border-radius:14px;padding:14px 15px;display:flex;flex-direction:column;gap:6px;box-shadow:0 2px 10px rgba(20,35,70,.04)}")
+                .append(".card .t{font-weight:700;font-size:15px}.card .s{color:#657086;font-size:12.5px;line-height:1.5;word-break:break-all}")
+                .append(".card .u{font-family:ui-monospace,Consolas,monospace;color:#355cd0;font-size:12.5px;word-break:break-all}")
+                .append(".card .go{margin-top:6px;display:inline-block;text-align:center;background:#2456d6;color:#fff;text-decoration:none;border-radius:9px;padding:8px 10px;font-size:13px}")
+                .append(".filecard{border-color:#bfe3cc;background:#f7fdf9}.filecard .go{background:#19934f}")
+                .append(".empty{background:#fff;border:1px dashed #cfd7e6;border-radius:14px;padding:18px;color:#657086;font-size:13px}")
+                .append(".flash{background:#e9f8ef;border:1px solid #bfe3cc;color:#166534;border-radius:12px;padding:11px 14px;margin-top:14px;font-size:14px;line-height:1.5}")
+                .append(".flash.warn{background:#fff8e6;border-color:#f1d58a;color:#7a5600}")
+                .append(".pill{display:inline-block;border-radius:999px;padding:2px 8px;font-size:11.5px;font-weight:600;vertical-align:middle;margin-left:6px}")
+                .append(".pill.on{background:#e7f7ed;color:#16733c}.pill.off{background:#fdeaea;color:#b53535}.pill.hold{background:#fff4df;color:#9a6200}")
+                .append(".acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.acts form{margin:0}")
+                .append("button.sb{border:0;border-radius:9px;padding:7px 12px;font-size:12.5px;cursor:pointer;color:#fff}")
+                .append("button.sb.start{background:#19934f}button.sb.restart{background:#2456d6}button.sb.stop{background:#d64545}")
+                .append(".foot{margin-top:26px;color:#8791a5;font-size:12px;line-height:1.7}")
+                .append("</style></head><body><div class=\"wrap\">")
+                .append("<div class=\"hero\"><h1>Debian 环境 · 内网服务台</h1>")
+                .append("<p>").append(dev).append(" · 手机 IP ").append(esc(ip)).append(" · ").append(now).append("</p>")
+                .append("<p>已在 Basic Auth 保护下访问（账号 agentos）；仅同一局域网可用。</p>")
+                .append("<div class=\"addr\">电脑访问地址：http://").append(esc(ip)).append(":").append(p).append("/</div></div>");
+        if (flash != null && !flash.trim().isEmpty()) {
+            String f = flash.trim();
+            boolean warn = f.contains("失败") || f.contains("不支持") || f.contains("没有") || f.contains("不允许");
+            sb.append("<div class=\"flash").append(warn ? " warn" : "").append("\">").append(esc(f)).append("</div>");
+        }
+
+        sb.append("<h2>文件互传</h2><div class=\"grid\"><div class=\"card filecard\">")
+                .append("<div class=\"t\">共享文件夹</div>")
+                .append("<div class=\"s\">电脑浏览器直接批量上传 / 下载 / 新建文件夹 / 重命名 / 删除，文本文件可在线编辑保存，图片可在线预览；手机内路径 <b>/root/share</b>（单个文件上限 32 MB，批量整批上限 64 MB）。</div>")
+                .append("<a class=\"go\" href=\"/files/\">打开共享文件夹</a></div></div>");
+
+        List<String[]> links = h.links();
+        sb.append("<h2>手机上跑着的服务</h2>");
+        if (links == null || links.isEmpty()) {
+            sb.append("<div class=\"empty\">现在还没有在跑的服务。回到手机 App 启动服务后，刷新本页就能看到。</div>");
+        } else {
+            sb.append("<div class=\"grid\">");
+            for (String[] l : links) {
+                if (l == null || l.length < 2) continue;
+                sb.append("<div class=\"card\"><div class=\"t\">").append(esc(l[0])).append("</div>");
+                if (l.length > 2 && l[2] != null && !l[2].isEmpty()) {
+                    sb.append("<div class=\"s\">").append(esc(l[2])).append("</div>");
+                }
+                sb.append("<div class=\"u\">").append(esc(l[1])).append("</div>")
+                        .append("<a class=\"go\" href=\"").append(attr(l[1])).append("\" target=\"_blank\" rel=\"noopener\">打开服务</a></div>");
+            }
+            sb.append("</div>");
+        }
+        List<String[]> svcs = h.services();
+        sb.append("<h2>服务控制（电脑端直接启停）</h2>");
+        if (svcs == null || svcs.isEmpty()) {
+            sb.append("<div class=\"empty\">还没有登记服务。回到手机 App 安装模板或登记服务后，这里就会出现启停按钮。</div>");
+        } else {
+            sb.append("<div class=\"grid\">");
+            for (String[] s : svcs) {
+                if (s == null || s.length < 3) continue;
+                String name = safe(s[0], "服务");
+                String sp = safe(s[1], "");
+                if (sp.isEmpty()) continue;
+                boolean up = "1".equals(s[2]);
+                boolean held = s.length > 3 && "1".equals(s[3]);
+                String pill = up ? "运行中" : (held ? "手动暂停" : "已停止");
+                String pillCls = up ? "on" : (held ? "hold" : "off");
+                sb.append("<div class=\"card\" id=\"svc-").append(esc(sp)).append("\"><div class=\"t\">")
+                        .append(esc(name)).append("<span class=\"pill ").append(pillCls).append("\">")
+                        .append(pill).append("</span></div><div class=\"s\">端口 ").append(esc(sp)).append(" · ")
+                        .append(up ? "端口正在监听" : (held ? "已手动暂停，守夜不会拉起" : "端口未监听"))
+                        .append("</div><div class=\"acts\">");
+                if (up) {
+                    sb.append("<form method=\"post\" action=\"/services/control\" onsubmit=\"return svcSubmit(this, '')\">")
+                            .append("<input type=\"hidden\" name=\"port\" value=\"").append(attr(sp)).append("\">")
+                            .append("<input type=\"hidden\" name=\"action\" value=\"restart\">")
+                            .append("<button class=\"sb restart\" type=\"submit\">重新启动</button></form>")
+                            .append("<form method=\"post\" action=\"/services/control\" onsubmit=\"return svcSubmit(this, '确定停止 ")
+                            .append(esc(jsStr(name))).append(" ？停止后守夜不会自动拉起，需要手动再启动。')\">")
+                            .append("<input type=\"hidden\" name=\"port\" value=\"").append(attr(sp)).append("\">")
+                            .append("<input type=\"hidden\" name=\"action\" value=\"stop\">")
+                            .append("<button class=\"sb stop\" type=\"submit\">停止</button></form>");
+                } else {
+                    sb.append("<form method=\"post\" action=\"/services/control\" onsubmit=\"return svcSubmit(this, '')\">")
+                            .append("<input type=\"hidden\" name=\"port\" value=\"").append(attr(sp)).append("\">")
+                            .append("<input type=\"hidden\" name=\"action\" value=\"start\">")
+                            .append("<button class=\"sb start\" type=\"submit\">启动</button></form>");
+                }
+                sb.append("</div></div>");
+            }
+            sb.append("</div>");
+        }
+        sb.append("<div class=\"foot\">服务列表每次刷新实时探测（只列本机 127.0.0.1 在监听的端口）。<br>")
+                .append("下方可直接启动 / 停止 / 重启手机上已登记的服务；电脑操作与手机 App 使用同一套启停逻辑。")
+                .append("如服务本身有登录密码，请在手机 App 对应服务详情页查看；共享代理地址填到电脑系统代理或浏览器代理。</div>")
+                .append("<script>function svcSubmit(f,ask){if(ask&&!confirm(ask))return false;var b=f.querySelector('button');if(b){b.disabled=true;b.textContent='处理中…';}return true;}</script>")
+                .append("</div></body></html>");
+        return sb.toString();
+    }
+
+    private static String statusJson(Host h) {
+        try {
+            org.json.JSONObject o = new org.json.JSONObject();
+            o.put("device", safe(h.deviceName(), ""));
+            o.put("ip", safe(h.ip(), ""));
+            o.put("port", port);
+            o.put("sharePath", "/root/share");
+            org.json.JSONArray arr = new org.json.JSONArray();
+            List<String[]> links = h.links();
+            if (links != null) {
+                for (String[] l : links) {
+                    if (l == null || l.length < 2) continue;
+                    org.json.JSONObject x = new org.json.JSONObject();
+                    x.put("title", l[0]);
+                    x.put("url", l[1]);
+                    if (l.length > 2) x.put("note", l[2] == null ? "" : l[2]);
+                    arr.put(x);
+                }
+            }
+            o.put("links", arr);
+            org.json.JSONArray sarr = new org.json.JSONArray();
+            List<String[]> svcs = h.services();
+            if (svcs != null) {
+                for (String[] s : svcs) {
+                    if (s == null || s.length < 3) continue;
+                    org.json.JSONObject x = new org.json.JSONObject();
+                    x.put("name", safe(s[0], ""));
+                    x.put("port", safe(s[1], ""));
+                    x.put("running", "1".equals(s[2]));
+                    x.put("held", s.length > 3 && "1".equals(s[3]));
+                    sarr.put(x);
+                }
+            }
+            o.put("services", sarr);
+            return o.toString();
+        } catch (Throwable e) {
+            return "{\"error\":\"json\"}";
+        }
+    }
+
+    private static void sendJson(OutputStream out, String json) throws IOException {
+        send(out, 200, "OK", "application/json; charset=utf-8", json.getBytes(StandardCharsets.UTF_8), "");
+    }
+
+    private static void handleServiceControl(InputStream in, OutputStream out, Host h,
+                                             Map<String, String> hd) throws IOException {
+        Map<String, String> form = readForm(in, hd);
+        String sp = form.get("port");
+        String action = form.get("action");
+        sp = sp == null ? "" : sp.trim();
+        action = action == null ? "" : action.trim();
+        if (sp.isEmpty() || !sp.matches("[0-9]{1,5}")) {
+            sendText(out, 400, "Bad Request", "端口参数不对");
+            return;
+        }
+        if (!"start".equals(action) && !"stop".equals(action) && !"restart".equals(action)) {
+            sendText(out, 400, "Bad Request", "不支持的动作：" + action);
+            return;
+        }
+        boolean known = false;
+        List<String[]> svcs = h.services();
+        if (svcs != null) {
+            for (String[] s : svcs) {
+                if (s != null && s.length >= 2 && sp.equals(s[1])) {
+                    known = true;
+                    break;
+                }
+            }
+        }
+        if (!known) {
+            sendText(out, 404, "Not Found", "手机上没有登记端口 " + sp + " 的服务");
+            return;
+        }
+        final String actName = "start".equals(action) ? "启动" : ("stop".equals(action) ? "停止" : "重启");
+        final CountDownLatch latch = new CountDownLatch(1);
+        final String[] res = new String[2];
+        boolean got = false;
+        try {
+            h.controlService(sp, action, (ok, msg) -> {
+                res[0] = ok ? "1" : "0";
+                res[1] = msg == null ? "" : msg;
+                latch.countDown();
+            });
+            got = latch.await(25, TimeUnit.SECONDS);
+        } catch (Throwable e) {
+            got = false;
+        }
+        String msg;
+        if (!got) {
+            msg = "已提交" + actName + "请求，请稍后刷新查看状态";
+        } else {
+            msg = res[1] == null ? "" : res[1].trim();
+            if (msg.isEmpty()) msg = "1".equals(res[0]) ? ("已" + actName) : (actName + "失败");
+        }
+        sendRedirect(out, "/?msg=" + urlEnc(msg) + "#svc-" + sp);
+    }
+
+    // ---------------- 共享文件夹 ----------------
+
+    private static java.io.File shareRoot(Host h) {
+        java.io.File d = h.shareDir();
+        if (d != null && !d.isDirectory()) {
+            try { d.mkdirs(); } catch (Throwable ignored) {}
+        }
+        return d;
+    }
+
+    private static void handleFiles(OutputStream out, Host h, String method, String path, String query) throws IOException {
+        java.io.File root = shareRoot(h);
+        if (root == null) {
+            sendText(out, 500, "Internal Error", "共享目录不可用");
+            return;
+        }
+        String rel = "";
+        if (path.length() > "/files/".length()) {
+            rel = path.substring("/files/".length());
+        } else if ("/files".equals(path)) {
+            sendRedirect(out, "/files/");
+            return;
+        }
+        java.io.File f = safeResolve(root, rel);
+        if (f == null) {
+            sendText(out, 403, "Forbidden", "路径不允许");
+            return;
+        }
+        if (f.isDirectory()) {
+            if (!path.endsWith("/")) {
+                sendRedirect(out, path + "/");
+                return;
+            }
+            byte[] page = dirHtml(root, f, rel, query).getBytes(StandardCharsets.UTF_8);
+            send(out, 200, "OK", "text/html; charset=utf-8", "HEAD".equals(method) ? new byte[0] : page, "");
+            return;
+        }
+        if (!f.isFile()) {
+            sendText(out, 404, "Not Found", "没有这个文件");
+            return;
+        }
+        boolean inline = "1".equals(parseUrlEncoded(query).get("inline"));
+        sendFile(out, method, f, rel, inline);
+    }
+
+    private static java.io.File safeResolve(java.io.File root, String rel) {
+        try {
+            String r = rel == null ? "" : rel;
+            while (r.startsWith("/")) r = r.substring(1);
+            if (r.indexOf('\0') >= 0) return null;
+            String[] segs = r.split("/");
+            for (String seg : segs) {
+                if (seg.equals("..") || seg.equals(".")) return null;
+            }
+            java.io.File f = r.isEmpty() ? root : new java.io.File(root, r);
+            String rc = root.getCanonicalPath();
+            String fc = f.getCanonicalPath();
+            if (!fc.equals(rc) && !fc.startsWith(rc + java.io.File.separator)) return null;
+            return f;
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    private static String urlEnc(String s) {
+        try {
+            return URLEncoder.encode(s == null ? "" : s, "UTF-8").replace("+", "%20");
+        } catch (Throwable e) {
+            return s == null ? "" : s;
+        }
+    }
+
+    private static String encodePath(String rel) {
+        StringBuilder sb = new StringBuilder();
+        for (String seg : rel.split("/")) {
+            if (seg.isEmpty()) continue;
+            sb.append('/').append(urlEnc(seg));
+        }
+        return sb.toString();
+    }
+
+    private static String dirHtml(java.io.File root, java.io.File dir, String rel, String query) {
+        String cleanRel = cleanRel(rel);
+        String base = "/files/" + (cleanRel.isEmpty() ? "" : encodePath(cleanRel).substring(1) + "/");
+        String where = cleanRel.isEmpty() ? "/root/share" : "/root/share/" + cleanRel;
+        String uploadAction = "/files/upload" + (cleanRel.isEmpty() ? "" : "?dir=" + urlEnc(cleanRel));
+        Map<String, String> q = parseUrlEncoded(query);
+        String uploaded = q.get("up");
+        String skipped = q.get("skip");
+        StringBuilder sb = new StringBuilder(3072);
+        sb.append("<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">")
+                .append("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">")
+                .append("<title>共享文件夹 · Debian 环境</title><style>")
+                .append("body{margin:0;background:#f3f5f9;color:#1b2330;font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",\"PingFang SC\",\"Microsoft YaHei\",sans-serif}")
+                .append(".wrap{max-width:880px;margin:0 auto;padding:24px 16px 40px}a{color:#2456d6;text-decoration:none}")
+                .append(".card{background:#fff;border:1px solid #e3e8f2;border-radius:14px;padding:16px;margin-top:14px}")
+                .append("table{width:100%;border-collapse:collapse}td{padding:10px 6px;border-bottom:1px solid #eef1f7;font-size:14px}")
+                .append("td.sz{text-align:right;color:#657086;white-space:nowrap;font-size:12.5px}")
+                .append("td.act{text-align:right;white-space:nowrap;width:1%}")
+                .append(".up{background:#f7fdf9;border-color:#bfe3cc;display:flex;gap:10px;flex-wrap:wrap;align-items:center}")
+                .append(".tools{display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-top:10px;padding-top:10px;border-top:1px dashed #e0e6f0}")
+                .append("form.inline{display:inline-flex;gap:6px;align-items:center;margin:0}")
+                .append("input[type=file]{font-size:13px}input[type=text]{padding:8px 10px;border:1px solid #d5dcea;border-radius:9px;font-size:13px;width:150px;outline:none}")
+                .append("button{background:#19934f;color:#fff;border:0;border-radius:9px;padding:9px 16px;font-size:14px;cursor:pointer}")
+                .append("button.dir{background:#2456d6;padding:8px 12px;font-size:13px}button.danger{background:#d64545;padding:6px 10px;font-size:12.5px}")
+                .append("button.rename{background:#657086;padding:6px 10px;font-size:12.5px;margin-right:6px}.mini{display:inline-block;background:#eef3ff;color:#2456d6;border-radius:8px;padding:6px 10px;font-size:12.5px;margin-right:6px}")
+                .append(".thumb{width:44px;height:44px;object-fit:cover;border-radius:8px;border:1px solid #e3e8f2;vertical-align:middle;margin-right:8px;background:#fff}")
+                .append(".banner{background:#e9f8ef;border:1px solid #bfe3cc;color:#166534;border-radius:12px;padding:11px 14px;margin-top:12px;font-size:14px;line-height:1.5}")
+                .append(".banner.warn{background:#fff8e6;border-color:#f1d58a;color:#7a5600}")
+                .append(".muted{color:#657086;font-size:12.5px;line-height:1.6}h1{font-size:20px;margin:0 0 4px}")
+                .append("</style></head><body><div class=\"wrap\">")
+                .append("<h1>共享文件夹</h1><div class=\"muted\">手机内路径 ").append(esc(where))
+                .append(" · <a href=\"/\">← 返回内网服务台</a></div>");
+        if (uploaded != null && uploaded.matches("[0-9]+") && !"0".equals(uploaded)) {
+            sb.append("<div class=\"banner\">✓ 已上传 ").append(esc(uploaded)).append(" 个文件到当前目录</div>");
+        }
+        if (skipped != null && !skipped.trim().isEmpty()) {
+            sb.append("<div class=\"banner warn\">以下文件未上传：").append(esc(skipped.trim())).append("</div>");
+        }
+        sb.append("<div class=\"card up\"><form id=\"upForm\" method=\"post\" action=\"").append(attr(uploadAction))
+                .append("\" enctype=\"multipart/form-data\" style=\"display:flex;gap:10px;flex-wrap:wrap;align-items:center;width:100%\"")
+                .append(" onsubmit=\"var b=this.querySelector('button');if(b){b.disabled=true;b.textContent='上传中…';}return true;\">")
+                .append("<input type=\"file\" id=\"upFile\" name=\"file\" multiple required onchange=\"upInfo()\"> <button type=\"submit\">批量上传到当前目录</button>")
+                .append("<span id=\"pickInfo\" class=\"muted\">可一次选多个文件 · 单文件上限 32 MB · 整批上限 64 MB · 保存在 ").append(esc(where)).append("</span></form></div>");
+        sb.append("<div class=\"card\"><div class=\"muted\" style=\"margin-bottom:6px\">当前目录：").append(esc(where)).append("</div><table>");
+        if (!cleanRel.isEmpty()) {
+            int slash = cleanRel.lastIndexOf('/');
+            String parent = slash > 0 ? cleanRel.substring(0, slash) : "";
+            sb.append("<tr><td colspan=\"3\"><a href=\"/files/")
+                    .append(parent.isEmpty() ? "" : encodePath(parent).substring(1) + "/")
+                    .append("\">📁 .. 上一级</a></td></tr>");
+        }
+        java.io.File[] kids = dir.listFiles();
+        List<java.io.File> all = new ArrayList<>();
+        if (kids != null) for (java.io.File k : kids) all.add(k);
+        Collections.sort(all, (a, b) -> {
+            if (a.isDirectory() != b.isDirectory()) return a.isDirectory() ? -1 : 1;
+            return a.getName().compareToIgnoreCase(b.getName());
+        });
+        if (all.isEmpty()) {
+            sb.append("<tr><td colspan=\"3\" class=\"muted\">这个目录还是空的，上面选个文件传到手机，或在下方新建文件夹。</td></tr>");
+        } else {
+            for (java.io.File k : all) {
+                String name = k.getName();
+                String url = base + urlEnc(name);
+                if (k.isDirectory()) url += "/";
+                String itemRel = cleanRel.isEmpty() ? name : cleanRel + "/" + name;
+                boolean img = !k.isDirectory() && imageMime(name) != null;
+                sb.append("<tr><td>");
+                if (img) {
+                    String imgUrl = base + urlEnc(name) + "?inline=1";
+                    sb.append("<img class=\"thumb\" loading=\"lazy\" src=\"").append(attr(imgUrl)).append("\" alt=\"\">");
+                }
+                sb.append(k.isDirectory() ? "📁 " : (img ? "" : "📄 "))
+                        .append("<a href=\"").append(attr(url)).append("\">").append(esc(name))
+                        .append(k.isDirectory() ? "/" : "").append("</a></td><td class=\"sz\">")
+                        .append(k.isDirectory() ? "文件夹" : humanSize(k.length())).append("</td><td class=\"act\">");
+                if (img) {
+                    sb.append("<a class=\"mini\" href=\"/files/preview?path=").append(attr(urlEnc(itemRel))).append("\">预览</a>");
+                }
+                if (!k.isDirectory()) {
+                    sb.append("<a class=\"mini\" href=\"/files/edit?path=").append(attr(urlEnc(itemRel))).append("\">编辑</a>");
+                }
+                sb.append("<form class=\"inline\" method=\"post\" action=\"/files/rename\" data-old=\"").append(attr(name))
+                        .append("\" onsubmit=\"var n=prompt('重命名', this.dataset.old); if(n===null) return false; n=n.trim(); if(!n){alert('名称不能为空');return false;} this.elements['name'].value=n; return true;\">")
+                        .append("<input type=\"hidden\" name=\"path\" value=\"").append(attr(itemRel)).append("\">")
+                        .append("<input type=\"hidden\" name=\"name\" value=\"\">")
+                        .append("<button class=\"rename\" type=\"submit\">重命名</button></form>")
+                        .append("<form class=\"inline\" method=\"post\" action=\"/files/delete\" onsubmit=\"return confirm('确定删除 ")
+                        .append(esc(jsStr(name))).append(" ？").append(k.isDirectory() ? "文件夹会连同里面内容一起删除。" : "删除后不可恢复。").append("')\">")
+                        .append("<input type=\"hidden\" name=\"path\" value=\"").append(attr(itemRel)).append("\">")
+                        .append("<button class=\"danger\" type=\"submit\">删除</button></form></td></tr>");
+            }
+        }
+        sb.append("</table>")
+                .append("<div class=\"tools\"><form class=\"inline\" method=\"post\" action=\"/files/mkdir\">")
+                .append("<input type=\"hidden\" name=\"dir\" value=\"").append(attr(cleanRel)).append("\">")
+                .append("<input type=\"text\" name=\"name\" placeholder=\"新文件夹名\" maxlength=\"80\" required>")
+                .append("<button class=\"dir\" type=\"submit\">新建文件夹</button></form>")
+                .append("<span class=\"muted\">删除文件夹会连同里面的内容一起删除</span></div></div>")
+                .append("<div class=\"muted\" style=\"margin-top:14px\">支持一次选择多个文件批量上传；图片（png / jpg / jpeg / gif / webp / bmp）会显示缩略图并可点「预览」看大图；上传/下载/编辑/管理都需要手机 App 里显示的账号 agentos 与随机密码；文本文件可在线编辑，保存直接覆盖原文件。</div>")
+                .append("<script>function upInfo(){var i=document.getElementById('upFile');var f=i&&i.files?i.files:[];var s=0;for(var k=0;k<f.length;k++)s+=f[k].size;var el=document.getElementById('pickInfo');if(!el)return;if(!f.length){el.textContent='可一次选多个文件 · 单文件上限 32 MB · 整批上限 64 MB';return;}el.textContent='已选 '+f.length+' 个文件 · '+(s>=1048576?(s/1048576).toFixed(1)+' MB':(s/1024).toFixed(0)+' KB');}</script>")
+                .append("</div></body></html>");
+        return sb.toString();
+    }
+
+    private static String cleanRel(String rel) {
+        String r = rel == null ? "" : rel.trim();
+        while (r.startsWith("/")) r = r.substring(1);
+        while (r.endsWith("/")) r = r.substring(0, r.length() - 1);
+        return r;
+    }
+
+    private static String dirUrl(String rel) {
+        String c = cleanRel(rel);
+        return "/files/" + (c.isEmpty() ? "" : encodePath(c).substring(1) + "/");
+    }
+
+    private static String jsStr(String s) {
+        if (s == null) return "";
+        return s.replace("\\", "\\\\").replace("'", "\\'").replace("\r", "").replace("\n", " ");
+    }
+
+    private static Map<String, String> parseUrlEncoded(String body) {
+        Map<String, String> m = new LinkedHashMap<>();
+        if (body == null || body.isEmpty()) return m;
+        for (String kv : body.split("&")) {
+            if (kv.isEmpty()) continue;
+            int eq = kv.indexOf('=');
+            String k = eq >= 0 ? kv.substring(0, eq) : kv;
+            String v = eq >= 0 ? kv.substring(eq + 1) : "";
+            try {
+                k = URLDecoder.decode(k, "UTF-8");
+                v = URLDecoder.decode(v, "UTF-8");
+            } catch (Throwable ignored) {}
+            m.put(k, v);
+        }
+        return m;
+    }
+
+    private static Map<String, String> readForm(InputStream in, Map<String, String> hd) throws IOException {
+        return readForm(in, hd, 16384);
+    }
+
+    private static Map<String, String> readForm(InputStream in, Map<String, String> hd, int max) throws IOException {
+        long len;
+        try {
+            len = Long.parseLong(hd.getOrDefault("content-length", "-1"));
+        } catch (Throwable e) {
+            len = -1;
+        }
+        if (len <= 0 || len > max) return new LinkedHashMap<>();
+        byte[] b = new byte[(int) len];
+        int got = 0;
+        while (got < b.length) {
+            int n = in.read(b, got, b.length - got);
+            if (n < 0) break;
+            got += n;
+        }
+        return parseUrlEncoded(new String(b, 0, got, StandardCharsets.UTF_8));
+    }
+
+    private static void handleMkdir(InputStream in, OutputStream out, Host h, Map<String, String> hd) throws IOException {
+        java.io.File root = shareRoot(h);
+        if (root == null) {
+            sendText(out, 500, "Internal Error", "共享目录不可用");
+            return;
+        }
+        Map<String, String> form = readForm(in, hd);
+        String dirRel = cleanRel(form.get("dir"));
+        java.io.File parent = safeResolve(root, dirRel);
+        if (parent == null) {
+            sendText(out, 403, "Forbidden", "路径不允许");
+            return;
+        }
+        if (!parent.isDirectory()) {
+            sendText(out, 404, "Not Found", "当前目录不存在");
+            return;
+        }
+        String raw = form.get("name");
+        if (raw == null || raw.trim().isEmpty()) {
+            sendText(out, 400, "Bad Request", "文件夹名不能为空");
+            return;
+        }
+        String name = sanitizeName(raw);
+        java.io.File dst = safeResolve(parent, name);
+        if (dst == null) {
+            sendText(out, 403, "Forbidden", "文件夹名不允许");
+            return;
+        }
+        if (!dst.exists()) {
+            if (!dst.mkdirs()) {
+                sendText(out, 500, "Internal Error", "创建文件夹失败");
+                return;
+            }
+        }
+        dst.setReadable(true, false);
+        dst.setExecutable(true, false);
+        sendRedirect(out, dirUrl(dirRel));
+    }
+
+    private static void handleDelete(InputStream in, OutputStream out, Host h, Map<String, String> hd) throws IOException {
+        java.io.File root = shareRoot(h);
+        if (root == null) {
+            sendText(out, 500, "Internal Error", "共享目录不可用");
+            return;
+        }
+        Map<String, String> form = readForm(in, hd);
+        String rel = cleanRel(form.get("path"));
+        if (rel.isEmpty()) {
+            sendText(out, 403, "Forbidden", "不能删除共享根目录");
+            return;
+        }
+        java.io.File f = safeResolve(root, rel);
+        if (f == null) {
+            sendText(out, 403, "Forbidden", "路径不允许");
+            return;
+        }
+        if (!f.exists()) {
+            sendText(out, 404, "Not Found", "文件不存在");
+            return;
+        }
+        boolean ok;
+        boolean symlink = false;
+        try {
+            symlink = java.nio.file.Files.isSymbolicLink(f.toPath());
+        } catch (Throwable ignored) {}
+        if (f.isDirectory() && !symlink) {
+            ok = deleteRec(f);
+        } else {
+            ok = f.delete();
+        }
+        if (!ok) {
+            sendText(out, 500, "Internal Error", "删除失败，请重试");
+            return;
+        }
+        int slash = rel.lastIndexOf('/');
+        sendRedirect(out, dirUrl(slash > 0 ? rel.substring(0, slash) : ""));
+    }
+
+    private static void handleEditGet(OutputStream out, Host h, String method, String query) throws IOException {
+        java.io.File root = shareRoot(h);
+        if (root == null) {
+            sendText(out, 500, "Internal Error", "共享目录不可用");
+            return;
+        }
+        Map<String, String> q = parseUrlEncoded(query);
+        String rel = cleanRel(q.get("path"));
+        if (rel.isEmpty()) {
+            sendText(out, 400, "Bad Request", "缺少文件路径");
+            return;
+        }
+        java.io.File f = safeResolve(root, rel);
+        if (f == null) {
+            sendText(out, 403, "Forbidden", "路径不允许");
+            return;
+        }
+        if (!f.exists() || !f.isFile()) {
+            sendText(out, 404, "Not Found", "文件不存在");
+            return;
+        }
+        boolean saved = "1".equals(q.get("saved"));
+        byte[] page = editHtml(f, rel, saved).getBytes(StandardCharsets.UTF_8);
+        send(out, 200, "OK", "text/html; charset=utf-8", "HEAD".equals(method) ? new byte[0] : page, "");
+    }
+
+    private static String editHtml(java.io.File f, String rel, boolean saved) {
+        String parentRel = "";
+        int slash = rel.lastIndexOf('/');
+        if (slash > 0) parentRel = rel.substring(0, slash);
+        String fileUrl = "/files/" + encodePath(rel).substring(1);
+        boolean symlink = false;
+        try {
+            symlink = java.nio.file.Files.isSymbolicLink(f.toPath());
+        } catch (Throwable ignored) {}
+        String text = null;
+        String notice = "";
+        if (symlink) {
+            notice = "符号链接文件不支持在线编辑，请下载后修改。";
+        } else if (f.length() > MAX_TEXT) {
+            notice = "文件超过 512 KB，暂不支持在线编辑，请下载后修改。";
+        } else {
+            byte[] raw = null;
+            try (InputStream in = new java.io.FileInputStream(f)) {
+                ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n;
+                while (bo.size() <= MAX_TEXT + 1 && (n = in.read(buf)) > 0) bo.write(buf, 0, n);
+                raw = bo.toByteArray();
+            } catch (Throwable ignored) {}
+            if (raw == null || raw.length > MAX_TEXT) {
+                notice = "文件超过 512 KB，暂不支持在线编辑，请下载后修改。";
+            } else {
+                boolean binary = false;
+                for (byte b : raw) {
+                    if (b == 0) { binary = true; break; }
+                }
+                if (binary) {
+                    notice = "看起来是二进制文件（图片 / 压缩包等），不支持在线编辑，请下载后修改。";
+                } else {
+                    try {
+                        CharsetDecoder dec = StandardCharsets.UTF_8.newDecoder()
+                                .onMalformedInput(CodingErrorAction.REPORT)
+                                .onUnmappableCharacter(CodingErrorAction.REPORT);
+                        text = dec.decode(ByteBuffer.wrap(raw)).toString();
+                    } catch (Throwable e) {
+                        notice = "文件不是 UTF-8 文本，不能在线编辑，请下载后修改。";
+                    }
+                }
+            }
+        }
+        StringBuilder sb = new StringBuilder(3072);
+        sb.append("<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">")
+                .append("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">")
+                .append("<title>编辑 ").append(esc(f.getName())).append(" · Debian 环境</title><style>")
+                .append("body{margin:0;background:#f3f5f9;color:#1b2330;font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",\"PingFang SC\",\"Microsoft YaHei\",sans-serif}")
+                .append(".wrap{max-width:880px;margin:0 auto;padding:24px 16px 40px}a{color:#2456d6;text-decoration:none}")
+                .append(".card{background:#fff;border:1px solid #e3e8f2;border-radius:14px;padding:16px;margin-top:14px}")
+                .append(".muted{color:#657086;font-size:12.5px;line-height:1.6}h1{font-size:20px;margin:0 0 4px}")
+                .append("textarea{width:100%;min-height:420px;padding:12px;border:1px solid #d5dcea;border-radius:10px;font-family:ui-monospace,Consolas,monospace;font-size:13.5px;line-height:1.6;resize:vertical;outline:none;box-sizing:border-box}")
+                .append(".row{display:flex;gap:12px;align-items:center;margin-top:12px;flex-wrap:wrap}")
+                .append("button{background:#19934f;color:#fff;border:0;border-radius:9px;padding:10px 20px;font-size:14px;cursor:pointer}")
+                .append(".banner{background:#e9f8ef;border:1px solid #bfe3cc;color:#166534;border-radius:10px;padding:10px 12px;margin-top:12px;font-size:14px}")
+                .append(".notice{background:#fff8e6;border:1px solid #f1d58a;color:#7a5600;border-radius:10px;padding:12px;font-size:14px;line-height:1.7}")
+                .append("</style></head><body><div class=\"wrap\">")
+                .append("<h1>编辑文本文件</h1><div class=\"muted\">手机内路径 /root/share/").append(esc(rel))
+                .append(" · <a href=\"").append(attr(dirUrl(parentRel))).append("\">← 返回所在目录</a>")
+                .append(" · <a href=\"").append(attr(fileUrl)).append("\">下载原文件</a></div>");
+        if (saved) {
+            sb.append("<div class=\"banner\">✓ 已保存修改（").append(esc(f.getName())).append("）</div>");
+        }
+        sb.append("<div class=\"card\">");
+        if (text == null) {
+            sb.append("<div class=\"notice\">").append(esc(notice)).append("</div>");
+        } else {
+            sb.append("<form method=\"post\" action=\"/files/save\" onsubmit=\"return confirm('保存并覆盖手机上的原文件？')\">")
+                    .append("<input type=\"hidden\" name=\"path\" value=\"").append(attr(rel)).append("\">")
+                    .append("<textarea name=\"content\" spellcheck=\"false\">").append(esc(text)).append("</textarea>")
+                    .append("<div class=\"row\"><button type=\"submit\">保存修改</button>")
+                    .append("<span class=\"muted\">大小 ").append(humanSize(f.length()))
+                    .append(" · UTF-8 文本 · 上限 512 KB · 保存会直接覆盖手机上原文件</span></div></form>");
+        }
+        sb.append("</div></div></body></html>");
+        return sb.toString();
+    }
+
+    private static void handleSave(InputStream in, OutputStream out, Host h, Map<String, String> hd) throws IOException {
+        long len;
+        try {
+            len = Long.parseLong(hd.getOrDefault("content-length", "-1"));
+        } catch (Throwable e) {
+            len = -1;
+        }
+        if (len <= 0) {
+            sendText(out, 411, "Length Required", "缺少 Content-Length");
+            return;
+        }
+        if (len > MAX_FORM) {
+            sendText(out, 413, "Payload Too Large", "文本太大，最多 512 KB");
+            return;
+        }
+        java.io.File root = shareRoot(h);
+        if (root == null) {
+            sendText(out, 500, "Internal Error", "共享目录不可用");
+            return;
+        }
+        Map<String, String> form = readForm(in, hd, MAX_FORM);
+        String rel = cleanRel(form.get("path"));
+        if (rel.isEmpty()) {
+            sendText(out, 400, "Bad Request", "缺少文件路径");
+            return;
+        }
+        java.io.File f = safeResolve(root, rel);
+        if (f == null) {
+            sendText(out, 403, "Forbidden", "路径不允许");
+            return;
+        }
+        boolean symlink = false;
+        try {
+            symlink = java.nio.file.Files.isSymbolicLink(f.toPath());
+        } catch (Throwable ignored) {}
+        if (symlink) {
+            sendText(out, 403, "Forbidden", "符号链接文件不允许在线编辑");
+            return;
+        }
+        if (!f.exists() || !f.isFile()) {
+            sendText(out, 404, "Not Found", "文件不存在");
+            return;
+        }
+        String content = form.get("content");
+        if (content == null) content = "";
+        byte[] data = content.getBytes(StandardCharsets.UTF_8);
+        if (data.length > MAX_TEXT) {
+            sendText(out, 413, "Payload Too Large", "文本太大，最多 512 KB");
+            return;
+        }
+        try (OutputStream fo = new java.io.FileOutputStream(f)) {
+            fo.write(data);
+        } catch (Throwable e) {
+            sendText(out, 500, "Internal Error", "保存失败，请重试");
+            return;
+        }
+        f.setReadable(true, false);
+        sendRedirect(out, "/files/edit?path=" + urlEnc(rel) + "&saved=1");
+    }
+
+    private static void handleRename(InputStream in, OutputStream out, Host h, Map<String, String> hd) throws IOException {
+        java.io.File root = shareRoot(h);
+        if (root == null) {
+            sendText(out, 500, "Internal Error", "共享目录不可用");
+            return;
+        }
+        Map<String, String> form = readForm(in, hd);
+        String rel = cleanRel(form.get("path"));
+        if (rel.isEmpty()) {
+            sendText(out, 403, "Forbidden", "不能重命名共享根目录");
+            return;
+        }
+        java.io.File f = safeResolve(root, rel);
+        if (f == null) {
+            sendText(out, 403, "Forbidden", "路径不允许");
+            return;
+        }
+        if (!f.exists()) {
+            sendText(out, 404, "Not Found", "文件不存在");
+            return;
+        }
+        String raw = form.get("name");
+        if (raw == null || raw.trim().isEmpty()) {
+            sendText(out, 400, "Bad Request", "新名称不能为空");
+            return;
+        }
+        String name = sanitizeName(raw);
+        int slash = rel.lastIndexOf('/');
+        String parentRel = slash > 0 ? rel.substring(0, slash) : "";
+        if (name.equals(f.getName())) {
+            sendRedirect(out, dirUrl(parentRel));
+            return;
+        }
+        java.io.File parent = safeResolve(root, parentRel);
+        if (parent == null) {
+            sendText(out, 403, "Forbidden", "路径不允许");
+            return;
+        }
+        java.io.File dst = safeResolve(parent, name);
+        if (dst == null) {
+            sendText(out, 403, "Forbidden", "新名称不允许");
+            return;
+        }
+        if (dst.exists()) {
+            sendText(out, 409, "Conflict", "同名文件或文件夹已存在");
+            return;
+        }
+        if (!f.renameTo(dst)) {
+            sendText(out, 500, "Internal Error", "重命名失败，请重试");
+            return;
+        }
+        sendRedirect(out, dirUrl(parentRel));
+    }
+
+    private static boolean deleteRec(java.io.File f) {
+        if (f.isDirectory()) {
+            java.io.File[] kids = f.listFiles();
+            if (kids != null) {
+                for (java.io.File k : kids) {
+                    if (!deleteRec(k)) return false;
+                }
+            }
+        }
+        return f.delete();
+    }
+
+    /** 3.5.33：只对常见位图给图片 MIME；svg 等可含脚本的格式不放行内联预览 */
+    private static String imageMime(String name) {
+        String s = name == null ? "" : name.toLowerCase(Locale.ROOT);
+        int dot = s.lastIndexOf('.');
+        if (dot < 0) return null;
+        String ext = s.substring(dot + 1);
+        switch (ext) {
+            case "png": return "image/png";
+            case "jpg": case "jpeg": return "image/jpeg";
+            case "gif": return "image/gif";
+            case "webp": return "image/webp";
+            case "bmp": return "image/bmp";
+            default: return null;
+        }
+    }
+
+    private static void handlePreview(OutputStream out, Host h, String method, String query) throws IOException {
+        java.io.File root = shareRoot(h);
+        if (root == null) {
+            sendText(out, 500, "Internal Error", "共享目录不可用");
+            return;
+        }
+        Map<String, String> q = parseUrlEncoded(query);
+        String rel = cleanRel(q.get("path"));
+        if (rel.isEmpty()) {
+            sendText(out, 400, "Bad Request", "缺少文件路径");
+            return;
+        }
+        java.io.File f = safeResolve(root, rel);
+        if (f == null) {
+            sendText(out, 403, "Forbidden", "路径不允许");
+            return;
+        }
+        if (!f.exists() || !f.isFile()) {
+            sendText(out, 404, "Not Found", "文件不存在");
+            return;
+        }
+        String mime = imageMime(f.getName());
+        if (mime == null) {
+            sendText(out, 415, "Unsupported Media Type", "只支持预览 png / jpg / jpeg / gif / webp / bmp 图片");
+            return;
+        }
+        byte[] page = previewHtml(f, rel).getBytes(StandardCharsets.UTF_8);
+        send(out, 200, "OK", "text/html; charset=utf-8", "HEAD".equals(method) ? new byte[0] : page, "");
+    }
+
+    private static String previewHtml(java.io.File f, String rel) {
+        String parentRel = "";
+        int slash = rel.lastIndexOf('/');
+        if (slash > 0) parentRel = rel.substring(0, slash);
+        String fileUrl = "/files/" + encodePath(rel).substring(1);
+        String imgUrl = fileUrl + "?inline=1";
+        StringBuilder sb = new StringBuilder(2048);
+        sb.append("<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">")
+                .append("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">")
+                .append("<title>预览 ").append(esc(f.getName())).append(" · Debian 环境</title><style>")
+                .append("body{margin:0;background:#f3f5f9;color:#1b2330;font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",\"PingFang SC\",\"Microsoft YaHei\",sans-serif}")
+                .append(".wrap{max-width:960px;margin:0 auto;padding:24px 16px 40px}a{color:#2456d6;text-decoration:none}")
+                .append(".card{background:#fff;border:1px solid #e3e8f2;border-radius:14px;padding:16px;margin-top:14px}")
+                .append(".muted{color:#657086;font-size:12.5px;line-height:1.6}h1{font-size:20px;margin:0 0 4px;word-break:break-all}")
+                .append(".pv{display:block;max-width:100%;height:auto;margin:0 auto;border-radius:10px;background:#f7f9fc;border:1px solid #e3e8f2}")
+                .append(".bar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:12px}")
+                .append(".btn{display:inline-block;background:#2456d6;color:#fff;border-radius:9px;padding:8px 14px;font-size:13.5px}")
+                .append("</style></head><body><div class=\"wrap\">")
+                .append("<h1>图片预览</h1><div class=\"muted\">手机内路径 /root/share/").append(esc(rel))
+                .append(" · <a href=\"").append(attr(dirUrl(parentRel))).append("\">← 返回所在目录</a>")
+                .append(" · <a href=\"/\">内网服务台</a></div>")
+                .append("<div class=\"card\"><div class=\"muted\" style=\"margin-bottom:10px\">")
+                .append(esc(f.getName())).append(" · ").append(humanSize(f.length())).append("</div>")
+                .append("<img class=\"pv\" src=\"").append(attr(imgUrl)).append("\" alt=\"").append(attr(f.getName())).append("\">")
+                .append("<div class=\"bar\"><a class=\"btn\" href=\"").append(attr(fileUrl)).append("\">下载原图</a>")
+                .append("<span class=\"muted\">浏览器直接显示原图，不经过第三方服务</span></div></div>")
+                .append("</div></body></html>");
+        return sb.toString();
+    }
+
+    private static void sendFile(OutputStream out, String method, java.io.File f, String rel, boolean inline) throws IOException {
+        long size = f.length();
+        String name = f.getName();
+        String enc = urlEnc(name);
+        String mime = inline ? imageMime(name) : null;
+        boolean showInline = mime != null;
+        StringBuilder h = new StringBuilder(256);
+        h.append("HTTP/1.1 200 OK\r\n");
+        h.append("Content-Type: ").append(showInline ? mime : "application/octet-stream").append("\r\n");
+        h.append("Content-Length: ").append(size).append("\r\n");
+        h.append("Content-Disposition: ").append(showInline ? "inline" : "attachment")
+                .append("; filename=\"download\"; filename*=UTF-8''").append(enc).append("\r\n");
+        h.append("X-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n");
+        out.write(h.toString().getBytes(StandardCharsets.ISO_8859_1));
+        if ("HEAD".equals(method)) {
+            out.flush();
+            return;
+        }
+        try (InputStream in = new java.io.FileInputStream(f)) {
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            out.flush();
+        }
+    }
+
+    /** 3.5.33：多文件 multipart 批量上传；单文件限 32 MB，整批限 64 MB，重名自动加序号 */
+    private static void handleUpload(InputStream in, OutputStream out, Host h, Map<String, String> hd, String query) throws IOException {
+        long len;
+        try {
+            len = Long.parseLong(hd.getOrDefault("content-length", "-1"));
+        } catch (Throwable e) {
+            len = -1;
+        }
+        if (len <= 0) {
+            sendText(out, 411, "Length Required", "缺少 Content-Length");
+            return;
+        }
+        if (len > MAX_BATCH_UPLOAD) {
+            sendText(out, 413, "Payload Too Large", "一次批量上传总大小最大 64 MB，单个文件最大 32 MB；更大的文件请用 FileBrowser 等模板");
+            return;
+        }
+        String ct = hd.getOrDefault("content-type", "");
+        String boundary = null;
+        Matcher bm = Pattern.compile("boundary=\"?([^\";]+)\"?", Pattern.CASE_INSENSITIVE).matcher(ct);
+        if (bm.find()) boundary = bm.group(1);
+        if (boundary == null || boundary.isEmpty()) {
+            sendText(out, 400, "Bad Request", "需要 multipart/form-data 上传");
+            return;
+        }
+        byte[] body = new byte[(int) len];
+        int got = 0;
+        while (got < body.length) {
+            int n = in.read(body, got, body.length - got);
+            if (n < 0) break;
+            got += n;
+        }
+        if (got != body.length) {
+            sendText(out, 400, "Bad Request", "上传中断");
+            return;
+        }
+        java.io.File root = shareRoot(h);
+        if (root == null) {
+            sendText(out, 500, "Internal Error", "共享目录不可用");
+            return;
+        }
+        String dirRel = cleanRel(parseUrlEncoded(query).get("dir"));
+        java.io.File targetDir = safeResolve(root, dirRel);
+        if (targetDir == null) {
+            sendText(out, 403, "Forbidden", "上传目录不允许");
+            return;
+        }
+        if (!targetDir.isDirectory()) {
+            sendText(out, 404, "Not Found", "上传目录不存在");
+            return;
+        }
+        byte[] delim = ("--" + boundary).getBytes(StandardCharsets.ISO_8859_1);
+        byte[] sep = ("\r\n--" + boundary).getBytes(StandardCharsets.ISO_8859_1);
+        byte[] headEndMark = "\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1);
+        List<String> saved = new ArrayList<>();
+        List<String> skipped = new ArrayList<>();
+        int pos = indexOf(body, delim, 0);
+        if (pos < 0) {
+            sendText(out, 400, "Bad Request", "multipart 格式不对");
+            return;
+        }
+        boolean sawPart = false;
+        while (pos >= 0) {
+            int p = pos + delim.length;
+            if (p + 1 < body.length && body[p] == '-' && body[p + 1] == '-') break;
+            if (p + 1 < body.length && body[p] == '\r' && body[p + 1] == '\n') p += 2;
+            else if (p < body.length && body[p] == '\n') p += 1;
+            int hdrEnd = indexOf(body, headEndMark, p);
+            if (hdrEnd < 0 || hdrEnd - p > 8192) {
+                if (saved.isEmpty() && skipped.isEmpty()) {
+                    sendText(out, 400, "Bad Request", "multipart 头不完整");
+                    return;
+                }
+                break;
+            }
+            String ph = new String(body, p, hdrEnd - p, StandardCharsets.UTF_8);
+            String name = null;
+            Matcher fm = Pattern.compile("filename=\"([^\"]*)\"").matcher(ph);
+            if (fm.find()) name = fm.group(1);
+            if (name == null || name.isEmpty()) {
+                Matcher fm2 = Pattern.compile("filename\\*=UTF-8''([^\\r\\n;]+)", Pattern.CASE_INSENSITIVE).matcher(ph);
+                if (fm2.find()) {
+                    try { name = URLDecoder.decode(fm2.group(1), "UTF-8"); } catch (Throwable ignored) {}
+                }
+            }
+            int dataStart = hdrEnd + 4;
+            int next = indexOf(body, sep, dataStart);
+            int dataEnd = next >= 0 ? next : body.length;
+            if (name != null && !name.isEmpty()) {
+                sawPart = true;
+                if (dataEnd - dataStart > MAX_UPLOAD) {
+                    skipped.add(name + "（超过 32 MB）");
+                } else {
+                    String clean = sanitizeName(name);
+                    java.io.File dst = new java.io.File(targetDir, clean);
+                    if (dst.exists()) {
+                        String base = clean;
+                        String ext = "";
+                        int dot = clean.lastIndexOf('.');
+                        if (dot > 0) { base = clean.substring(0, dot); ext = clean.substring(dot); }
+                        for (int i = 1; i < 1000; i++) {
+                            dst = new java.io.File(targetDir, base + "-" + i + ext);
+                            if (!dst.exists()) break;
+                        }
+                    }
+                    try (OutputStream fo = new java.io.FileOutputStream(dst)) {
+                        fo.write(body, dataStart, dataEnd - dataStart);
+                        dst.setReadable(true, false);
+                        saved.add(dst.getName());
+                    } catch (Throwable t) {
+                        skipped.add(name + "（保存失败）");
+                    }
+                }
+            }
+            if (next < 0) break;
+            pos = next + 2;
+        }
+        if (!sawPart) {
+            sendText(out, 400, "Bad Request", "没找到上传的文件");
+            return;
+        }
+        if (saved.isEmpty() && skipped.isEmpty()) {
+            sendText(out, 400, "Bad Request", "没找到上传的文件");
+            return;
+        }
+        String loc = dirUrl(dirRel) + "?up=" + saved.size();
+        if (!skipped.isEmpty()) {
+            loc += "&skip=" + urlEnc(String.join("、", skipped));
+        }
+        sendRedirect(out, loc);
+    }
+
+    private static String sanitizeName(String raw) {
+        String s = raw == null ? "" : raw;
+        int slash = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\'));
+        if (slash >= 0) s = s.substring(slash + 1);
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < s.length() && sb.length() < 120; i++) {
+            char c = s.charAt(i);
+            if (c < 0x20 || c == 0x7f) continue;
+            if (c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') continue;
+            sb.append(c);
+        }
+        String out = sb.toString().trim();
+        while (out.startsWith(".")) out = out.substring(1);
+        if (out.isEmpty()) out = "upload.bin";
+        if (out.length() > 120) out = out.substring(0, 120);
+        return out;
+    }
+
+    private static int indexOf(byte[] hay, byte[] needle, int from) {
+        if (needle.length == 0 || hay == null) return -1;
+        outer:
+        for (int i = Math.max(0, from); i <= hay.length - needle.length; i++) {
+            for (int j = 0; j < needle.length; j++) {
+                if (hay[i + j] != needle[j]) continue outer;
+            }
+            return i;
+        }
+        return -1;
+    }
+
+    // ---------------- 响应工具 ----------------
+
+    private static void send(OutputStream out, int code, String status, String contentType,
+                             byte[] body, String extraHeaders) throws IOException {
+        StringBuilder h = new StringBuilder(256);
+        h.append("HTTP/1.1 ").append(code).append(' ').append(status).append("\r\n");
+        h.append("Content-Type: ").append(contentType).append("\r\n");
+        h.append("Content-Length: ").append(body == null ? 0 : body.length).append("\r\n");
+        h.append("X-Content-Type-Options: nosniff\r\n");
+        h.append("Cache-Control: no-store\r\n");
+        if (extraHeaders != null) h.append(extraHeaders);
+        h.append("Connection: close\r\n\r\n");
+        out.write(h.toString().getBytes(StandardCharsets.ISO_8859_1));
+        if (body != null && body.length > 0) out.write(body);
+        out.flush();
+    }
+
+    private static void sendText(OutputStream out, int code, String status, String msg) throws IOException {
+        String html = "<!doctype html><meta charset=\"utf-8\"><body style=\"font-family:system-ui;padding:28px;background:#f5f6f8\">"
+                + "<h2>" + esc(status) + "</h2><p>" + esc(msg) + "</p><p><a href=\"/\">返回内网服务台</a></p></body>";
+        send(out, code, status, "text/html; charset=utf-8", html.getBytes(StandardCharsets.UTF_8), "");
+    }
+
+    private static void sendRedirect(OutputStream out, String location) throws IOException {
+        send(out, 303, "See Other", "text/html; charset=utf-8", new byte[0],
+                "Location: " + location + "\r\n");
+    }
+
+    private static String humanSize(long n) {
+        if (n < 1024) return n + " B";
+        if (n < 1024 * 1024) return String.format(Locale.ROOT, "%.1f KB", n / 1024.0);
+        if (n < 1024L * 1024 * 1024) return String.format(Locale.ROOT, "%.1f MB", n / 1024.0 / 1024.0);
+        return String.format(Locale.ROOT, "%.2f GB", n / 1024.0 / 1024.0 / 1024.0);
+    }
+
+    private static String safe(String s, String dft) {
+        return s == null || s.isEmpty() ? dft : s;
+    }
+
+    private static String esc(String s) {
+        if (s == null) return "";
+        StringBuilder sb = new StringBuilder(s.length() + 16);
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '&': sb.append("&amp;"); break;
+                case '<': sb.append("&lt;"); break;
+                case '>': sb.append("&gt;"); break;
+                case '"': sb.append("&quot;"); break;
+                case '\'': sb.append("&#39;"); break;
+                default: sb.append(c);
+            }
+        }
+        return sb.toString();
+    }
+
+    private static String attr(String s) {
+        return esc(s);
+    }
+}

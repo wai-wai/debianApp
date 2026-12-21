@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  桌面图标前景：一个终端窗口 + 提示符 + 右上角一颗运行中的绿点。
+  为什么长这样：这个 App 干的活就是「手机里开一台 Debian，敲命令、跑服务」，
+  图标画终端最直白；同款终端图形在 App 内的图标系统里也有（Icons.TERM），
+  桌面和界面对得上，才像一个产品，而不是两个东西拼起来的。
+  自适应图标规范：108×108 画布，主体必须落在中间 72×72 安全区内，四边会被各种形状裁掉。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 终端窗口外框 -->
+    <path
+        android:pathData="M32,34 L76,34 A8,8 0 0 1 84,42 L84,70 A8,8 0 0 1 76,78 L32,78 A8,8 0 0 1 24,70 L24,42 A8,8 0 0 1 32,34 Z"
+        android:strokeColor="@color/ic_launcher_stroke"
+        android:strokeWidth="4"
+        android:strokeLineJoin="round" />
+
+    <!-- 窗口顶部那条分隔线 -->
+    <path
+        android:pathData="M24,46 L84,46"
+        android:strokeColor="@color/ic_launcher_stroke"
+        android:strokeWidth="3.4"
+        android:strokeAlpha="0.55" />
+
+    <!-- 提示符 > -->
+    <path
+        android:pathData="M35,54 L44,62 L35,70"
+        android:strokeColor="@color/ic_launcher_accent"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <!-- 光标横线 -->
+    <path
+        android:pathData="M51,69 L64,69"
+        android:strokeColor="@color/ic_launcher_stroke"
+        android:strokeWidth="5"
+        android:strokeLineCap="round" />
+
+    <!-- 运行中的绿点：服务是活的 -->
+    <path
+        android:pathData="M78,30 m-6,0 a6,6 0 1,0 12,0 a6,6 0 1,0 -12,0"
+        android:fillColor="@color/ic_launcher_ok" />
+</vector>

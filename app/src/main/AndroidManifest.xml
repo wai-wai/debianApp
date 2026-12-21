@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- 开机后补自启：没有这条，BOOT_COMPLETED 根本不会送到 BootReceiver -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- 3.4.80：应用内更新——下载完新版 APK 后调起系统安装器 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- 3.5.32：代理订阅二维码 App 内实时扫码 -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.flash" android:required="false" />
+
+    <application
+        android:label="Debian 环境"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:theme="@android:style/Theme.Material.NoActionBar"
+        android:allowBackup="false"
+        android:usesCleartextTraffic="true"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:requestLegacyExternalStorage="true">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:screenOrientation="fullUser"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name=".KeepAliveService"
+            android:exported="false" />
+
+        <!-- 3.4.80：应用内更新，把下载好的 APK 以 content:// 只读交给系统安装器 -->
+        <provider
+            android:name=".ApkProvider"
+            android:authorities="com.agentos.vmprobe.apkprovider"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
+        <!-- 3.4.29：内置站点浏览器 + 播放页。系统浏览器会把 m3u8 嗅探走（vivo 弹「流畅播」、
+             甚至跳广告站），站点侧改不动，只能在 App 内自己接管 -->
+        <activity
+            android:name=".SiteView"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+
+        <service
+            android:name=".AutoStartService"
+            android:exported="false" />
+
+        <!-- 3.5.32：代理订阅二维码 App 内实时相机扫码 -->
+        <activity
+            android:name=".QrScanActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+
+        <!-- 周期任务：闹钟到点由 CronReceiver 收，真正干活的在 CronService 里 -->
+        <service
+            android:name=".CronService"
+            android:exported="false" />
+
+        <receiver
+            android:name=".CronReceiver"
+            android:exported="false" />
+
+        <!-- 这几个广播都是受保护广播，只有系统能发，所以 exported 开出去不会被第三方滥用 -->
+        <receiver
+            android:name=".BootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.USER_UNLOCKED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

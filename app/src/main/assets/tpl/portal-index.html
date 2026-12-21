@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0e1116">
+<title>本机服务 · 门户</title>
+<style>
+  :root{
+    --bg:#0e1116; --card:#161b22; --card2:#1b222c; --line:#242c38;
+    --text:#e6eaf0; --dim:#8b98a8; --accent:#3b82f6; --green:#22c55e; --red:#ef4444; --amber:#f59e0b;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  body{margin:0;background:var(--bg);color:var(--text);
+       font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+       padding:18px 14px 40px}
+  header{max-width:860px;margin:0 auto 16px}
+  h1{font-size:20px;margin:0 0 4px;letter-spacing:.3px}
+  .sub{color:var(--dim);font-size:12.5px;margin:0}
+  .host{color:var(--accent);font-family:ui-monospace,Menlo,Consolas,monospace}
+  main{max-width:860px;margin:0 auto}
+  .grp{margin:18px 0 8px;color:var(--dim);font-size:12px;letter-spacing:1px}
+  .grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(158px,1fr))}
+  a.tile{display:block;text-decoration:none;color:inherit;background:var(--card);
+         border:1px solid var(--line);border-radius:14px;padding:12px 12px 11px;
+         transition:transform .08s ease,background .15s}
+  a.tile:active{transform:scale(.985);background:var(--card2)}
+  .top{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+  .ico{width:28px;height:28px;border-radius:9px;background:#20293a;display:flex;
+       align-items:center;justify-content:center;font-size:15px;flex:none}
+  .nm{font-size:14.5px;font-weight:600;flex:1;min-width:0;overflow:hidden;
+      text-overflow:ellipsis;white-space:nowrap}
+  .port{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:var(--dim)}
+  .desc{color:var(--dim);font-size:12px;line-height:1.45;min-height:34px}
+  .dot{width:7px;height:7px;border-radius:50%;background:#4b5563;flex:none}
+  .dot.on{background:var(--green);box-shadow:0 0 0 3px rgba(34,197,94,.14)}
+  .dot.off{background:var(--red);opacity:.75}
+  .badge{display:inline-block;font-size:10.5px;padding:1px 6px;border-radius:999px;
+         border:1px solid var(--line);color:var(--dim);margin-left:6px;vertical-align:1px}
+  .badge.tls{color:var(--green);border-color:rgba(34,197,94,.35)}
+  footer{max-width:860px;margin:22px auto 0;color:var(--dim);font-size:12px;line-height:1.7}
+  footer b{color:var(--text);font-weight:600}
+  footer a{color:var(--accent);text-decoration:none}
+  .note{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:11px 12px;margin-top:10px}
+  code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;color:#cbd5e1}
+</style>
+</head>
+<body>
+<header>
+  <h1>本机服务</h1>
+  <p class="sub">这台手机跑着的网站与服务，点一下直接进 ·
+    <span class="host" id="host">…</span></p>
+</header>
+
+<main id="main"></main>
+
+<footer>
+  <div class="note">
+    <b>HTTPS 说明</b><br>
+    这里的 https 用的是这台手机自己生成的证书（自签）。App 内置浏览器已经放行；
+    用手机/电脑的浏览器第一次打开会提示「不安全」，点「继续访问」即可。
+    想彻底不提示：<a href="/agentos-ca.crt">下载 CA 证书</a>（<code>agentos-ca.crt</code>），
+    在系统「设置 → 安全 → 加密与凭据 → 安装证书 → CA 证书」里装上。
+  </div>
+  <div class="note">
+    <b>为什么有些站还是 http</b><br>
+    每个子服务是各自独立的程序（Git、网盘、下载器…），它们自己的 https 得各自配一遍。
+    这一版先把「入口」和「影视站」切到 https，其余先走 http，从门户点进去一样能用。
+  </div>
+</footer>
+
+<script>
+(function(){
+  var host = location.hostname;
+  document.getElementById('host').textContent = host;
+
+  // http 页面才探活：https 页面去 fetch http 会被浏览器当混合内容拦掉
+  var canProbe = location.protocol === 'http:';
+
+  var ITEMS = [
+    {g:'影视', n:'影视站', d:'苹果CMS：搜索、详情、播放、连播', p:8091, tls:8444, i:'▶'},
+    {g:'影视', n:'影视站后台', d:'采集与片库管理（admin）', p:8091, path:'/admin8.php', i:'⚙'},
+
+    {g:'运维', n:'mihomo 控制台', d:'代理节点、订阅、延迟', p:9090, path:'/ui/', i:'⇄'},
+    {g:'运维', n:'AdGuard Home', d:'局域网页广告与跟踪过滤', p:5060, i:'⛨'},
+    {g:'运维', n:'Gitea', d:'私有 Git 仓库', p:3000, i:'⎇'},
+
+    {g:'网盘 · 文件', n:'Memos', d:'随手记，一条一句', p:5230, i:'✎'},
+    {g:'网盘 · 文件', n:'dufs', d:'网页文件服务，支持 WebDAV', p:5050, i:'⊞'},
+    {g:'网盘 · 文件', n:'OpenList', d:'把手机目录与网盘挂到一起', p:5244, i:'☁'},
+    {g:'网盘 · 文件', n:'FileBrowser', d:'网页版文件管理器', p:8080, i:'▤'},
+
+    {g:'下载', n:'AriaNg', d:'aria2 下载机网页（RPC 已配好）', p:6800, i:'↓'}
+  ];
+
+  var main = document.getElementById('main');
+  var groups = {};
+  ITEMS.forEach(function(it){
+    (groups[it.g] = groups[it.g] || []).push(it);
+  });
+
+  Object.keys(groups).forEach(function(g){
+    var t = document.createElement('div');
+    t.className = 'grp';
+    t.textContent = g;
+    main.appendChild(t);
+
+    var grid = document.createElement('div');
+    grid.className = 'grid';
+    groups[g].forEach(function(it){ grid.appendChild(tile(it)); });
+    main.appendChild(grid);
+  });
+
+  function tile(it){
+    var useTls = location.protocol === 'https:' && it.tls;
+    var port = useTls ? it.tls : it.p;
+    var scheme = useTls ? 'https:' : 'http:';
+    var href = scheme + '//' + host + ':' + port + (it.path || '/');
+
+    var a = document.createElement('a');
+    a.className = 'tile';
+    a.href = href;
+
+    var top = document.createElement('div');
+    top.className = 'top';
+
+    var ico = document.createElement('div');
+    ico.className = 'ico';
+    ico.textContent = it.i;
+    top.appendChild(ico);
+
+    var nm = document.createElement('div');
+    nm.className = 'nm';
+    nm.textContent = it.n;
+    top.appendChild(nm);
+
+    var dot = document.createElement('span');
+    dot.className = 'dot';
+    top.appendChild(dot);
+
+    a.appendChild(top);
+
+    var portLine = document.createElement('div');
+    portLine.className = 'port';
+    portLine.innerHTML = ':' + port + (useTls ? '<span class="badge tls">https</span>' : '');
+    a.appendChild(portLine);
+
+    var desc = document.createElement('div');
+    desc.className = 'desc';
+    desc.textContent = it.d;
+    a.appendChild(desc);
+
+    if (canProbe) probe(port, dot, it);
+    return a;
+  }
+
+  function probe(port, dot, it){
+    var done = false;
+    var ac = window.AbortController ? new AbortController() : null;
+    var timer = setTimeout(function(){ finish(false); }, 1800);
+    function finish(ok){
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      dot.classList.add(ok ? 'on' : 'off');
+      dot.title = ok ? '在跑' : '没响应';
+    }
+    try{
+      fetch('http://' + host + ':' + port + (it.path || '/'), {
+        mode:'no-cors', cache:'no-store', signal: ac ? ac.signal : undefined
+      }).then(function(){ finish(true); }).catch(function(){ finish(false); });
+    }catch(e){ finish(false); }
+  }
+})();
+</script>
+</body>
+</html>
