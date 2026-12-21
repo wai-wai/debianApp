@@ -1,7 +1,7 @@
 {
-  "versionName": "3.5.47",
-  "versionCode": 339,
-  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.47",
-  "notes": "## 3.5.47 · 回收站批量恢复与永久删除\n\n- 回收站页面每行新增复选框与表头全选，顶部新增「恢复选中项」「永久删除选中项」按钮，可勾选多条批量操作（一次最多 200 项，重复项自动去重、空行忽略）。\n- 新增 `POST /files/trash/restore-batch`：先全量校验再移动，遇到任何原位置同名冲突（含原目录位置为文件、选中项原路径重复、选中文件夹与内部条目同时勾选）整体返回 409 并列出冲突路径，不移动任何条目；移动失败自动回滚；成功后 303 回回收站并显示「已恢复 N 项到原路径」。\n- 新增 `POST /files/trash/delete-batch`：先校验全部条目均存在，再逐个永久删除并返回「已永久删除 N 项」；无效条目整批拒绝 404，不会误删。\n- 沿用 HTTP 8446 与 HTTP 8086、Basic Auth、窄屏卡片式布局；五号机 3.5.47/339 真机验证通过，HTTPS/HTTP 端到端 81 项断言全部通过。\n- APK 分三卷（apk.part0 + apk.part1 + apk.part2，合并即可），sha256 见 apk-manifest.json。versionCode 339。",
-  "publishedAt": "2026-12-21 20:50:38"
+  "versionName": "3.5.48",
+  "versionCode": 340,
+  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.48",
+  "notes": "## 3.5.48 · 共享文件夹批量移动到目录\n\n- 共享文件夹目录页复用现有复选框新增「移动到…」批量移动：选择目标目录下拉后，可一次把当前目录勾选的文件与文件夹移动到任意已有子目录或共享根目录，方便跨目录整理。\n- 目标目录下拉自动递归列出共享目录下全部子目录（排除当前目录，跳过隐藏回收站，最多 300 个），在非根目录时额外提供「根目录（/root/share）」选项。\n- 新增 `POST /files/move-batch`：空选、未选目标、目标与当前目录相同、把文件夹移入自身或子目录返回 400；越出当前目录或涉及回收站返回 403；不存在的当前目录/目标/条目返回 404；目标目录存在同名文件或文件夹整批返回 409 并列出冲突路径，不移动任何条目；移动失败自动回滚。\n- 成功后跳转到目标目录并显示「已将 N 项移动到当前目录」绿色横幅；文件夹移动保留内部全部内容。\n- 五号机 3.5.48/340 真机验证通过，HTTPS/HTTP 端到端 71 项断言全部通过。\n- APK 分三卷（apk.part0 + apk.part1 + apk.part2，合并即可），sha256 见 apk-manifest.json。versionCode 340。",
+  "publishedAt": "2026-12-21 21:29:00"
 }
