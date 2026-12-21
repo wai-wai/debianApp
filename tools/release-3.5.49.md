@@ -1,0 +1,21 @@
+# 3.5.49 共享文件夹批量复制到目录 · 发版记录
+
+- **版本**：`versionCode 341` / `3.5.49`
+- **APK**：`build-3549\app\outputs\apk\debug\app-debug.apk`
+  - 大小：191,009,350 B
+  - sha256：`9733e6b0976f6e3edfb7897e15ab2a506994bd4f3b535a60f8ecc5d41e9ec0dc`
+- **分卷**：`artifacts/apk-parts-3.5.49/`
+  - `apk-manifest.json`：662 B，sha256 `875c8726e193c00ab292cbdd1a13f4e48a3c5b549fa0023995cefd705c69652c`
+  - `apk.part0`：83,886,080 B，sha256 `5de49823aa1eb94dd468a59530f348f74b4fb3a01fad696bd247ab52f03abf87`
+  - `apk.part1`：83,886,080 B，sha256 `6bef51ed961f11ef38ae1807e9e228051dc2a06b21e0d19e0967e051a6509f96`
+  - `apk.part2`：23,237,190 B，sha256 `38be2bd1f9e3bef5df0a13fdfdb91c907ce49e34297c5b00dd14895b84e2616a`
+- **构建**：`JAVA_HOME=D:\android\jdk17`、`ANDROID_HOME=D:\android\sdk`，`.\gradlew.bat clean assembleDebug -I artifacts\_build3549.gradle --offline --console=plain`，`BUILD SUCCESSFUL in 25s`（39 tasks）。
+- **五号机真机验证**：`2020ba9a`（vivo V1921A Android 10，IP 192.168.0.5）安装成功（lastUpdateTime 2026-12-21 21:36:26），启动后 `/api/status` 返回 `vivo V1921A · Debian 环境 3.5.49 (341)`、`httpsAvailable=true`。
+- **端到端验证**：`_test49.py`（HTTPS 8446 Basic Auth + HTTP 8086 入口）75 项断言全部通过：根目录与 HTTP 8086 同时存在移动/复制按钮、`formaction="/files/copy-batch"`、`submitTransfer(e)` 与共享目标下拉；目标下拉列出全部子目录并排除回收站/当前目录自身，子目录提供根目录选项；未认证 401；空选/缺目标/同目录/文件夹复制到自身或后代 400；不存在目标、文件作目标 404；回收站当前/目标 403；越界 403；不存在条目 404；目标同名冲突 409 且已有文件内容未被覆盖、文件夹未复制、源文件完好；批量复制文件「待复制.txt」+ 文件夹「来源A」（含内层与嵌套子目录）303 `?copied=1&n=2`、横幅与内容完整、源文件与源文件夹仍在；修改副本后源文件不变（独立副本）；`dest=/` 复制单文件到根目录 303 `/files/?copied=1&n=1`、横幅与源副本仍在；清理后根目录恢复 3 项、回收站为空。
+- **截图**：`artifacts/3.5.49/files-copy-select.png`（1000x872，勾选「资料」与「会议纪要.txt」并选择目标目录）、`artifacts/3.5.49/files-copy-done.png`（1000x872，目标目录横幅与副本）。
+- **Gitee Release**：`v3.5.49`，Release id `1490542`，标题「v3.5.49 共享文件夹批量复制到目录」，tag `v3.5.49`。
+  - 附件：`apk-manifest.json`（`4271844`）、`apk.part0`（`4271848`）、`apk.part1`（`4271853`）、`apk.part2`（`4271855`）。
+  - 上传前删除旧版 v3.5.47 的 4 个 APK 附件（`4271098`/`4271104`/`4271106`/`4271108`）释放配额，最终仓库保留最近两版 APK（v3.5.48 / v3.5.49）。
+  - 匿名下载 4 个附件均 HTTP 200，大小与 sha256 与本地一致；v3.5.47 part0 匿名下载已 404；Release 页面 HTTP 200。
+- **文档回填**：README 顶部 P165 + 末尾 3.5.49 小节与两张截图；`tools/roadmap-remaining.md` 第 19 项已完成；`dist/app-update.json` 更新为 3.5.49 / 341；提交 `artifacts/_build3549.gradle`、`artifacts/_split.py`、截图与文档。
+- **设备说明**：本轮仅五号机安装验证；三号机 `d803a8e7` 数字密码锁屏保持旧版本，FRD-AL10 设备与四号机/ WiFi 机按约定晚上统一回归；frp 调研规划按用户要求暂不执行。
