@@ -1,7 +1,7 @@
 {
-  "versionName": "3.5.39",
-  "versionCode": 331,
-  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.39",
-  "notes": "## 3.5.39 · 日志总览卡片直接启动与重启服务\n\n- 在 3.5.38 服务日志总览基础上，每张服务卡片直接提供操作：运行中显示「重启服务」，未运行显示「启动服务」，复用现有 `/services/control` 与手机端启停逻辑，Basic Auth 保护不变。\n- 操作完成后自动回到日志总览对应卡片（`#svc-<端口>`），页面顶部显示绿色结果横幅；未运行卡片使用黄框淡黄底，meta 新增「已停止 N」汇总。\n- 卡片按钮点击后禁用并显示「处理中…」避免重复提交；查看日志、下载日志、筛选高亮自动刷新、首页启停均不回归。\n- 五号机 3.5.39/331 真机验证通过：总览 17 张卡片（9 个重启 / 8 个启动），Gitea 重启 303 跳回总览并显示「已重启」横幅，FileBrowser 启动 303 并显示「已启动」横幅；非法动作 400、未登记端口 404、未认证 401、HEAD 200、HTTP 8086 正常。其余手机晚上统一回归，frp 保持暂停。\n- APK 分三卷（apk.part0 + apk.part1 + apk.part2，合并即可），sha256 见 apk-manifest.json。versionCode 331。",
-  "publishedAt": "2026-12-21 11:55:00"
+  "versionName": "3.5.40",
+  "versionCode": 332,
+  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.40",
+  "notes": "## 3.5.40 · 日志总览状态筛选、搜索与自动刷新\n\n- 服务日志总览 `/services/logs` 新增状态筛选胶囊：全部 / 有错误 / 有警告 / 未运行 / 运行中，数量实时统计；仅显示匹配卡片并提示「显示 X / 共 17」。\n- 新增关键字搜索框：在服务名、端口与最近一行日志内大小写不敏感匹配（最多 80 字符，HTML 转义）；无匹配显示空状态并可一键清除筛选。\n- 新增「自动刷新：关 / 开（5 秒）」开关：开启后每 5 秒刷新总览，保留当前筛选与搜索关键字，并用 `sessionStorage` 恢复滚动位置。\n- 保留 3.5.39 卡片直接「重启服务」/「启动服务」与结果横幅；Basic Auth、HEAD、HTTP 8086 / HTTPS 8446 均不回归。\n- 五号机 3.5.40/332 真机验证通过：全部 17 / 有错误 11 / 有警告 3 / 未运行 6 / 运行中 11；`q=gitea` 命中 1；`q=<b>x&y</b>` 正确转义且显示空状态；`auto=1` 页面含绿色开关、隐藏参数、`location.reload()` 与滚动位置保存；非法 f 回退全部。其余手机晚上统一回归，frp 保持暂停。\n- APK 分三卷（apk.part0 + apk.part1 + apk.part2，合并即可），sha256 见 apk-manifest.json。versionCode 332。",
+  "publishedAt": "2026-12-21 12:28:00"
 }
