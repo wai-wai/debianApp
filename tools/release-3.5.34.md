@@ -25,4 +25,7 @@
 - 本轮仅五号机在线验证；三号机锁屏、四号机离线、WiFi 机跳过，其余手机晚上统一回归；frp 保持暂停。
 
 ## Gitee Release
-- 待发布后回填。
+- Release `v3.5.34`：id `1486916`，tag `v3.5.34` 指向单根提交 `24ebea1360c281c95c14dd5fb09758c088633a46`。
+- 附件：`apk-manifest.json`（id `4259012`，662 B）、`apk.part0`（id `4259019`，83,886,080 B）、`apk.part1`（id `4259024`，83,886,080 B）、`apk.part2`（id `4259028`，23,204,422 B）。
+- 匿名校验：4 个附件 `releases/download/v3.5.34/...` 均返回 HTTP 200 且 Content-Length 与本地一致；`apk-manifest.json` 内容与本地一致，APK sha256 `c4153f149d34e8fa98fcfb56ab8c0ca987dd56f0d75976dcd565728e18ae76bc`。
+- 仓库历史清理：按 Gitee 超配额死锁处理建议清空旧历史后，推送仅含最新版本的单根提交（树总量 46.5 MB，本地 pack 43.06 MiB，仅保留 `artifacts/3.5.33` / `artifacts/3.5.34` 与最新构建脚本）；重建资源 Releases：`rootfs` id `1486913`（3 附件，141.26 MB）、`tpl` id `1486914`（20 附件，455.44 MB）、`lib` id `1486915`（1 附件，44.45 MB），24 个资源附件逐一匿名 HEAD 校验 HTTP 200 且大小一致。旧 v3.5.33 Release 未再保留（按“保留最新版本即可”）。
