@@ -1,0 +1,21 @@
+# 3.5.50 共享文件夹批量重命名（前缀/后缀） · 发版记录
+
+- **版本**：`versionCode 342` / `3.5.50`
+- **APK**：`build-3550\app\outputs\apk\debug\app-debug.apk`
+  - 大小：191,009,346 B
+  - sha256：`2e58f863f24667a489a5859be73b5d1f5e77da56d05fcb458e261155e029db6d`
+- **分卷**：`artifacts/apk-parts-3.5.50/`
+  - `apk-manifest.json`：662 B，sha256 `e76e8eb4a52eee33fb7f1bae05dbb6f5188e3bcfacfac3d178f1e28dc07df91c`
+  - `apk.part0`：83,886,080 B，sha256 `df1e16d2218a1b3339bf6fc7237d215c75cc9ca821ac027d478ac85009229d37`
+  - `apk.part1`：83,886,080 B，sha256 `6bef51ed961f11ef38ae1807e9e228051dc2a06b21e0d19e0967e051a6509f96`
+  - `apk.part2`：23,237,186 B，sha256 `3c4accb2b0f0baeef4c25d58fe1702e8a3c8bbf3aecb2f391e80090f38206b6c`
+- **构建**：`JAVA_HOME=D:\android\jdk17`、`ANDROID_HOME=D:\android\sdk`，`.\gradlew.bat clean assembleDebug -I artifacts\_build3550.gradle --offline --console=plain`，`BUILD SUCCESSFUL in 24s`。
+- **五号机真机验证**：`2020ba9a`（vivo V1921A Android 10，IP 192.168.0.5）安装成功（lastUpdateTime 2026-12-21 21:45:26），启动后 `/api/status` 返回 `vivo V1921A · Debian 环境 3.5.50 (342)`。
+- **端到端验证**：`_test50.py`（HTTPS 8446 Basic Auth + HTTP 8086 入口）80 项断言全部通过：目录页工具行存在 `renameBatchForm`、`renamePrefix`/`renameSuffix` 输入框、`renameBatchBtn` 按钮与 `submitRenameBatch()`；未认证 401；前后缀全空 400；前缀或后缀超 40 字 400；含 `/ \ : * ? " < > |` 非法字符 400；空选 400；当前目录为回收站 403、不存在 404；越界条目 403；不存在条目 404；回收站条目 403；生成以 `.` 开头名称 400；生成名称超 120 字符 400；目标同名冲突（含与其他选中项当前名称冲突）整体 409 并给出 `原名 → 新名`、不覆盖已有文件且不改名任何条目；批量重命名文件+文件夹（含重复项与空行）303 `?renamed=1&n=2`、横幅、新名称、旧路径 404、文件夹嵌套内容完整、未选中项不变；仅后缀 `笔记.txt_备份`；仅前缀文件夹 `重要_归档_资料A_2026`；子目录内重命名 `内_内部.txt` 并正确回到子目录；清理后根目录恢复 3 项、回收站为空。
+- **截图**：`artifacts/3.5.50/files-rename-select.png`（1000x885，勾选「资料A」与「会议纪要.txt」并填写前缀 `归档_` 后缀 `_2026`）、`artifacts/3.5.50/files-rename-done.png`（1000x885，重命名后横幅与新名称）。
+- **Gitee Release**：`v3.5.50`，Release id `1490576`，标题「v3.5.50 共享文件夹批量重命名（前缀/后缀）」，tag `v3.5.50`。
+  - 附件：`apk-manifest.json`（`4272002`）、`apk.part0`（`4272003`）、`apk.part1`（`4272011`）、`apk.part2`（`4272016`）。
+  - 上传前删除旧版 v3.5.48 的 4 个 APK 附件（`4271723`/`4271735`/`4271742`/`4271745`）释放配额，最终仓库保留最近两版 APK（v3.5.49 / v3.5.50）。
+  - 匿名下载 4 个附件均 HTTP 200，大小与 sha256 与本地一致；v3.5.48 part0 匿名下载已 404；Release 页面 HTTP 200。
+- **文档回填**：README 顶部 P166 + 末尾 3.5.50 小节与两张截图；`tools/roadmap-remaining.md` 第 20 项已完成；`dist/app-update.json` 更新为 3.5.50 / 342（publishedAt `2026-12-21 21:50:00`）；提交 `artifacts/_build3550.gradle`、`artifacts/_split.py`、截图与文档。
+- **设备说明**：本轮仅五号机安装验证；其他在线手机按约定晚上统一回归；frp 调研规划按用户要求暂不执行；荣耀6/Android 6/armv7 不记录、不推进。
