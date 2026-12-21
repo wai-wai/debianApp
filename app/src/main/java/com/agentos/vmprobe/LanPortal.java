@@ -493,6 +493,10 @@ public final class LanPortal {
                 handleMoveBatch(in, out, h, hd);
                 return;
             }
+            if ("POST".equals(method) && "/files/copy-batch".equals(path)) {
+                handleCopyBatch(in, out, h, hd);
+                return;
+            }
             if (("GET".equals(method) || "HEAD".equals(method)) && "/files/trash".equals(path)) {
                 handleTrashPage(out, h, method, query);
                 return;
@@ -1738,6 +1742,162 @@ public final class LanPortal {
         sendRedirect(out, dirUrl(destRel) + "?moved=1&n=" + targets.size());
     }
 
+    /** 3.5.49：勾选当前目录多个条目批量复制到目标目录（同名冲突整体拒绝，失败自动回滚） */
+    private static void handleCopyBatch(InputStream in, OutputStream out, Host h,
+                                        Map<String, String> hd) throws IOException {
+        java.io.File root = shareRoot(h);
+        if (root == null) {
+            sendText(out, 500, "Internal Error", "共享目录不可用");
+            return;
+        }
+        Map<String, String> form = readForm(in, hd, 256 * 1024);
+        String dirRel = cleanRel(form.get("dir"));
+        if (isTrashRel(dirRel)) {
+            sendText(out, 403, "Forbidden", "路径不允许");
+            return;
+        }
+        java.io.File baseDir = safeResolve(root, dirRel);
+        if (baseDir == null) {
+            sendText(out, 403, "Forbidden", "路径不允许");
+            return;
+        }
+        if (!baseDir.isDirectory()) {
+            sendText(out, 404, "Not Found", "当前目录不存在");
+            return;
+        }
+        String rawDest = form.get("dest");
+        if (rawDest == null || rawDest.trim().isEmpty()) {
+            sendText(out, 400, "Bad Request", "请选择目标目录");
+            return;
+        }
+        String destRel = "/".equals(rawDest.trim()) ? "" : cleanRel(rawDest);
+        if (isTrashRel(destRel)) {
+            sendText(out, 403, "Forbidden", "路径不允许");
+            return;
+        }
+        java.io.File destDir = safeResolve(root, destRel);
+        if (destDir == null) {
+            sendText(out, 403, "Forbidden", "路径不允许");
+            return;
+        }
+        if (!destDir.isDirectory()) {
+            sendText(out, 404, "Not Found", "目标目录不存在");
+            return;
+        }
+        String baseCanon = baseDir.getCanonicalPath();
+        String destCanon = destDir.getCanonicalPath();
+        if (destCanon.equals(baseCanon)) {
+            sendText(out, 400, "Bad Request", "目标目录不能与当前目录相同");
+            return;
+        }
+        String raw = form.get("items");
+        if (raw == null || raw.trim().isEmpty()) {
+            sendText(out, 400, "Bad Request", "请先勾选要复制的文件或文件夹");
+            return;
+        }
+        List<java.io.File> targets = new ArrayList<>();
+        java.util.HashSet<String> seen = new java.util.HashSet<>();
+        List<String> conflicts = new ArrayList<>();
+        for (String line : raw.split("\n")) {
+            String item = cleanRel(line.replace("\r", "").trim());
+            if (item.isEmpty()) continue;
+            if (isTrashRel(item)) {
+                sendText(out, 403, "Forbidden", "路径不允许");
+                return;
+            }
+            java.io.File f = safeResolve(root, item);
+            if (f == null) {
+                sendText(out, 403, "Forbidden", "路径不允许");
+                return;
+            }
+            if (!f.exists()) {
+                sendText(out, 404, "Not Found", "选中的文件或文件夹不存在：" + item);
+                return;
+            }
+            String canon = f.getCanonicalPath();
+            java.io.File par = f.getParentFile();
+            String parCanon = par == null ? "" : par.getCanonicalPath();
+            if (!parCanon.equals(baseCanon)) {
+                sendText(out, 403, "Forbidden", "只能复制当前目录内的项目");
+                return;
+            }
+            if (seen.add(canon)) {
+                if (f.isDirectory()) {
+                    String fc = canon + java.io.File.separator;
+                    if (destCanon.equals(canon) || destCanon.startsWith(fc)) {
+                        sendText(out, 400, "Bad Request", "不能把文件夹复制到其自身或子目录内：" + item);
+                        return;
+                    }
+                }
+                java.io.File to = new java.io.File(destDir, f.getName());
+                if (to.exists()) conflicts.add(item);
+                targets.add(f);
+                if (targets.size() > 200) {
+                    sendText(out, 413, "Payload Too Large", "一次最多选择 200 项复制");
+                    return;
+                }
+            }
+        }
+        if (targets.isEmpty()) {
+            sendText(out, 400, "Bad Request", "请先勾选要复制的文件或文件夹");
+            return;
+        }
+        if (!conflicts.isEmpty()) {
+            StringBuilder c = new StringBuilder();
+            int max = Math.min(conflicts.size(), 5);
+            for (int i = 0; i < max; i++) {
+                if (i > 0) c.append("、");
+                c.append(conflicts.get(i));
+            }
+            if (conflicts.size() > max) c.append(" 等 ").append(conflicts.size()).append(" 项");
+            sendText(out, 409, "Conflict", "目标目录已存在同名文件或文件夹，无法批量复制：" + c);
+            return;
+        }
+        List<java.io.File> created = new ArrayList<>();
+        for (java.io.File f : targets) {
+            java.io.File to = new java.io.File(destDir, f.getName());
+            created.add(to);
+            if (!copyRec(f, to)) {
+                for (int j = created.size() - 1; j >= 0; j--) {
+                    deleteRec(created.get(j));
+                }
+                sendText(out, 500, "Internal Error", "复制失败，已回滚，请重试");
+                return;
+            }
+        }
+        sendRedirect(out, dirUrl(destRel) + "?copied=1&n=" + targets.size());
+    }
+
+    /** 3.5.49：递归复制文件/文件夹，保留目录结构与修改时间；失败返回 false 供调用方回滚 */
+    private static boolean copyRec(java.io.File from, java.io.File to) {
+        try {
+            if (java.nio.file.Files.isSymbolicLink(from.toPath())) return false;
+            if (from.isDirectory()) {
+                if (!to.isDirectory() && !to.mkdirs()) return false;
+                java.io.File[] kids = from.listFiles();
+                if (kids != null) {
+                    for (java.io.File k : kids) {
+                        if (!copyRec(k, new java.io.File(to, k.getName()))) return false;
+                    }
+                }
+                to.setLastModified(from.lastModified());
+                return true;
+            }
+            java.io.File par = to.getParentFile();
+            if (par != null && !par.exists() && !par.mkdirs()) return false;
+            try (java.io.InputStream fis = new java.io.FileInputStream(from);
+                 java.io.OutputStream fos = new java.io.FileOutputStream(to)) {
+                byte[] buf = new byte[64 * 1024];
+                int n;
+                while ((n = fis.read(buf)) > 0) fos.write(buf, 0, n);
+            }
+            to.setLastModified(from.lastModified());
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     /** 3.5.44/3.5.46：把单个文件或文件夹移入回收站槽位，失败返回 null */
     private static java.io.File moveToTrash(java.io.File tRoot, java.io.File f, String rel) {
         java.io.File slot;
@@ -1902,7 +2062,7 @@ public final class LanPortal {
                 .append("input[type=file]{font-size:13px}input[type=text]{padding:8px 10px;border:1px solid #d5dcea;border-radius:9px;font-size:13px;width:150px;outline:none}")
                 .append("select{padding:8px 8px;border:1px solid #d5dcea;border-radius:9px;font-size:13px;background:#fff;max-width:220px;outline:none}")
                 .append("button{background:#19934f;color:#fff;border:0;border-radius:9px;padding:9px 16px;font-size:14px;cursor:pointer}")
-                .append("button.dir{background:#2456d6;padding:8px 12px;font-size:13px}button.move{background:#2456d6;padding:8px 12px;font-size:13px}button.danger{background:#d64545;padding:6px 10px;font-size:12.5px}button.batchdel{background:#d64545;padding:8px 12px;font-size:13px}")
+                .append("button.dir{background:#2456d6;padding:8px 12px;font-size:13px}button.move{background:#2456d6;padding:8px 12px;font-size:13px}button.copy{background:#19934f;padding:8px 12px;font-size:13px}button.danger{background:#d64545;padding:6px 10px;font-size:12.5px}button.batchdel{background:#d64545;padding:8px 12px;font-size:13px}")
                 .append("button.rename{background:#657086;padding:6px 10px;font-size:12.5px;margin-right:6px}.mini{display:inline-block;background:#eef3ff;color:#2456d6;border-radius:8px;padding:6px 10px;font-size:12.5px;margin-right:6px}")
                 .append(".thumb{width:44px;height:44px;object-fit:cover;border-radius:8px;border:1px solid #e3e8f2;vertical-align:middle;margin-right:8px;background:#fff}")
                 .append(".banner{background:#e9f8ef;border:1px solid #bfe3cc;color:#166534;border-radius:12px;padding:11px 14px;margin-top:12px;font-size:14px;line-height:1.5}")
@@ -1936,6 +2096,12 @@ public final class LanPortal {
             String mn = q.get("n");
             if (mn != null && mn.matches("[0-9]+") && mn.length() <= 3 && Integer.parseInt(mn) >= 1 && Integer.parseInt(mn) <= 200) {
                 sb.append("<div class=\"banner\">✓ 已将 ").append(mn).append(" 项移动到当前目录</div>");
+            }
+        }
+        if ("1".equals(q.get("copied"))) {
+            String cn = q.get("n");
+            if (cn != null && cn.matches("[0-9]+") && cn.length() <= 3 && Integer.parseInt(cn) >= 1 && Integer.parseInt(cn) <= 200) {
+                sb.append("<div class=\"banner\">✓ 已将 ").append(cn).append(" 项复制到当前目录</div>");
             }
         }
         sb.append("<div class=\"card up\"><form id=\"upForm\" method=\"post\" action=\"").append(attr(uploadAction))
@@ -2064,10 +2230,10 @@ public final class LanPortal {
                 .append("<input type=\"hidden\" name=\"dir\" value=\"").append(attr(cleanRel)).append("\">")
                 .append("<input type=\"hidden\" name=\"items\" id=\"delItems\" value=\"\">")
                 .append("<button class=\"batchdel\" id=\"delBtn\" type=\"submit\">批量移入回收站</button></form>");
-        sb.append("<form class=\"inline\" id=\"moveForm\" method=\"post\" action=\"/files/move-batch\" onsubmit=\"return submitMove()\">")
+        sb.append("<form class=\"inline\" id=\"moveForm\" method=\"post\" action=\"/files/move-batch\" onsubmit=\"return submitTransfer(event)\">")
                 .append("<input type=\"hidden\" name=\"dir\" value=\"").append(attr(cleanRel)).append("\">")
                 .append("<input type=\"hidden\" name=\"items\" id=\"moveItems\" value=\"\">")
-                .append("<select name=\"dest\" id=\"moveDest\" aria-label=\"目标目录\"><option value=\"\" disabled selected>移动到目录…</option>");
+                .append("<select name=\"dest\" id=\"moveDest\" aria-label=\"目标目录\"><option value=\"\" disabled selected>选择目标目录…</option>");
         if (!cleanRel.isEmpty()) {
             sb.append("<option value=\"/\">根目录（/root/share）</option>");
         }
@@ -2080,7 +2246,7 @@ public final class LanPortal {
             sb.append("<option value=\"").append(attr(t)).append("\">/root/share/").append(esc(t)).append("</option>");
             if (++shownTargets >= 300) break;
         }
-        sb.append("</select><button class=\"move\" id=\"moveBtn\" type=\"submit\">移动到…</button></form>")
+        sb.append("</select><button class=\"move\" id=\"moveBtn\" type=\"submit\">移动到…</button><button class=\"copy\" id=\"copyBtn\" type=\"submit\" formaction=\"/files/copy-batch\">复制到…</button></form>")
                 .append("<a class=\"mini\" href=\"/files/download?path=").append(attr(urlEnc(cleanRel)))
                 .append("\">📦 打包下载当前目录（ZIP）</a>")
                 .append("<form class=\"inline\" method=\"post\" action=\"/files/mkdir\">")
@@ -2093,14 +2259,14 @@ public final class LanPortal {
                 .append("<button class=\"dir\" type=\"submit\">新建文本文件</button></form>")
                 .append("<a class=\"mini\" href=\"/files/trash\">🗑 回收站（").append(trashN).append("）</a>")
                 .append("<span class=\"muted\">删除会先移入回收站，可恢复或永久删除</span></div></div>")
-                .append("<div class=\"muted\" style=\"margin-top:14px\">支持按名称搜索当前目录、按名称 / 大小 / 修改时间升序或降序排序；删除的文件 / 文件夹会先移入回收站，可随时恢复或永久删除；可新建文本文件（未写后缀自动补 .txt）并直接进入在线编辑；支持一次选择多个文件批量上传；可勾选多个文件 / 文件夹后点「打包下载选中项（ZIP）」一次下载，也可点「批量移入回收站」一次移入回收站（可恢复），或勾选后选择目标目录点「移动到…」跨目录整理文件 / 文件夹（目标同名冲突会整批拒绝、不会覆盖）；也可点单行「下载」/「打包 ZIP」或「打包下载当前目录」整体压缩（单次上限 512 MB / 5000 个条目，最多选 200 项）；图片（png / jpg / jpeg / gif / webp / bmp）会显示缩略图并可点「预览」看大图；上传/下载/编辑/管理都需要手机 App 里显示的账号 agentos 与随机密码；文本文件可在线编辑，保存直接覆盖原文件。</div>")
+                .append("<div class=\"muted\" style=\"margin-top:14px\">支持按名称搜索当前目录、按名称 / 大小 / 修改时间升序或降序排序；删除的文件 / 文件夹会先移入回收站，可随时恢复或永久删除；可新建文本文件（未写后缀自动补 .txt）并直接进入在线编辑；支持一次选择多个文件批量上传；可勾选多个文件 / 文件夹后点「打包下载选中项（ZIP）」一次下载，也可点「批量移入回收站」一次移入回收站（可恢复），或勾选后选择目标目录点「移动到…」跨目录整理文件 / 文件夹，或点「复制到…」在目标目录生成副本（两种操作的目标同名冲突都会整批拒绝、不会覆盖，复制失败自动回滚）；也可点单行「下载」/「打包 ZIP」或「打包下载当前目录」整体压缩（单次上限 512 MB / 5000 个条目，最多选 200 项）；图片（png / jpg / jpeg / gif / webp / bmp）会显示缩略图并可点「预览」看大图；上传/下载/编辑/管理都需要手机 App 里显示的账号 agentos 与随机密码；文本文件可在线编辑，保存直接覆盖原文件。</div>")
                 .append("<iframe name=\"zipFrame\" style=\"display:none\"></iframe>")
                 .append("<script>function upInfo(){var i=document.getElementById('upFile');var f=i&&i.files?i.files:[];var s=0;for(var k=0;k<f.length;k++)s+=f[k].size;var el=document.getElementById('pickInfo');if(!el)return;if(!f.length){el.textContent='可一次选多个文件 · 单文件上限 32 MB · 整批上限 64 MB';return;}el.textContent='已选 '+f.length+' 个文件 · '+(s>=1048576?(s/1048576).toFixed(1)+' MB':(s/1024).toFixed(0)+' KB');}")
                 .append("function toggleAll(c){var a=document.querySelectorAll('input[name=ck]');for(var i=0;i<a.length;i++)a[i].checked=c.checked;}")
                 .append("function syncAll(){var a=document.querySelectorAll('input[name=ck]');var all=document.getElementById('ckAll');if(!all)return;var n=0;for(var i=0;i<a.length;i++)if(a[i].checked)n++;all.checked=a.length>0&&n===a.length;all.indeterminate=n>0&&n<a.length;}")
                 .append("function submitZip(){var a=document.querySelectorAll('input[name=ck]:checked');if(!a.length){alert('请先勾选要打包下载的文件或文件夹');return false;}var vals=[];for(var i=0;i<a.length;i++)vals.push(a[i].value);document.getElementById('zipItems').value=vals.join('\\n');var b=document.getElementById('zipBtn');if(b){b.disabled=true;b.textContent='正在打包…';setTimeout(function(){b.disabled=false;b.textContent='打包下载选中项（ZIP）';},3000);}return true;}")
                 .append("function submitBatchDelete(){var a=document.querySelectorAll('input[name=ck]:checked');if(!a.length){alert('请先勾选要移入回收站的文件或文件夹');return false;}if(!confirm('确定将选中的 '+a.length+' 项移入回收站？文件夹会连同里面内容一起移入，可恢复。'))return false;var vals=[];for(var i=0;i<a.length;i++)vals.push(a[i].value);document.getElementById('delItems').value=vals.join('\\n');var b=document.getElementById('delBtn');if(b){b.disabled=true;b.textContent='正在移入回收站…';setTimeout(function(){b.disabled=false;b.textContent='批量移入回收站';},3000);}return true;}")
-                .append("function submitMove(){var a=document.querySelectorAll('input[name=ck]:checked');if(!a.length){alert('请先勾选要移动的文件或文件夹');return false;}var s=document.getElementById('moveDest');if(!s||!s.value){alert('请选择目标目录');return false;}var vals=[];for(var i=0;i<a.length;i++)vals.push(a[i].value);if(!confirm('确定将选中的 '+a.length+' 项移动到「'+s.options[s.selectedIndex].text+'」？'))return false;document.getElementById('moveItems').value=vals.join('\\n');var b=document.getElementById('moveBtn');if(b){b.disabled=true;b.textContent='正在移动…';setTimeout(function(){b.disabled=false;b.textContent='移动到…';},3000);}return true;}</script>")
+                .append("function submitTransfer(e){var a=document.querySelectorAll('input[name=ck]:checked');if(!a.length){alert('请先勾选要移动或复制的文件或文件夹');return false;}var s=document.getElementById('moveDest');if(!s||!s.value){alert('请选择目标目录');return false;}var isCopy=e&&e.submitter&&e.submitter.id==='copyBtn';var verb=isCopy?'复制':'移动';var vals=[];for(var i=0;i<a.length;i++)vals.push(a[i].value);if(!confirm('确定将选中的 '+a.length+' 项'+verb+'到「'+s.options[s.selectedIndex].text+'」？'))return false;document.getElementById('moveItems').value=vals.join('\\n');var b=e&&e.submitter?e.submitter:document.getElementById('moveBtn');if(b){var orig=b.textContent;b.disabled=true;b.textContent=isCopy?'正在复制…':'正在移动…';setTimeout(function(){b.disabled=false;b.textContent=orig;},3000);}return true;}</script>")
                 .append("</div></body></html>");
         return sb.toString();
     }
