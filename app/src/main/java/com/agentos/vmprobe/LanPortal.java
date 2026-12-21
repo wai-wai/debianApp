@@ -9,6 +9,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.RandomAccessFile;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.URLDecoder;
@@ -73,6 +74,8 @@ public final class LanPortal {
         List<String[]> services();
         void controlService(String port, String action, ServiceAction done);
         File shareDir();
+        /** 3.5.36：登记服务的日志文件（rootfs 内 /tmp/agentos-svc-<端口>.log），供电脑端查看/下载 */
+        File serviceLog(String port);
         /** 3.5.35：统一 HTTPS 自签证书（rootfs 内 /etc/nginx/agentos-tls/） */
         File certFile();
         File keyFile();
@@ -90,6 +93,9 @@ public final class LanPortal {
     private static final int MAX_BATCH_UPLOAD = 64 * 1024 * 1024;
     private static final int MAX_TEXT = 512 * 1024;
     private static final int MAX_FORM = 2 * 1024 * 1024;
+    /** 3.5.36：电脑端查看/下载服务日志的尾部大小与页面最多显示行数 */
+    private static final int MAX_LOG_BYTES = 512 * 1024;
+    private static final int MAX_LOG_LINES = 300;
     private static final ExecutorService POOL = Executors.newCachedThreadPool();
 
     private static volatile boolean running;
@@ -455,6 +461,10 @@ public final class LanPortal {
                 handleServiceControl(in, out, h, hd);
                 return;
             }
+            if (("GET".equals(method) || "HEAD".equals(method)) && "/services/log".equals(path)) {
+                handleServiceLog(out, h, method, query);
+                return;
+            }
             if ("GET".equals(method) && "/files/edit".equals(path)) {
                 handleEditGet(out, h, method, query);
                 return;
@@ -577,8 +587,8 @@ public final class LanPortal {
                 .append(".flash.warn{background:#fff8e6;border-color:#f1d58a;color:#7a5600}")
                 .append(".pill.on{background:#e7f7ed;color:#16733c}.pill.off{background:#fdeaea;color:#b53535}.pill.hold{background:#fff4df;color:#9a6200}")
                 .append(".acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.acts form{margin:0}")
-                .append("button.sb{border:0;border-radius:9px;padding:7px 12px;font-size:12.5px;cursor:pointer;color:#fff}")
-                .append("button.sb.start{background:#19934f}button.sb.restart{background:#2456d6}button.sb.stop{background:#d64545}")
+                .append("button.sb,.acts a.sb{border:0;border-radius:9px;padding:7px 12px;font-size:12.5px;cursor:pointer;color:#fff;text-decoration:none;display:inline-block}")
+                .append("button.sb.start{background:#19934f}button.sb.restart{background:#2456d6}button.sb.stop{background:#d64545}a.sb.log{background:#657086}")
                 .append(".foot{margin-top:26px;color:#8791a5;font-size:12px;line-height:1.7}")
                 .append("</style></head><body><div class=\"wrap\">")
                 .append("<div class=\"hero\"><h1>Debian 环境 · 内网服务台</h1>")
@@ -674,12 +684,14 @@ public final class LanPortal {
                             .append("<input type=\"hidden\" name=\"action\" value=\"start\">")
                             .append("<button class=\"sb start\" type=\"submit\">启动</button></form>");
                 }
+                sb.append("<a class=\"sb log\" href=\"/services/log?port=").append(attr(urlEnc(sp))).append("\">查看日志</a>");
                 sb.append("</div></div>");
             }
             sb.append("</div>");
         }
         sb.append("<div class=\"foot\">服务列表每次刷新实时探测（只列本机 127.0.0.1 在监听的端口）。<br>")
                 .append("下方可直接启动 / 停止 / 重启手机上已登记的服务；电脑操作与手机 App 使用同一套启停逻辑。")
+                .append("每张服务卡片可点「查看日志」看最后 300 行或下载日志尾部（512 KB）；")
                 .append("如服务本身有登录密码，请在手机 App 对应服务详情页查看；共享代理地址填到电脑系统代理或浏览器代理。</div>")
                 .append("<script>function svcSubmit(f,ask){if(ask&&!confirm(ask))return false;var b=f.querySelector('button');if(b){b.disabled=true;b.textContent='处理中…';}return true;}</script>")
                 .append("</div></body></html>");
@@ -785,6 +797,126 @@ public final class LanPortal {
             if (msg.isEmpty()) msg = "1".equals(res[0]) ? ("已" + actName) : (actName + "失败");
         }
         sendRedirect(out, "/?msg=" + urlEnc(msg) + "#svc-" + sp);
+    }
+
+    /** 3.5.36：电脑端查看 / 下载登记服务的日志尾部（只读，Basic Auth 保护） */
+    private static void handleServiceLog(OutputStream out, Host h, String method, String query) throws IOException {
+        Map<String, String> q = parseUrlEncoded(query);
+        String sp = q.get("port");
+        sp = sp == null ? "" : sp.trim();
+        if (sp.isEmpty() || !sp.matches("[0-9]{1,5}")) {
+            sendText(out, 400, "Bad Request", "端口参数不对");
+            return;
+        }
+        String name = "";
+        boolean up = false;
+        boolean held = false;
+        boolean known = false;
+        List<String[]> svcs = h.services();
+        if (svcs != null) {
+            for (String[] s : svcs) {
+                if (s != null && s.length >= 3 && sp.equals(s[1])) {
+                    known = true;
+                    name = safe(s[0], "服务");
+                    up = "1".equals(s[2]);
+                    held = s.length > 3 && "1".equals(s[3]);
+                    break;
+                }
+            }
+        }
+        if (!known) {
+            sendText(out, 404, "Not Found", "手机上没有登记端口 " + sp + " 的服务");
+            return;
+        }
+        java.io.File log = h.serviceLog(sp);
+        boolean exists = log != null && log.isFile();
+        byte[] raw = exists ? readTail(log, MAX_LOG_BYTES) : new byte[0];
+        if ("1".equals(q.get("download"))) {
+            String fn = "agentos-svc-" + sp + ".log";
+            send(out, 200, "OK", "text/plain; charset=utf-8",
+                    "HEAD".equals(method) ? new byte[0] : raw,
+                    "Content-Disposition: attachment; filename=\"" + fn + "\"\r\n"
+                            + "X-Content-Type-Options: nosniff\r\n");
+            return;
+        }
+        String text = raw.length == 0 ? "" : new String(raw, StandardCharsets.UTF_8);
+        String pill = up ? "运行中" : (held ? "手动暂停" : "已停止");
+        String pillCls = up ? "on" : (held ? "hold" : "off");
+        String now = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(new Date());
+        String shownPath = "/tmp/agentos-svc-" + sp + ".log";
+        StringBuilder sb = new StringBuilder(8192);
+        sb.append("<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">")
+                .append("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">")
+                .append("<title>服务日志 · ").append(esc(name)).append(" · Debian 环境</title><style>")
+                .append("*{box-sizing:border-box}body{margin:0;background:#f3f5f9;color:#1b2330;font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",\"PingFang SC\",\"Microsoft YaHei\",sans-serif}")
+                .append(".wrap{max-width:960px;margin:0 auto;padding:26px 18px 40px}")
+                .append(".hero{background:linear-gradient(135deg,#2456d6,#5b3fd6);color:#fff;border-radius:18px;padding:22px 24px;box-shadow:0 10px 30px rgba(36,86,214,.18)}")
+                .append(".hero h1{margin:0 0 6px;font-size:22px}.hero p{margin:4px 0;opacity:.92;font-size:13.5px;word-break:break-all}")
+                .append(".pill{display:inline-block;border-radius:999px;padding:2px 8px;font-size:11.5px;font-weight:600;vertical-align:middle;margin-left:6px}")
+                .append(".pill.on{background:#e7f7ed;color:#16733c}.pill.off{background:#fdeaea;color:#b53535}.pill.hold{background:#fff4df;color:#9a6200}")
+                .append(".hero .pill.on{background:rgba(255,255,255,.2);color:#fff}.hero .pill.off{background:rgba(255,80,80,.35);color:#fff}.hero .pill.hold{background:rgba(255,200,80,.35);color:#fff}")
+                .append(".toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:16px 0 10px}")
+                .append(".btn{display:inline-block;border-radius:9px;padding:8px 13px;font-size:13px;text-decoration:none;background:#fff;color:#1b2330;border:1px solid #d5dcea}")
+                .append(".btn.primary{background:#2456d6;color:#fff;border-color:#2456d6}.btn.ghost{background:transparent}")
+                .append(".meta{color:#657086;font-size:12.5px;margin:8px 0}")
+                .append(".empty{background:#fff;border:1px dashed #cfd7e6;border-radius:14px;padding:18px;color:#657086;font-size:13px;line-height:1.7}")
+                .append(".log{background:#0f172a;color:#dbe4f3;padding:14px 16px;border-radius:14px;overflow:auto;white-space:pre-wrap;word-break:break-all;font:12.5px/1.6 ui-monospace,Consolas,\"SFMono-Regular\",monospace;max-height:70vh;margin:8px 0 0}")
+                .append(".foot{margin-top:18px;color:#8791a5;font-size:12px;line-height:1.7}")
+                .append("</style></head><body><div class=\"wrap\"><div class=\"hero\"><h1>服务日志 · ")
+                .append(esc(name)).append("<span class=\"pill ").append(pillCls).append("\">").append(pill).append("</span></h1>")
+                .append("<p>端口 ").append(esc(sp)).append(" · 手机内日志路径 ").append(esc(shownPath))
+                .append(" · 刷新于 ").append(now).append("</p></div>");
+        sb.append("<div class=\"toolbar\"><a class=\"btn primary\" href=\"/services/log?port=").append(attr(urlEnc(sp)))
+                .append("\">刷新日志</a><a class=\"btn\" href=\"/services/log?port=").append(attr(urlEnc(sp)))
+                .append("&amp;download=1\">下载日志（尾部 512 KB）</a><a class=\"btn ghost\" href=\"/\">← 返回内网服务台</a></div>");
+        if (!exists) {
+            sb.append("<div class=\"empty\">还没有日志文件 ").append(esc(shownPath))
+                    .append("。<br>这个服务可能从未启动过；在手机上启动后再点「刷新日志」。</div>");
+        } else if (text.isEmpty()) {
+            sb.append("<div class=\"empty\">日志还是空的（服务刚启动还没输出，或日志被清空）。<br>稍后点「刷新日志」，或回手机 App 服务详情页看跟随日志。</div>");
+        } else {
+            String[] lines = text.split("\n", -1);
+            String display = text;
+            if (lines.length > MAX_LOG_LINES) {
+                StringBuilder tail = new StringBuilder();
+                for (int i = lines.length - MAX_LOG_LINES; i < lines.length; i++) {
+                    if (tail.length() > 0) tail.append('\n');
+                    tail.append(lines[i]);
+                }
+                display = "（仅显示最后 " + MAX_LOG_LINES + " 行，完整尾部 512 KB 请点「下载日志」）\n" + tail;
+            }
+            sb.append("<div class=\"meta\">日志文件 ").append(esc(humanSize(log.length())))
+                    .append(" · 显示尾部 ").append(Math.min(lines.length, MAX_LOG_LINES)).append(" 行 · 只读</div>")
+                    .append("<pre class=\"log\">").append(esc(display)).append("</pre>");
+        }
+        sb.append("<div class=\"foot\">电脑端只读展示服务日志尾部；日志不会自动刷新，点「刷新日志」取最新内容。")
+                .append("下载得到的是最后 512 KB 原始日志。清理或跟随日志请在手机 App 的服务详情页操作。</div>")
+                .append("</div></body></html>");
+        byte[] page = sb.toString().getBytes(StandardCharsets.UTF_8);
+        send(out, 200, "OK", "text/html; charset=utf-8", "HEAD".equals(method) ? new byte[0] : page, "");
+    }
+
+    private static byte[] readTail(java.io.File f, int max) {
+        try (RandomAccessFile raf = new RandomAccessFile(f, "r")) {
+            long len = raf.length();
+            if (len <= 0) return new byte[0];
+            long start = Math.max(0, len - max);
+            raf.seek(start);
+            byte[] buf = new byte[(int) (len - start)];
+            raf.readFully(buf);
+            if (start > 0) {
+                int i = 0;
+                while (i < buf.length && buf[i] != '\n') i++;
+                if (i < buf.length) {
+                    byte[] cut = new byte[buf.length - i - 1];
+                    System.arraycopy(buf, i + 1, cut, 0, cut.length);
+                    return cut;
+                }
+            }
+            return buf;
+        } catch (Throwable e) {
+            return new byte[0];
+        }
     }
 
     // ---------------- 共享文件夹 ----------------

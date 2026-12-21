@@ -22751,6 +22751,12 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public File serviceLog(String port) {
+                if (port == null || !port.matches("[0-9]{1,5}")) return null;
+                return fileInRootfs("/tmp/agentos-svc-" + port + ".log");
+            }
+
+            @Override
             public File certFile() {
                 return fileInRootfs("/etc/nginx/agentos-tls/site.crt");
             }

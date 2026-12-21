@@ -1,7 +1,7 @@
 {
-  "versionName": "3.5.35",
-  "versionCode": 327,
-  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.35",
-  "notes": "## 3.5.35 · 内网服务台 HTTPS 入口与证书说明\n\n- 内网电脑访问中心（LanPortal）新增 HTTPS 入口 8446，继续保留 HTTP 8086 备用；TLS 直接复用 rootfs 内统一门户 / 影视站 / Caddy 同一张本机自签证书（site.crt / site.key / ca.crt），协议优先 TLSv1.3/TLSv1.2，证书缺失或 TLS 启动失败时自动降级为 HTTP only。\n- 首页展示 HTTPS 地址与备用 HTTP，新增「HTTPS 与证书」卡片：显示启用状态、证书有效期与指纹、Windows/macOS/Android/iOS 首次信任说明，支持下载 CA 证书 `/agentos-ca.crt`；`/api/status` 增加 `httpsPort/httpsAvailable/httpsError/certSummary`。\n- App 概览「电脑访问」卡片显示 `https://IP:8446 · http:8086`；弹层展示 HTTPS 地址、备用 HTTP、证书摘要、CA 下载提示与信任说明，证书缺失时可跳「HTTPS 与证书」，HTTPS 未起时可重试启动。\n- 五号机 3.5.35/327 真机验证通过：概览卡与弹层显示正常；电脑端 HTTPS 首页 200、未认证 401、CA 下载 200 且与手机 ca.crt 一致、HTTP 8086 仍 200，OpenSSL 校验证书链与 IP SAN 通过（TLSv1.3）。其余手机晚上统一回归，frp 保持暂停。\n- APK 分三卷（apk.part0 + apk.part1 + apk.part2，合并即可），sha256 见 apk-manifest.json。versionCode 327。",
-  "publishedAt": "2026-12-21 10:44:00"
+  "versionName": "3.5.36",
+  "versionCode": 328,
+  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.36",
+  "notes": "## 3.5.36 · 内网服务台电脑端服务日志查看与下载\n\n- 内网服务台首页每张服务控制卡新增「查看日志」按钮，电脑端可直接查看已登记服务日志，无需切回手机。\n- 日志页 `GET /services/log?port=<端口>`：显示服务名、运行状态、端口、手机内日志路径、日志大小与显示行数，用等宽区展示最后 300 行；提供「刷新日志」「下载日志（尾部 512 KB）」「返回内网服务台」。\n- 下载 `?download=1` 返回 `text/plain; charset=utf-8` 附件 `agentos-svc-<port>.log`，最多返回最后 512 KB，尾部截断自动丢弃半行。\n- 只读且沿用 Basic Auth：端口格式错误 400、未登记端口 404；只允许读取 `/tmp/agentos-svc-<port>.log`。\n- 五号机 3.5.36/328 真机验证通过：HTTPS 8446 与 HTTP 8086 均可用，首页 17 张服务卡出现查看日志入口；Gitea 日志页 200；下载文件 sha256 与手机原日志一致；未认证 401、`port=abc` 400、未登记 9999 404。其余手机晚上统一回归，frp 保持暂停。\n- APK 分三卷（apk.part0 + apk.part1 + apk.part2，合并即可），sha256 见 apk-manifest.json。versionCode 328。",
+  "publishedAt": "2026-12-21 11:02:00"
 }

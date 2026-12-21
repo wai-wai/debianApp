@@ -12,6 +12,7 @@
 
 | 阶段 | 状态 | 说明 |
 | --- | --- | --- |
+| P152 内网服务台电脑端服务日志查看与下载（`3.5.36`） | ✅ 完成 | `LanPortal` 新增只读 `/services/log?port=<端口>`（最后 300 行）与 `?download=1`（最后 512 KB），首页每张服务控制卡新增「查看日志」；仅允许已登记端口对应 `/tmp/agentos-svc-<port>.log`，Basic Auth 保护；五号机真机与电脑端验证通过 |
 | P151 内网服务台 HTTPS 入口与证书说明（`3.5.35`） | ✅ 完成 | `LanPortal` 新增 HTTPS 8446，复用统一门户自签证书，保留 HTTP 8086 备用；首页/弹层展示 HTTPS 地址、证书有效期与指纹、首次信任说明，支持 `/agentos-ca.crt` 下载 CA；五号机真机与电脑端验证通过 |
 | P150 流水线可视化分支 / DAG 依赖（`3.5.34`） | ✅ 完成 | `.pipe` 新增可选 `deps:` 依赖段；多分支并发、汇合等待、失败即停/失败继续下游跳过；画布按依赖分层布局并画连线，编辑页支持依赖输入校验，老线性流水线完全兼容 |
 | P0 运行时探针 | ✅ 完成 | 三条路线在真机实测，结论见下 |
@@ -7223,3 +7224,16 @@ rootfs.tar.gz 148MB 超 Gitee 单附件 100MB 上限，改「分卷 + manifest�
 ![3.5.35 概览「电脑访问」卡片：已开启，HTTPS 8446 与备用 HTTP 8086](artifacts/3.5.35/lan-card.png)
 
 ![3.5.35 电脑访问弹层：HTTPS 地址、备用 HTTP、证书有效期与指纹、CA 下载提示及首次信任说明（密码已打码）](artifacts/3.5.35/lan-dialog-masked.png)
+
+#### 3.5.36 内网服务台电脑端服务日志查看与下载
+
+1. **3.5.36-A 只读日志路由与尾部读取**（`LanPortal.java`、`MainActivity.java`）：新增 `GET/HEAD /services/log?port=<端口>` 与 `?download=1`，只允许读取已登记端口对应的 `/tmp/agentos-svc-<port>.log`；端口非 1–5 位数字返回 400、未登记返回 404、未认证仍 401。`LanPortal.Host` 新增 `serviceLog(String port)`，`MainActivity` 校验端口格式后返回 `fileInRootfs("/tmp/agentos-svc-" + port + ".log")`。日志下载返回 `text/plain; charset=utf-8` 附件 `agentos-svc-<port>.log`、`X-Content-Type-Options: nosniff`，最多返回最后 512 KB；`readTail(File, int)` 用 `RandomAccessFile` 从尾部读取，若起点落在行中间则丢弃残余首行。`versionCode 328` / `versionName 3.5.36`。规划与实施见 `tools/plan-3.5.36-lanportal-service-log.md`。
+2. **3.5.36-B 日志页面与入口**（`LanPortal.java`）：首页每张服务控制卡在启停按钮后新增「查看日志」按钮，链到对应端口日志页；页面顶部展示服务名、运行状态胶囊、端口、手机内日志路径与刷新时间，工具栏提供「刷新日志」「下载日志（尾部 512 KB）」「← 返回内网服务台」，meta 显示文件大小 / 显示行数 / 只读，日志正文用等宽深色 `<pre class="log">` 展示最后 300 行；页脚说明只读、不自动刷新、下载为最后 512 KB、清理/跟随日志请回手机 App 服务详情页。
+3. **3.5.36-C 真机与电脑端验证**：五号机 `2020ba9a`（vivo V1921A Android 10，IP 192.168.0.5）安装 3.5.36 / 328。电脑端 HTTPS 8446 与 HTTP 8086 验证：`/api/status` 返回 3.5.36 (328) 与 `httpsAvailable=true`；首页 200 且 17 个已登记服务均带 `/services/log?port=...` 链接；`/services/log?port=3000` 200（7,269 字节）显示标题、路径、工具栏与 `<pre class="log">`；`download=1` 200（4,478 字节），响应头含 `Content-Disposition: attachment; filename="agentos-svc-3000.log"`，下载 sha256 `3645274a…e20b6d` 与手机原日志完全一致；`port=abc` 400、未登记 `port=9999` 404、未认证 401、HEAD 200；HTTP 8086 日志页仍 200。本轮仅五号机在线验证，其余手机晚上统一回归（三号机锁屏、四号机离线、WiFi 机跳过，frp 保持暂停）。
+4. **发版**：Gitee Release `v3.5.36`（id `1487088`，标题「v3.5.36 内网服务台电脑端服务日志查看与下载」）已上传 `apk-manifest.json`（`4259584`）/ `apk.part0`（`4259593`）/ `apk.part1`（`4259606`）/ `apk.part2`（`4259607`）；上传前删除旧版 v3.5.34 的 4 个 APK 附件（`4259012`/`4259019`/`4259024`/`4259028`）与孤立清单 `4259544`，仓库保留最近两版 APK（v3.5.35 / v3.5.36）；匿名下载 4 个附件均 HTTP 200 且大小一致；`dist/app-update.json` 更新为 3.5.36 / 328；`artifacts/_split.py` 指向 `build-3536` / `apk-parts-3.5.36` / 3.5.36 / 328；路线图第 6 项已完成。详见 `tools/release-3.5.36.md`。
+
+**版本**：`versionCode 328` / `3.5.36`，APK 190,992,966 B（sha256 `872b866c5add8440d187e287643c206808ddd6a2f2e7c8cee68db6627b5b1620`，五号机已装最终版 + 分卷上传的同一份；其余手机晚上统一回归）。
+
+![3.5.36 内网服务台首页服务控制区：17 张已登记服务卡片均新增「查看日志」按钮](artifacts/3.5.36/home-log.png)
+
+![3.5.36 电脑端服务日志页：Gitea 私有 Git 端口 3000，显示日志路径、刷新/下载按钮、最后 39 行日志与只读说明](artifacts/3.5.36/service-log.png)
