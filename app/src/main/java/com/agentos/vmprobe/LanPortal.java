@@ -497,6 +497,10 @@ public final class LanPortal {
                 handleCopyBatch(in, out, h, hd);
                 return;
             }
+            if ("POST".equals(method) && "/files/rename-batch".equals(path)) {
+                handleRenameBatch(in, out, h, hd);
+                return;
+            }
             if (("GET".equals(method) || "HEAD".equals(method)) && "/files/trash".equals(path)) {
                 handleTrashPage(out, h, method, query);
                 return;
@@ -1868,6 +1872,139 @@ public final class LanPortal {
         sendRedirect(out, dirUrl(destRel) + "?copied=1&n=" + targets.size());
     }
 
+    /** 3.5.50：勾选当前目录多个条目批量添加前缀/后缀（先全量校验，冲突整批拒绝，失败回滚） */
+    private static void handleRenameBatch(InputStream in, OutputStream out, Host h,
+                                          Map<String, String> hd) throws IOException {
+        java.io.File root = shareRoot(h);
+        if (root == null) {
+            sendText(out, 500, "Internal Error", "共享目录不可用");
+            return;
+        }
+        Map<String, String> form = readForm(in, hd, 256 * 1024);
+        String dirRel = cleanRel(form.get("dir"));
+        if (isTrashRel(dirRel)) {
+            sendText(out, 403, "Forbidden", "路径不允许");
+            return;
+        }
+        java.io.File baseDir = safeResolve(root, dirRel);
+        if (baseDir == null) {
+            sendText(out, 403, "Forbidden", "路径不允许");
+            return;
+        }
+        if (!baseDir.isDirectory()) {
+            sendText(out, 404, "Not Found", "当前目录不存在");
+            return;
+        }
+        String prefix = form.get("prefix") == null ? "" : form.get("prefix").trim();
+        String suffix = form.get("suffix") == null ? "" : form.get("suffix").trim();
+        if (prefix.isEmpty() && suffix.isEmpty()) {
+            sendText(out, 400, "Bad Request", "请填写要添加的前缀或后缀");
+            return;
+        }
+        if (prefix.length() > 40 || suffix.length() > 40) {
+            sendText(out, 400, "Bad Request", "前缀或后缀最多 40 个字符");
+            return;
+        }
+        if (!validAffix(prefix) || !validAffix(suffix)) {
+            sendText(out, 400, "Bad Request", "前缀或后缀包含非法字符");
+            return;
+        }
+        String raw = form.get("items");
+        if (raw == null || raw.trim().isEmpty()) {
+            sendText(out, 400, "Bad Request", "请先勾选要重命名的文件或文件夹");
+            return;
+        }
+        String baseCanon = baseDir.getCanonicalPath();
+        List<java.io.File> targets = new ArrayList<>();
+        List<java.io.File> dests = new ArrayList<>();
+        java.util.HashSet<String> seen = new java.util.HashSet<>();
+        List<String> conflicts = new ArrayList<>();
+        for (String line : raw.split("\n")) {
+            String item = cleanRel(line.replace("\r", "").trim());
+            if (item.isEmpty()) continue;
+            if (isTrashRel(item)) {
+                sendText(out, 403, "Forbidden", "路径不允许");
+                return;
+            }
+            java.io.File f = safeResolve(root, item);
+            if (f == null) {
+                sendText(out, 403, "Forbidden", "路径不允许");
+                return;
+            }
+            if (!f.exists()) {
+                sendText(out, 404, "Not Found", "选中的文件或文件夹不存在：" + item);
+                return;
+            }
+            String canon = f.getCanonicalPath();
+            java.io.File par = f.getParentFile();
+            String parCanon = par == null ? "" : par.getCanonicalPath();
+            if (!parCanon.equals(baseCanon)) {
+                sendText(out, 403, "Forbidden", "只能重命名当前目录内的项目");
+                return;
+            }
+            if (seen.add(canon)) {
+                String newName = prefix + f.getName() + suffix;
+                if (newName.length() > 120) {
+                    sendText(out, 400, "Bad Request", "批量重命名后名称过长：" + item);
+                    return;
+                }
+                if (newName.startsWith(".") || TRASH_DIR.equals(newName) || !validAffix(newName)) {
+                    sendText(out, 400, "Bad Request", "生成的新名称不合法：" + item);
+                    return;
+                }
+                java.io.File dst = safeResolve(baseDir, newName);
+                if (dst == null) {
+                    sendText(out, 400, "Bad Request", "生成的新名称不合法：" + item);
+                    return;
+                }
+                if (dst.exists()) conflicts.add(f.getName() + " → " + newName);
+                targets.add(f);
+                dests.add(dst);
+                if (targets.size() > 200) {
+                    sendText(out, 413, "Payload Too Large", "一次最多选择 200 项重命名");
+                    return;
+                }
+            }
+        }
+        if (targets.isEmpty()) {
+            sendText(out, 400, "Bad Request", "请先勾选要重命名的文件或文件夹");
+            return;
+        }
+        if (!conflicts.isEmpty()) {
+            StringBuilder c = new StringBuilder();
+            int max = Math.min(conflicts.size(), 5);
+            for (int i = 0; i < max; i++) {
+                if (i > 0) c.append("、");
+                c.append(conflicts.get(i));
+            }
+            if (conflicts.size() > max) c.append(" 等 ").append(conflicts.size()).append(" 项");
+            sendText(out, 409, "Conflict", "目标名称已存在同名文件或文件夹，无法批量重命名：" + c);
+            return;
+        }
+        List<java.io.File> done = new ArrayList<>();
+        for (int i = 0; i < targets.size(); i++) {
+            if (!targets.get(i).renameTo(dests.get(i))) {
+                for (int j = done.size() - 1; j >= 0; j--) {
+                    done.get(j).renameTo(targets.get(j));
+                }
+                sendText(out, 500, "Internal Error", "重命名失败，已回滚，请重试");
+                return;
+            }
+            done.add(dests.get(i));
+        }
+        sendRedirect(out, dirUrl(dirRel) + "?renamed=1&n=" + targets.size());
+    }
+
+    private static boolean validAffix(String s) {
+        if (s == null || s.isEmpty()) return true;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c < 0x20 || c == 0x7f) return false;
+            if (c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') return false;
+        }
+        return true;
+    }
+
     /** 3.5.49：递归复制文件/文件夹，保留目录结构与修改时间；失败返回 false 供调用方回滚 */
     private static boolean copyRec(java.io.File from, java.io.File to) {
         try {
@@ -2062,7 +2199,7 @@ public final class LanPortal {
                 .append("input[type=file]{font-size:13px}input[type=text]{padding:8px 10px;border:1px solid #d5dcea;border-radius:9px;font-size:13px;width:150px;outline:none}")
                 .append("select{padding:8px 8px;border:1px solid #d5dcea;border-radius:9px;font-size:13px;background:#fff;max-width:220px;outline:none}")
                 .append("button{background:#19934f;color:#fff;border:0;border-radius:9px;padding:9px 16px;font-size:14px;cursor:pointer}")
-                .append("button.dir{background:#2456d6;padding:8px 12px;font-size:13px}button.move{background:#2456d6;padding:8px 12px;font-size:13px}button.copy{background:#19934f;padding:8px 12px;font-size:13px}button.danger{background:#d64545;padding:6px 10px;font-size:12.5px}button.batchdel{background:#d64545;padding:8px 12px;font-size:13px}")
+                .append("button.dir{background:#2456d6;padding:8px 12px;font-size:13px}button.move{background:#2456d6;padding:8px 12px;font-size:13px}button.copy{background:#19934f;padding:8px 12px;font-size:13px}button.renameb{background:#657086;padding:8px 12px;font-size:13px}input[type=text].rn{width:86px;padding:7px 8px}button.danger{background:#d64545;padding:6px 10px;font-size:12.5px}button.batchdel{background:#d64545;padding:8px 12px;font-size:13px}")
                 .append("button.rename{background:#657086;padding:6px 10px;font-size:12.5px;margin-right:6px}.mini{display:inline-block;background:#eef3ff;color:#2456d6;border-radius:8px;padding:6px 10px;font-size:12.5px;margin-right:6px}")
                 .append(".thumb{width:44px;height:44px;object-fit:cover;border-radius:8px;border:1px solid #e3e8f2;vertical-align:middle;margin-right:8px;background:#fff}")
                 .append(".banner{background:#e9f8ef;border:1px solid #bfe3cc;color:#166534;border-radius:12px;padding:11px 14px;margin-top:12px;font-size:14px;line-height:1.5}")
@@ -2102,6 +2239,12 @@ public final class LanPortal {
             String cn = q.get("n");
             if (cn != null && cn.matches("[0-9]+") && cn.length() <= 3 && Integer.parseInt(cn) >= 1 && Integer.parseInt(cn) <= 200) {
                 sb.append("<div class=\"banner\">✓ 已将 ").append(cn).append(" 项复制到当前目录</div>");
+            }
+        }
+        if ("1".equals(q.get("renamed"))) {
+            String rn = q.get("n");
+            if (rn != null && rn.matches("[0-9]+") && rn.length() <= 3 && Integer.parseInt(rn) >= 1 && Integer.parseInt(rn) <= 200) {
+                sb.append("<div class=\"banner\">✓ 已批量重命名 ").append(rn).append(" 项</div>");
             }
         }
         sb.append("<div class=\"card up\"><form id=\"upForm\" method=\"post\" action=\"").append(attr(uploadAction))
@@ -2247,6 +2390,12 @@ public final class LanPortal {
             if (++shownTargets >= 300) break;
         }
         sb.append("</select><button class=\"move\" id=\"moveBtn\" type=\"submit\">移动到…</button><button class=\"copy\" id=\"copyBtn\" type=\"submit\" formaction=\"/files/copy-batch\">复制到…</button></form>")
+                .append("<form class=\"inline\" id=\"renameBatchForm\" method=\"post\" action=\"/files/rename-batch\" onsubmit=\"return submitRenameBatch()\">")
+                .append("<input type=\"hidden\" name=\"dir\" value=\"").append(attr(cleanRel)).append("\">")
+                .append("<input type=\"hidden\" name=\"items\" id=\"renameItems\" value=\"\">")
+                .append("<input type=\"text\" class=\"rn\" name=\"prefix\" id=\"renamePrefix\" placeholder=\"前缀\" maxlength=\"40\" aria-label=\"批量重命名前缀\">")
+                .append("<input type=\"text\" class=\"rn\" name=\"suffix\" id=\"renameSuffix\" placeholder=\"后缀\" maxlength=\"40\" aria-label=\"批量重命名后缀\">")
+                .append("<button class=\"renameb\" id=\"renameBatchBtn\" type=\"submit\">批量重命名</button></form>")
                 .append("<a class=\"mini\" href=\"/files/download?path=").append(attr(urlEnc(cleanRel)))
                 .append("\">📦 打包下载当前目录（ZIP）</a>")
                 .append("<form class=\"inline\" method=\"post\" action=\"/files/mkdir\">")
@@ -2259,14 +2408,14 @@ public final class LanPortal {
                 .append("<button class=\"dir\" type=\"submit\">新建文本文件</button></form>")
                 .append("<a class=\"mini\" href=\"/files/trash\">🗑 回收站（").append(trashN).append("）</a>")
                 .append("<span class=\"muted\">删除会先移入回收站，可恢复或永久删除</span></div></div>")
-                .append("<div class=\"muted\" style=\"margin-top:14px\">支持按名称搜索当前目录、按名称 / 大小 / 修改时间升序或降序排序；删除的文件 / 文件夹会先移入回收站，可随时恢复或永久删除；可新建文本文件（未写后缀自动补 .txt）并直接进入在线编辑；支持一次选择多个文件批量上传；可勾选多个文件 / 文件夹后点「打包下载选中项（ZIP）」一次下载，也可点「批量移入回收站」一次移入回收站（可恢复），或勾选后选择目标目录点「移动到…」跨目录整理文件 / 文件夹，或点「复制到…」在目标目录生成副本（两种操作的目标同名冲突都会整批拒绝、不会覆盖，复制失败自动回滚）；也可点单行「下载」/「打包 ZIP」或「打包下载当前目录」整体压缩（单次上限 512 MB / 5000 个条目，最多选 200 项）；图片（png / jpg / jpeg / gif / webp / bmp）会显示缩略图并可点「预览」看大图；上传/下载/编辑/管理都需要手机 App 里显示的账号 agentos 与随机密码；文本文件可在线编辑，保存直接覆盖原文件。</div>")
+                .append("<div class=\"muted\" style=\"margin-top:14px\">支持按名称搜索当前目录、按名称 / 大小 / 修改时间升序或降序排序；删除的文件 / 文件夹会先移入回收站，可随时恢复或永久删除；可新建文本文件（未写后缀自动补 .txt）并直接进入在线编辑；支持一次选择多个文件批量上传；可勾选多个文件 / 文件夹后点「打包下载选中项（ZIP）」一次下载，也可点「批量移入回收站」一次移入回收站（可恢复），或勾选后选择目标目录点「移动到…」跨目录整理文件 / 文件夹，或点「复制到…」在目标目录生成副本（两种操作的目标同名冲突都会整批拒绝、不会覆盖，复制失败自动回滚）；也可填写前缀/后缀后点「批量重命名」给选中项统一加前缀或后缀（后缀加在完整文件名末尾，同名冲突整批拒绝）；也可点单行「下载」/「打包 ZIP」或「打包下载当前目录」整体压缩（单次上限 512 MB / 5000 个条目，最多选 200 项）；图片（png / jpg / jpeg / gif / webp / bmp）会显示缩略图并可点「预览」看大图；上传/下载/编辑/管理都需要手机 App 里显示的账号 agentos 与随机密码；文本文件可在线编辑，保存直接覆盖原文件。</div>")
                 .append("<iframe name=\"zipFrame\" style=\"display:none\"></iframe>")
                 .append("<script>function upInfo(){var i=document.getElementById('upFile');var f=i&&i.files?i.files:[];var s=0;for(var k=0;k<f.length;k++)s+=f[k].size;var el=document.getElementById('pickInfo');if(!el)return;if(!f.length){el.textContent='可一次选多个文件 · 单文件上限 32 MB · 整批上限 64 MB';return;}el.textContent='已选 '+f.length+' 个文件 · '+(s>=1048576?(s/1048576).toFixed(1)+' MB':(s/1024).toFixed(0)+' KB');}")
                 .append("function toggleAll(c){var a=document.querySelectorAll('input[name=ck]');for(var i=0;i<a.length;i++)a[i].checked=c.checked;}")
                 .append("function syncAll(){var a=document.querySelectorAll('input[name=ck]');var all=document.getElementById('ckAll');if(!all)return;var n=0;for(var i=0;i<a.length;i++)if(a[i].checked)n++;all.checked=a.length>0&&n===a.length;all.indeterminate=n>0&&n<a.length;}")
                 .append("function submitZip(){var a=document.querySelectorAll('input[name=ck]:checked');if(!a.length){alert('请先勾选要打包下载的文件或文件夹');return false;}var vals=[];for(var i=0;i<a.length;i++)vals.push(a[i].value);document.getElementById('zipItems').value=vals.join('\\n');var b=document.getElementById('zipBtn');if(b){b.disabled=true;b.textContent='正在打包…';setTimeout(function(){b.disabled=false;b.textContent='打包下载选中项（ZIP）';},3000);}return true;}")
                 .append("function submitBatchDelete(){var a=document.querySelectorAll('input[name=ck]:checked');if(!a.length){alert('请先勾选要移入回收站的文件或文件夹');return false;}if(!confirm('确定将选中的 '+a.length+' 项移入回收站？文件夹会连同里面内容一起移入，可恢复。'))return false;var vals=[];for(var i=0;i<a.length;i++)vals.push(a[i].value);document.getElementById('delItems').value=vals.join('\\n');var b=document.getElementById('delBtn');if(b){b.disabled=true;b.textContent='正在移入回收站…';setTimeout(function(){b.disabled=false;b.textContent='批量移入回收站';},3000);}return true;}")
-                .append("function submitTransfer(e){var a=document.querySelectorAll('input[name=ck]:checked');if(!a.length){alert('请先勾选要移动或复制的文件或文件夹');return false;}var s=document.getElementById('moveDest');if(!s||!s.value){alert('请选择目标目录');return false;}var isCopy=e&&e.submitter&&e.submitter.id==='copyBtn';var verb=isCopy?'复制':'移动';var vals=[];for(var i=0;i<a.length;i++)vals.push(a[i].value);if(!confirm('确定将选中的 '+a.length+' 项'+verb+'到「'+s.options[s.selectedIndex].text+'」？'))return false;document.getElementById('moveItems').value=vals.join('\\n');var b=e&&e.submitter?e.submitter:document.getElementById('moveBtn');if(b){var orig=b.textContent;b.disabled=true;b.textContent=isCopy?'正在复制…':'正在移动…';setTimeout(function(){b.disabled=false;b.textContent=orig;},3000);}return true;}</script>")
+                .append("function submitTransfer(e){var a=document.querySelectorAll('input[name=ck]:checked');if(!a.length){alert('请先勾选要移动或复制的文件或文件夹');return false;}var s=document.getElementById('moveDest');if(!s||!s.value){alert('请选择目标目录');return false;}var isCopy=e&&e.submitter&&e.submitter.id==='copyBtn';var verb=isCopy?'复制':'移动';var vals=[];for(var i=0;i<a.length;i++)vals.push(a[i].value);if(!confirm('确定将选中的 '+a.length+' 项'+verb+'到「'+s.options[s.selectedIndex].text+'」？'))return false;document.getElementById('moveItems').value=vals.join('\\n');var b=e&&e.submitter?e.submitter:document.getElementById('moveBtn');if(b){var orig=b.textContent;b.disabled=true;b.textContent=isCopy?'正在复制…':'正在移动…';setTimeout(function(){b.disabled=false;b.textContent=orig;},3000);}return true;}function submitRenameBatch(){var a=document.querySelectorAll('input[name=ck]:checked');if(!a.length){alert('请先勾选要重命名的文件或文件夹');return false;}var p=document.getElementById('renamePrefix');var s=document.getElementById('renameSuffix');var pv=p?p.value.trim():'';var sv=s?s.value.trim():'';if(!pv&&!sv){alert('请填写要添加的前缀或后缀');return false;}var vals=[];for(var i=0;i<a.length;i++)vals.push(a[i].value);var desc='';if(pv)desc+='前缀「'+pv+'」';if(sv)desc+=(desc?'、':'')+'后缀「'+sv+'」';if(!confirm('确定给选中的 '+a.length+' 项添加'+desc+'？后缀会加在完整文件名末尾。'))return false;document.getElementById('renameItems').value=vals.join('\\n');var b=document.getElementById('renameBatchBtn');if(b){b.disabled=true;b.textContent='正在重命名…';setTimeout(function(){b.disabled=false;b.textContent='批量重命名';},3000);}return true;}</script>")
                 .append("</div></body></html>");
         return sb.toString();
     }
