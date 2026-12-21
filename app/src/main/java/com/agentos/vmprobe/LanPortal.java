@@ -461,6 +461,10 @@ public final class LanPortal {
                 handleServiceControl(in, out, h, hd);
                 return;
             }
+            if (("GET".equals(method) || "HEAD".equals(method)) && "/services/logs".equals(path)) {
+                handleServiceLogs(out, h, method);
+                return;
+            }
             if (("GET".equals(method) || "HEAD".equals(method)) && "/services/log".equals(path)) {
                 handleServiceLog(out, h, method, query);
                 return;
@@ -587,6 +591,8 @@ public final class LanPortal {
                 .append(".flash.warn{background:#fff8e6;border-color:#f1d58a;color:#7a5600}")
                 .append(".pill.on{background:#e7f7ed;color:#16733c}.pill.off{background:#fdeaea;color:#b53535}.pill.hold{background:#fff4df;color:#9a6200}")
                 .append(".acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.acts form{margin:0}")
+                .append(".sechead{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:26px 0 12px}.sechead h2{margin:0}")
+                .append(".seclink{font-size:12.5px;color:#2456d6;text-decoration:none;background:#fff;border:1px solid #d5dcea;border-radius:999px;padding:5px 11px;font-weight:600}")
                 .append("button.sb,.acts a.sb{border:0;border-radius:9px;padding:7px 12px;font-size:12.5px;cursor:pointer;color:#fff;text-decoration:none;display:inline-block}")
                 .append("button.sb.start{background:#19934f}button.sb.restart{background:#2456d6}button.sb.stop{background:#d64545}a.sb.log{background:#657086}")
                 .append(".foot{margin-top:26px;color:#8791a5;font-size:12px;line-height:1.7}")
@@ -649,7 +655,7 @@ public final class LanPortal {
             sb.append("</div>");
         }
         List<String[]> svcs = h.services();
-        sb.append("<h2>服务控制（电脑端直接启停）</h2>");
+        sb.append("<div class=\"sechead\"><h2>服务控制（电脑端直接启停）</h2><a class=\"seclink\" href=\"/services/logs\">查看日志总览 →</a></div>");
         if (svcs == null || svcs.isEmpty()) {
             sb.append("<div class=\"empty\">还没有登记服务。回到手机 App 安装模板或登记服务后，这里就会出现启停按钮。</div>");
         } else {
@@ -797,6 +803,124 @@ public final class LanPortal {
             if (msg.isEmpty()) msg = "1".equals(res[0]) ? ("已" + actName) : (actName + "失败");
         }
         sendRedirect(out, "/?msg=" + urlEnc(msg) + "#svc-" + sp);
+    }
+
+    /** 3.5.38：全部已登记服务的日志总览（大小、更新时间、错误/警告统计、最近一行） */
+    private static void handleServiceLogs(OutputStream out, Host h, String method) throws IOException {
+        List<String[]> svcs = h.services();
+        String now = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(new Date());
+        String ip = safe(h.ip(), "手机IP");
+        int total = 0, withLog = 0, errTotal = 0, warnTotal = 0;
+        StringBuilder cards = new StringBuilder();
+        if (svcs != null) {
+            for (String[] s : svcs) {
+                if (s == null || s.length < 3) continue;
+                String name = safe(s[0], "服务");
+                String sp = safe(s[1], "");
+                if (sp.isEmpty()) continue;
+                total++;
+                boolean up = "1".equals(s[2]);
+                boolean held = s.length > 3 && "1".equals(s[3]);
+                String pill = up ? "运行中" : (held ? "手动暂停" : "已停止");
+                String pillCls = up ? "on" : (held ? "hold" : "off");
+                File log = h.serviceLog(sp);
+                boolean exists = log != null && log.isFile();
+                long size = exists ? log.length() : 0;
+                long mtime = exists ? log.lastModified() : 0;
+                int err = 0, warn = 0, lineCount = 0;
+                String lastLine = "";
+                if (exists && size > 0) {
+                    byte[] raw = readTail(log, 64 * 1024);
+                    String t = new String(raw, StandardCharsets.UTF_8);
+                    if (!t.isEmpty()) {
+                        String[] all = t.split("\n", -1);
+                        int start = Math.max(0, all.length - MAX_LOG_LINES);
+                        for (int i = start; i < all.length; i++) {
+                            String ln = all[i];
+                            if (ln.endsWith("\r")) ln = ln.substring(0, ln.length() - 1);
+                            lineCount++;
+                            int lv = logLevel(ln);
+                            if (lv == 2) err++;
+                            else if (lv == 1) warn++;
+                            if (!ln.trim().isEmpty()) lastLine = ln;
+                        }
+                    }
+                }
+                if (exists) withLog++;
+                errTotal += err;
+                warnTotal += warn;
+                cards.append("<div class=\"card ").append(err > 0 ? "logcard bad" : "logcard").append("\"><div class=\"t\">")
+                        .append(esc(name)).append("<span class=\"pill ").append(pillCls).append("\">").append(pill).append("</span>")
+                        .append("<span class=\"port\">端口 ").append(esc(sp)).append("</span></div>");
+                if (exists) {
+                    String mt = mtime > 0 ? new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(new Date(mtime)) : "未知";
+                    cards.append("<div class=\"s\">日志 ").append(esc(humanSize(size))).append(" · 更新于 ").append(mt)
+                            .append(" · 统计尾部 ").append(lineCount).append(" 行</div>");
+                    if (size == 0) cards.append("<div class=\"s\">日志文件为空，服务启动后可能还没有输出。</div>");
+                } else {
+                    cards.append("<div class=\"s\">暂无日志文件（服务可能从未启动过）</div>");
+                }
+                if (err > 0 || warn > 0) {
+                    cards.append("<div class=\"s\">");
+                    if (err > 0) cards.append("<span class=\"cnt err\">错误/异常 ").append(err).append("</span>");
+                    if (warn > 0) cards.append("<span class=\"cnt warn\">警告 ").append(warn).append("</span>");
+                    cards.append("</div>");
+                }
+                if (!lastLine.isEmpty()) {
+                    String show = lastLine.length() > 150 ? lastLine.substring(0, 150) + "…" : lastLine;
+                    cards.append("<div class=\"last\">最近一行：<code>").append(esc(show)).append("</code></div>");
+                }
+                cards.append("<div class=\"acts\"><a class=\"btn primary\" href=\"").append(attr(logUrl(sp, "", false, false))).append("\">查看日志</a>");
+                if (exists) cards.append("<a class=\"btn\" href=\"").append(attr(logUrl(sp, "", false, true))).append("\">下载日志</a>");
+                cards.append("</div></div>");
+            }
+        }
+        StringBuilder sb = new StringBuilder(16384);
+        sb.append("<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">")
+                .append("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">")
+                .append("<title>服务日志总览 · Debian 环境</title><style>")
+                .append("*{box-sizing:border-box}body{margin:0;background:#f3f5f9;color:#1b2330;font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",\"PingFang SC\",\"Microsoft YaHei\",sans-serif}")
+                .append(".wrap{max-width:960px;margin:0 auto;padding:26px 18px 40px}")
+                .append(".hero{background:linear-gradient(135deg,#2456d6,#5b3fd6);color:#fff;border-radius:18px;padding:22px 24px;box-shadow:0 10px 30px rgba(36,86,214,.18)}")
+                .append(".hero h1{margin:0 0 6px;font-size:22px}.hero p{margin:4px 0;opacity:.92;font-size:13.5px;word-break:break-all}")
+                .append(".pill{display:inline-block;border-radius:999px;padding:2px 8px;font-size:11.5px;font-weight:600;vertical-align:middle;margin-left:6px}")
+                .append(".pill.on{background:#e7f7ed;color:#16733c}.pill.off{background:#fdeaea;color:#b53535}.pill.hold{background:#fff4df;color:#9a6200}")
+                .append(".hero .pill.on{background:rgba(255,255,255,.2);color:#fff}")
+                .append(".toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:16px 0 8px}")
+                .append(".btn{display:inline-block;border-radius:9px;padding:8px 13px;font-size:13px;text-decoration:none;background:#fff;color:#1b2330;border:1px solid #d5dcea}")
+                .append(".btn.primary{background:#2456d6;color:#fff;border-color:#2456d6}.btn.ghost{background:transparent}")
+                .append(".meta{color:#657086;font-size:12.5px;margin:8px 0}")
+                .append(".cnt{display:inline-block;border-radius:999px;padding:1px 7px;font-size:11.5px;font-weight:600;margin-left:4px}")
+                .append(".cnt.err{background:#fdeaea;color:#b53535}.cnt.warn{background:#fff4df;color:#9a6200}")
+                .append(".hint{margin-top:4px;color:#8791a5;font-size:12px;line-height:1.6}")
+                .append(".grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;margin-top:14px}")
+                .append(".card{background:#fff;border:1px solid #e3e8f2;border-radius:14px;padding:14px 15px;display:flex;flex-direction:column;gap:7px;box-shadow:0 2px 10px rgba(20,35,70,.04)}")
+                .append(".card.bad{border-color:#f0b4b4;background:#fffafa}")
+                .append(".card .t{font-weight:700;font-size:15px}.port{font-size:12px;color:#657086;font-weight:500;margin-left:6px}")
+                .append(".card .s{color:#657086;font-size:12.5px;line-height:1.5;word-break:break-all}")
+                .append(".last{font-size:12px;color:#657086;background:#f7f8fc;border-radius:8px;padding:6px 8px;line-height:1.5;word-break:break-all}")
+                .append(".last code{font-family:ui-monospace,Consolas,\"SFMono-Regular\",monospace;color:#1b2330;font-size:11.5px}")
+                .append(".acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:2px}")
+                .append(".empty{background:#fff;border:1px dashed #cfd7e6;border-radius:14px;padding:18px;color:#657086;font-size:13px;line-height:1.7}")
+                .append(".foot{margin-top:18px;color:#8791a5;font-size:12px;line-height:1.7}")
+                .append("</style></head><body><div class=\"wrap\"><div class=\"hero\"><h1>服务日志总览<span class=\"pill on\">")
+                .append(total).append(" 个服务</span></h1><p>手机 IP ").append(esc(ip)).append(" · 刷新于 ").append(now)
+                .append(" · 只读</p></div>");
+        sb.append("<div class=\"toolbar\"><a class=\"btn primary\" href=\"/services/logs\">刷新总览</a><a class=\"btn ghost\" href=\"/\">← 返回内网服务台</a></div>");
+        sb.append("<div class=\"meta\">共 ").append(total).append(" 个已登记服务 · ").append(withLog)
+                .append(" 个已有日志文件<span class=\"cnt err\">错误/异常 ").append(errTotal).append("</span>")
+                .append("<span class=\"cnt warn\">警告 ").append(warnTotal).append("</span></div>")
+                .append("<div class=\"hint\">每个服务统计对应日志最后 64 KB 内的最后 ").append(MAX_LOG_LINES)
+                .append(" 行；红旗卡片表示尾部存在错误/异常行。点「查看日志」可筛选、高亮、自动刷新或下载最后 512 KB。</div>");
+        if (total == 0) {
+            sb.append("<div class=\"empty\" style=\"margin-top:14px\">还没有登记服务。回到手机 App 安装模板或登记服务后，这里会汇总每个服务的日志状态。</div>");
+        } else {
+            sb.append("<div class=\"grid\">").append(cards).append("</div>");
+        }
+        sb.append("<div class=\"foot\">电脑端只读日志总览；日志文件不会自动刷新，点「刷新总览」取最新状态。清理或跟随日志请在手机 App 的服务详情页操作。</div>")
+                .append("</div></body></html>");
+        byte[] page = sb.toString().getBytes(StandardCharsets.UTF_8);
+        send(out, 200, "OK", "text/html; charset=utf-8", "HEAD".equals(method) ? new byte[0] : page, "");
     }
 
     /** 3.5.36：电脑端查看 / 下载登记服务的日志尾部（只读，Basic Auth 保护） */
