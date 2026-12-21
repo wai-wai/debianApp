@@ -1,7 +1,7 @@
 {
-  "versionName": "3.5.34",
-  "versionCode": 326,
-  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.34",
-  "notes": "## 3.5.34 · 流水线可视化分支与 DAG 依赖\n\n- 流水线支持可视化分支与 DAG（有向无环图）依赖：编辑页新增「依赖关系（可选）」输入框，支持 `3=1`、`4=1`、`5=2,3`、`6=0`（0 表示无依赖新分支起点）；不填依赖时保持原顺序串行，旧流水线文件完全兼容。\n- 保存时校验格式、范围、自依赖与循环依赖并提示错误行。\n- 运行调度按依赖解锁：根节点可并发执行，多个分支同时运行，汇合步骤等待全部前置完成；「失败即停」任一步失败取消全部在跑任务，「失败继续」下游自动标记「已跳过（前置失败）」而独立分支继续。\n- 画布按依赖分层展示分支与连线，被跳过节点显示「– 已跳过」，运行页画布支持纵向滚动；列表显示「起点 / 依赖 1,3」与跳过状态。\n- 五号机已安装 3.5.34/326 并完成真机验证：两条分支各 3.1 s 同时运行，汇合步骤随后完成；失败继续案例 2 成功 / 1 失败 / 2 跳过。其余手机晚上统一回归，frp 保持暂停。\n- APK 分三卷（apk.part0 + apk.part1 + apk.part2，合并即可），sha256 见 apk-manifest.json。versionCode 326。",
-  "publishedAt": "2026-12-21 09:50:00"
+  "versionName": "3.5.35",
+  "versionCode": 327,
+  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.35",
+  "notes": "## 3.5.35 · 内网服务台 HTTPS 入口与证书说明\n\n- 内网电脑访问中心（LanPortal）新增 HTTPS 入口 8446，继续保留 HTTP 8086 备用；TLS 直接复用 rootfs 内统一门户 / 影视站 / Caddy 同一张本机自签证书（site.crt / site.key / ca.crt），协议优先 TLSv1.3/TLSv1.2，证书缺失或 TLS 启动失败时自动降级为 HTTP only。\n- 首页展示 HTTPS 地址与备用 HTTP，新增「HTTPS 与证书」卡片：显示启用状态、证书有效期与指纹、Windows/macOS/Android/iOS 首次信任说明，支持下载 CA 证书 `/agentos-ca.crt`；`/api/status` 增加 `httpsPort/httpsAvailable/httpsError/certSummary`。\n- App 概览「电脑访问」卡片显示 `https://IP:8446 · http:8086`；弹层展示 HTTPS 地址、备用 HTTP、证书摘要、CA 下载提示与信任说明，证书缺失时可跳「HTTPS 与证书」，HTTPS 未起时可重试启动。\n- 五号机 3.5.35/327 真机验证通过：概览卡与弹层显示正常；电脑端 HTTPS 首页 200、未认证 401、CA 下载 200 且与手机 ca.crt 一致、HTTP 8086 仍 200，OpenSSL 校验证书链与 IP SAN 通过（TLSv1.3）。其余手机晚上统一回归，frp 保持暂停。\n- APK 分三卷（apk.part0 + apk.part1 + apk.part2，合并即可），sha256 见 apk-manifest.json。versionCode 327。",
+  "publishedAt": "2026-12-21 10:44:00"
 }

@@ -12,6 +12,7 @@
 
 | 阶段 | 状态 | 说明 |
 | --- | --- | --- |
+| P151 内网服务台 HTTPS 入口与证书说明（`3.5.35`） | ✅ 完成 | `LanPortal` 新增 HTTPS 8446，复用统一门户自签证书，保留 HTTP 8086 备用；首页/弹层展示 HTTPS 地址、证书有效期与指纹、首次信任说明，支持 `/agentos-ca.crt` 下载 CA；五号机真机与电脑端验证通过 |
 | P150 流水线可视化分支 / DAG 依赖（`3.5.34`） | ✅ 完成 | `.pipe` 新增可选 `deps:` 依赖段；多分支并发、汇合等待、失败即停/失败继续下游跳过；画布按依赖分层布局并画连线，编辑页支持依赖输入校验，老线性流水线完全兼容 |
 | P0 运行时探针 | ✅ 完成 | 三条路线在真机实测，结论见下 |
 | P1 运行时 MVP | ✅ 完成 | guest 用户态 + 绝对路径翻译 + `execve` 改写 + **多进程（fork/clone）跟随** 全部跑通；6 个用例在两台真机均 exit=0；shebang 四种形式（含 `env` 型、相对路径、**静态解释器**）都支持，`getcwd` 已反向翻译 |
@@ -7209,3 +7210,16 @@ rootfs.tar.gz 148MB 超 Gitee 单附件 100MB 上限，改「分卷 + manifest�
 ![3.5.34 失败继续调度：false 起点失败，下游两行显示已跳过（前置失败），独立分支起点 sleep 2 正在运行（列表状态）](artifacts/3.5.34/dag-skip-run.png)
 
 ![3.5.34 DAG 画布：失败节点红色连线到已跳过节点，独立分支绿色完成并连到其后步骤，被跳过节点显示「– 已跳过」](artifacts/3.5.34/dag-skip-canvas.png)
+
+#### 3.5.35 内网服务台 HTTPS 入口与证书说明
+
+1. **3.5.35-A HTTPS 入口与统一证书**（`LanPortal.java`）：内网电脑访问中心新增 HTTPS 监听 `0.0.0.0:8446`（避开门户 8443/8444、Caddy 8448、内置服务 HTTPS 8449+），原 HTTP 8086 保留为备用。TLS 直接复用 rootfs 内 `/etc/nginx/agentos-tls/site.crt` + `site.key` + `ca.crt`（与统一门户 / 影视站 / Caddy 共用同一张本机自签证书）；通过内存 PKCS12 KeyStore + `SSLContext("TLS")` 启动，私钥兼容 PKCS#8 与常见 PKCS#1，协议优先 TLSv1.3/TLSv1.2。新增 `GET/HEAD /agentos-ca.crt` 下载 CA 证书；证书缺失或 TLS 启动失败时自动降级为 HTTP only 并记录原因。
+2. **3.5.35-B 页面与 App 证书说明**（`LanPortal.java`、`MainActivity.java`）：HTTPS 首页同时展示 `https://IP:8446/` 与备用 `http://IP:8086/`，新增「HTTPS 与证书」卡片（启用状态、证书有效期与指纹、Windows/macOS/Android/iOS 首次信任方法、CA 下载）；`/api/status` 增加 `httpsPort/httpsAvailable/httpsError/certSummary`。App 概览「电脑访问」卡片副标题在 HTTPS 可用时显示 `https://IP:8446 · http:8086`；弹层展示 HTTPS 地址、备用 HTTP、证书摘要、CA 下载提示与信任说明，证书缺失时可跳「HTTPS 与证书」，HTTPS 未起时可重试启动。
+3. **3.5.35-C 真机与电脑端验证**：五号机 `2020ba9a`（vivo V1921A Android 10，IP 192.168.0.5）安装 3.5.35 / 327：概览卡片显示「已开启 · https://192.168.0.5:8446 · http:8086」，弹层显示「已开启 · HTTP 8086 · HTTPS 8446」与证书摘要「证书有效期到 2029-12-18 · 指纹 13dab7903d6a…」。电脑端访问 `https://192.168.0.5:8446/`：未认证 401，Basic Auth 后首页 200 且含 HTTPS 与证书卡片；`/api/status` 返回 `httpsPort=8446`、`httpsAvailable=true`；`/agentos-ca.crt` 200（1208 B），sha256 `7740ab84…` 与手机 `ca.crt` 一致；HTTP 8086 仍 200；OpenSSL `-verify_ip 192.168.0.5` 校验 `Verification: OK`（TLSv1.3）。本轮仅五号机在线验证，其余手机晚上统一回归（三号机锁屏、四号机离线、WiFi 机跳过，frp 保持暂停）。
+4. **发版**：Gitee Release `v3.5.35`（id `1487006`，标题「v3.5.35 内网服务台 HTTPS 入口与证书说明」）已上传 `apk-manifest.json`（`4259339`）/ `apk.part0`（`4259350`）/ `apk.part1`（`4259353`）/ `apk.part2`（`4259355`），匿名下载 4 个附件最终均 HTTP 200 且大小一致；`dist/app-update.json` 更新为 3.5.35 / 327；`artifacts/_split.py` 指向 `build-3535` / `apk-parts-3.5.35` / 3.5.35 / 327；路线图第 5 项已完成。详见 `tools/plan-3.5.35-lanportal-https.md` 与 `tools/release-3.5.35.md`。
+
+**版本**：`versionCode 327` / `3.5.35`，APK 190,976,582 B（sha256 `38e6a4e55e3ba9c285acabe811392ffaf38408c5427f5ab5ef145569467c6f10`，五号机已装最终版 + 分卷上传的同一份；其余手机晚上统一回归）。
+
+![3.5.35 概览「电脑访问」卡片：已开启，HTTPS 8446 与备用 HTTP 8086](artifacts/3.5.35/lan-card.png)
+
+![3.5.35 电脑访问弹层：HTTPS 地址、备用 HTTP、证书有效期与指纹、CA 下载提示及首次信任说明（密码已打码）](artifacts/3.5.35/lan-dialog-masked.png)

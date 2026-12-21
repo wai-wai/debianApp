@@ -5,6 +5,7 @@ import android.util.Base64;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -20,6 +21,12 @@ import java.nio.channels.Selector;
 import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
+import java.security.KeyFactory;
+import java.security.KeyStore;
+import java.security.PrivateKey;
+import java.security.cert.CertificateFactory;
+import java.security.cert.X509Certificate;
+import java.security.spec.PKCS8EncodedKeySpec;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -35,10 +42,16 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLServerSocket;
 
 /**
  * 3.5.28 内网电脑访问中心：手机自己当一台小服务器，同 WiFi 的电脑用浏览器打开
  * {@code http://手机IP:8086/}，就能看到当前在跑的服务入口、共享代理和共享文件夹。
+ *
+ * <p>3.5.35：新增 HTTPS 入口（8446，复用统一门户 / 影视站 / Caddy 的本机自签证书），
+ * 电脑可走加密访问，并在首页提供证书指纹、到期时间、CA 下载与信任说明。
  *
  * <p>只跑在 Java 层（普通 socket），不依赖 guest 进程；Basic Auth 保护（账号 agentos +
  * App 里随机生成的密码）；共享文件夹固定为 {@code rootfs/root/share}（guest 内 /root/share），
@@ -60,9 +73,17 @@ public final class LanPortal {
         List<String[]> services();
         void controlService(String port, String action, ServiceAction done);
         File shareDir();
+        /** 3.5.35：统一 HTTPS 自签证书（rootfs 内 /etc/nginx/agentos-tls/） */
+        File certFile();
+        File keyFile();
+        File caFile();
+        /** 证书一句话摘要（到期 + 指纹前 6 字节） */
+        String certSummary();
     }
 
     private static final int[] PORTS = {8086, 8087, 8089, 8091, 8094, 8096, 8097};
+    /** 3.5.35：内网服务台 HTTPS 入口（避开门户 8443/8444、Caddy 8448、内置服务 8449+） */
+    private static final int HTTPS_PORT = 8446;
     private static final int MAX_HEADER = 32 * 1024;
     private static final int MAX_UPLOAD = 32 * 1024 * 1024;
     /** 3.5.33：一次批量上传总大小上限（单个文件仍限 32 MB） */
@@ -78,6 +99,11 @@ public final class LanPortal {
     private static volatile Selector selector;
     private static volatile Thread loopThread;
     private static volatile String lastError = "";
+    private static volatile boolean httpsRunning;
+    private static volatile int httpsPort;
+    private static volatile SSLServerSocket httpsServer;
+    private static volatile Thread httpsLoopThread;
+    private static volatile String httpsError = "";
 
     private LanPortal() {
     }
@@ -85,6 +111,7 @@ public final class LanPortal {
     static synchronized int start(Context ctx, Host h, int preferPort) {
         if (running && port > 0 && h != null && preferPort == port) {
             host = h;
+            if (!httpsRunning) startHttps(h);
             return port;
         }
         stop();
@@ -121,6 +148,7 @@ public final class LanPortal {
                 t.setDaemon(true);
                 loopThread = t;
                 t.start();
+                startHttps(h);
                 return p;
             } catch (Throwable e) {
                 lastError = e.getClass().getSimpleName();
@@ -143,6 +171,7 @@ public final class LanPortal {
 
     static synchronized void stop() {
         running = false;
+        httpsRunning = false;
         ServerSocketChannel ch = server;
         Selector sel = selector;
         server = null;
@@ -157,11 +186,26 @@ public final class LanPortal {
         if (sel != null) {
             try { sel.close(); } catch (Throwable ignored) {}
         }
+        SSLServerSocket ss = httpsServer;
+        httpsServer = null;
+        httpsPort = 0;
+        httpsError = "";
+        if (ss != null) {
+            try { ss.close(); } catch (Throwable ignored) {}
+        }
         Thread t = loopThread;
         loopThread = null;
         if (t != null && t != Thread.currentThread()) {
             try {
                 t.join(900);
+            } catch (InterruptedException ignored) {
+            }
+        }
+        Thread ht = httpsLoopThread;
+        httpsLoopThread = null;
+        if (ht != null && ht != Thread.currentThread()) {
+            try {
+                ht.join(900);
             } catch (InterruptedException ignored) {
             }
         }
@@ -175,8 +219,144 @@ public final class LanPortal {
         return running ? port : 0;
     }
 
+    /** 3.5.35：HTTPS 入口端口（未启动返回 0） */
+    static int httpsPort() {
+        return httpsRunning ? httpsPort : 0;
+    }
+
+    static String httpsError() {
+        return httpsError == null ? "" : httpsError;
+    }
+
     static String lastError() {
         return lastError == null ? "" : lastError;
+    }
+
+    /** 3.5.35：用本机统一自签证书启动 TLS 监听；HTTP 与 HTTPS 共用同一套请求处理与 Basic Auth */
+    private static void startHttps(Host h) {
+        httpsRunning = false;
+        httpsPort = 0;
+        httpsError = "";
+        try {
+            File crt = h.certFile();
+            File key = h.keyFile();
+            if (crt == null || !crt.isFile() || key == null || !key.isFile()) {
+                httpsError = "证书缺失";
+                return;
+            }
+            SSLContext ssl = buildSslContext(crt, key);
+            SSLServerSocket ss = (SSLServerSocket) ssl.getServerSocketFactory().createServerSocket();
+            ss.setReuseAddress(true);
+            ss.bind(new InetSocketAddress("0.0.0.0", HTTPS_PORT), 16);
+            try {
+                ss.setEnabledProtocols(new String[]{"TLSv1.3", "TLSv1.2"});
+            } catch (Throwable ignored) {
+                // 老系统只支持 TLSv1.2 时保持默认协议集合
+                try { ss.setEnabledProtocols(new String[]{"TLSv1.2", "TLSv1.1"}); } catch (Throwable ignored2) {}
+            }
+            httpsServer = ss;
+            httpsPort = HTTPS_PORT;
+            httpsRunning = true;
+            Thread t = new Thread(() -> httpsLoop(ss), "lan-portal-https");
+            t.setDaemon(true);
+            httpsLoopThread = t;
+            t.start();
+        } catch (Throwable e) {
+            httpsRunning = false;
+            httpsPort = 0;
+            httpsError = e.getClass().getSimpleName();
+            try { if (httpsServer != null) httpsServer.close(); } catch (Throwable ignored) {}
+            httpsServer = null;
+        }
+    }
+
+    private static void httpsLoop(SSLServerSocket ss) {
+        while (httpsRunning && httpsServer == ss) {
+            try {
+                final Socket s = ss.accept();
+                final Host h = host;
+                if (h == null) {
+                    try { s.close(); } catch (Throwable ignored) {}
+                    continue;
+                }
+                POOL.execute(() -> serve(s, h, true));
+            } catch (Throwable e) {
+                if (!httpsRunning || httpsServer != ss) break;
+                try { Thread.sleep(300); } catch (InterruptedException ignored) {}
+            }
+        }
+    }
+
+    private static SSLContext buildSslContext(File crtFile, File keyFile) throws Exception {
+        X509Certificate cert;
+        try (InputStream in = new FileInputStream(crtFile)) {
+            cert = (X509Certificate) CertificateFactory.getInstance("X.509").generateCertificate(in);
+        }
+        PrivateKey key = loadPrivateKey(keyFile);
+        char[] pass = "agentos-lanportal".toCharArray();
+        KeyStore ks = KeyStore.getInstance("PKCS12");
+        ks.load(null, null);
+        ks.setKeyEntry("lanportal", key, pass, new java.security.cert.Certificate[]{cert});
+        KeyManagerFactory kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+        kmf.init(ks, pass);
+        SSLContext ctx = SSLContext.getInstance("TLS");
+        ctx.init(kmf.getKeyManagers(), null, null);
+        return ctx;
+    }
+
+    /** 读取 PEM 私钥（兼容 PKCS#8 与 OpenSSL 常见的 PKCS#1 RSA PRIVATE KEY） */
+    private static PrivateKey loadPrivateKey(File f) throws Exception {
+        byte[] raw = readAllBytes(f);
+        String pem = new String(raw, StandardCharsets.US_ASCII);
+        boolean pkcs1 = pem.contains("BEGIN RSA PRIVATE KEY");
+        StringBuilder b64 = new StringBuilder();
+        for (String line : pem.split("\\r?\\n")) {
+            String t = line.trim();
+            if (t.startsWith("-----")) continue;
+            b64.append(t);
+        }
+        byte[] der = Base64.decode(b64.toString(), Base64.DEFAULT);
+        if (pkcs1) der = wrapPkcs1ToPkcs8(der);
+        return KeyFactory.getInstance("RSA").generatePrivate(new PKCS8EncodedKeySpec(der));
+    }
+
+    private static byte[] wrapPkcs1ToPkcs8(byte[] pkcs1) throws IOException {
+        ByteArrayOutputStream body = new ByteArrayOutputStream(pkcs1.length + 32);
+        body.write(new byte[]{0x02, 0x01, 0x00});
+        // SEQUENCE { OID 1.2.840.113549.1.1.1, NULL }
+        body.write(new byte[]{0x30, 0x0d, 0x06, 0x09, 0x2a, (byte) 0x86, 0x48, (byte) 0x86,
+                (byte) 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00});
+        body.write(0x04);
+        writeDerLen(body, pkcs1.length);
+        body.write(pkcs1);
+        ByteArrayOutputStream out = new ByteArrayOutputStream(body.size() + 8);
+        out.write(0x30);
+        writeDerLen(out, body.size());
+        out.write(body.toByteArray());
+        return out.toByteArray();
+    }
+
+    private static void writeDerLen(OutputStream out, int len) throws IOException {
+        if (len < 128) {
+            out.write(len);
+        } else if (len < 256) {
+            out.write(0x81);
+            out.write(len);
+        } else {
+            out.write(0x82);
+            out.write((len >> 8) & 0xff);
+            out.write(len & 0xff);
+        }
+    }
+
+    private static byte[] readAllBytes(File f) throws IOException {
+        try (InputStream in = new FileInputStream(f)) {
+            ByteArrayOutputStream bo = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+            return bo.toByteArray();
+        }
     }
 
     private static void loop(ServerSocketChannel ch, Selector sel) {
@@ -196,7 +376,7 @@ public final class LanPortal {
                             try { s.close(); } catch (Throwable ignored) {}
                             continue;
                         }
-                        POOL.execute(() -> serve(s, h));
+                        POOL.execute(() -> serve(s, h, false));
                     }
                 }
             } catch (Throwable e) {
@@ -206,7 +386,7 @@ public final class LanPortal {
         }
     }
 
-    private static void serve(Socket s, Host h) {
+    private static void serve(Socket s, Host h, boolean tls) {
         try {
             s.setSoTimeout(20000);
             InputStream in = s.getInputStream();
@@ -255,8 +435,20 @@ public final class LanPortal {
             if (("GET".equals(method) || "HEAD".equals(method))
                     && ("/".equals(path) || "/index.html".equals(path))) {
                 String flash = parseUrlEncoded(query).get("msg");
-                byte[] page = pageHtml(h, flash).getBytes(StandardCharsets.UTF_8);
+                byte[] page = pageHtml(h, flash, tls).getBytes(StandardCharsets.UTF_8);
                 send(out, 200, "OK", "text/html; charset=utf-8", "HEAD".equals(method) ? new byte[0] : page, "");
+                return;
+            }
+            if (("GET".equals(method) || "HEAD".equals(method)) && "/agentos-ca.crt".equals(path)) {
+                File ca = h.caFile();
+                if (ca == null || !ca.isFile()) {
+                    sendText(out, 404, "Not Found", "CA 证书还没生成，请先在手机「HTTPS 与证书」开启一次");
+                    return;
+                }
+                byte[] certBytes = readAllBytes(ca);
+                send(out, 200, "OK", "application/x-x509-ca-cert",
+                        "HEAD".equals(method) ? new byte[0] : certBytes,
+                        "Content-Disposition: attachment; filename=\"agentos-ca.crt\"\r\n");
                 return;
             }
             if ("POST".equals(method) && "/services/control".equals(path)) {
@@ -355,10 +547,11 @@ public final class LanPortal {
 
     // ---------------- 首页 / 状态 JSON ----------------
 
-    private static String pageHtml(Host h, String flash) {
+    private static String pageHtml(Host h, String flash, boolean tls) {
         String ip = safe(h.ip(), "手机IP");
         String dev = esc(safe(h.deviceName(), "Android 手机"));
         String p = String.valueOf(port);
+        int hp = httpsPort();
         String now = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(new Date());
         StringBuilder sb = new StringBuilder(4096);
         sb.append("<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">")
@@ -370,16 +563,18 @@ public final class LanPortal {
                 .append(".hero{background:linear-gradient(135deg,#2456d6,#5b3fd6);color:#fff;border-radius:18px;padding:24px 24px 20px;box-shadow:0 10px 30px rgba(36,86,214,.18)}")
                 .append(".hero h1{margin:0 0 6px;font-size:24px}.hero p{margin:4px 0;opacity:.92;font-size:14px}")
                 .append(".addr{display:inline-block;margin-top:12px;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.35);border-radius:10px;padding:8px 12px;font-family:ui-monospace,Consolas,monospace;font-size:15px;word-break:break-all}")
+                .append(".addr+.addr{margin-top:6px}")
+                .append(".pill{display:inline-block;border-radius:999px;padding:2px 8px;font-size:11.5px;font-weight:600;vertical-align:middle;margin-left:6px}")
                 .append("h2{font-size:16px;margin:26px 0 12px}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}")
                 .append(".card{background:#fff;border:1px solid #e3e8f2;border-radius:14px;padding:14px 15px;display:flex;flex-direction:column;gap:6px;box-shadow:0 2px 10px rgba(20,35,70,.04)}")
                 .append(".card .t{font-weight:700;font-size:15px}.card .s{color:#657086;font-size:12.5px;line-height:1.5;word-break:break-all}")
                 .append(".card .u{font-family:ui-monospace,Consolas,monospace;color:#355cd0;font-size:12.5px;word-break:break-all}")
                 .append(".card .go{margin-top:6px;display:inline-block;text-align:center;background:#2456d6;color:#fff;text-decoration:none;border-radius:9px;padding:8px 10px;font-size:13px}")
                 .append(".filecard{border-color:#bfe3cc;background:#f7fdf9}.filecard .go{background:#19934f}")
+                .append(".certcard{border-color:#b9d7ff;background:#f7fbff}.certcard .go{background:#2456d6}")
                 .append(".empty{background:#fff;border:1px dashed #cfd7e6;border-radius:14px;padding:18px;color:#657086;font-size:13px}")
                 .append(".flash{background:#e9f8ef;border:1px solid #bfe3cc;color:#166534;border-radius:12px;padding:11px 14px;margin-top:14px;font-size:14px;line-height:1.5}")
                 .append(".flash.warn{background:#fff8e6;border-color:#f1d58a;color:#7a5600}")
-                .append(".pill{display:inline-block;border-radius:999px;padding:2px 8px;font-size:11.5px;font-weight:600;vertical-align:middle;margin-left:6px}")
                 .append(".pill.on{background:#e7f7ed;color:#16733c}.pill.off{background:#fdeaea;color:#b53535}.pill.hold{background:#fff4df;color:#9a6200}")
                 .append(".acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.acts form{margin:0}")
                 .append("button.sb{border:0;border-radius:9px;padding:7px 12px;font-size:12.5px;cursor:pointer;color:#fff}")
@@ -388,8 +583,15 @@ public final class LanPortal {
                 .append("</style></head><body><div class=\"wrap\">")
                 .append("<div class=\"hero\"><h1>Debian 环境 · 内网服务台</h1>")
                 .append("<p>").append(dev).append(" · 手机 IP ").append(esc(ip)).append(" · ").append(now).append("</p>")
-                .append("<p>已在 Basic Auth 保护下访问（账号 agentos）；仅同一局域网可用。</p>")
-                .append("<div class=\"addr\">电脑访问地址：http://").append(esc(ip)).append(":").append(p).append("/</div></div>");
+                .append("<p>当前连接：").append(tls ? "HTTPS 已加密" : "HTTP（可改用 HTTPS）")
+                .append(" · Basic Auth 保护（账号 agentos）；仅同一局域网可用。</p>");
+        if (hp > 0) {
+            sb.append("<div class=\"addr\">HTTPS 电脑访问地址：https://").append(esc(ip)).append(":").append(hp).append("/</div>")
+                    .append("<div class=\"addr\">HTTP 备用地址：http://").append(esc(ip)).append(":").append(p).append("/</div>");
+        } else {
+            sb.append("<div class=\"addr\">电脑访问地址：http://").append(esc(ip)).append(":").append(p).append("/</div>");
+        }
+        sb.append("</div>");
         if (flash != null && !flash.trim().isEmpty()) {
             String f = flash.trim();
             boolean warn = f.contains("失败") || f.contains("不支持") || f.contains("没有") || f.contains("不允许");
@@ -400,6 +602,24 @@ public final class LanPortal {
                 .append("<div class=\"t\">共享文件夹</div>")
                 .append("<div class=\"s\">电脑浏览器直接批量上传 / 下载 / 新建文件夹 / 重命名 / 删除，文本文件可在线编辑保存，图片可在线预览；手机内路径 <b>/root/share</b>（单个文件上限 32 MB，批量整批上限 64 MB）。</div>")
                 .append("<a class=\"go\" href=\"/files/\">打开共享文件夹</a></div></div>");
+
+        sb.append("<h2>HTTPS 与证书</h2>");
+        if (hp > 0) {
+            String certSum = safe(h.certSummary(), "");
+            sb.append("<div class=\"card certcard\"><div class=\"t\">HTTPS 入口已启用<span class=\"pill on\">加密</span></div>")
+                    .append("<div class=\"s\">https://").append(esc(ip)).append(":").append(hp)
+                    .append("/ · 与统一门户 8443 / 影视站 8444 / Caddy 8448 共用同一张本机自签证书。</div>");
+            if (!certSum.isEmpty()) {
+                sb.append("<div class=\"s\">").append(esc(certSum)).append("</div>");
+            }
+            sb.append("<div class=\"s\">首次打开 HTTPS 浏览器会提示「不安全」：点「高级 → 继续访问」即可；想彻底不再提示，下载 CA 证书并安装信任（Windows 双击安装到「受信任的根证书颁发机构」；macOS 钥匙串 → 始终信任；Android 设置 → 安全 → 加密与凭据 → 安装证书；iOS 安装描述文件后在 设置 → 通用 → 关于本机 → 证书信任设置 开启完全信任）。</div>")
+                    .append("<div class=\"acts\"><a class=\"go\" href=\"/agentos-ca.crt\">下载 CA 证书（agentos-ca.crt）</a></div></div>");
+        } else {
+            sb.append("<div class=\"card certcard\"><div class=\"t\">HTTPS 未启动<span class=\"pill off\">未加密</span></div>")
+                    .append("<div class=\"s\">")
+                    .append(esc(safe(LanPortal.httpsError(), "证书未就绪")))
+                    .append("。请在手机 App「概览 → 电脑访问」或「HTTPS 与证书」里开启自签证书后刷新本页；HTTP 入口仍可继续使用。</div></div>");
+        }
 
         List<String[]> links = h.links();
         sb.append("<h2>手机上跑着的服务</h2>");
@@ -472,6 +692,10 @@ public final class LanPortal {
             o.put("device", safe(h.deviceName(), ""));
             o.put("ip", safe(h.ip(), ""));
             o.put("port", port);
+            o.put("httpsPort", httpsPort());
+            o.put("httpsAvailable", httpsPort() > 0);
+            o.put("httpsError", safe(httpsError(), ""));
+            o.put("certSummary", safe(h.certSummary(), ""));
             o.put("sharePath", "/root/share");
             org.json.JSONArray arr = new org.json.JSONArray();
             List<String[]> links = h.links();

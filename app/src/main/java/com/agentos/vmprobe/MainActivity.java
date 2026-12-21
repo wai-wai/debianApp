@@ -22749,6 +22749,26 @@ public class MainActivity extends Activity {
             public File shareDir() {
                 return lanPortalShareDir();
             }
+
+            @Override
+            public File certFile() {
+                return fileInRootfs("/etc/nginx/agentos-tls/site.crt");
+            }
+
+            @Override
+            public File keyFile() {
+                return fileInRootfs("/etc/nginx/agentos-tls/site.key");
+            }
+
+            @Override
+            public File caFile() {
+                return fileInRootfs("/etc/nginx/agentos-tls/ca.crt");
+            }
+
+            @Override
+            public String certSummary() {
+                return siteCertSummary();
+            }
         };
         int actual = LanPortal.start(this, host, prefer);
         if (actual > 0) lanPortalPrefs().edit().putInt("port", actual).apply();
@@ -22811,7 +22831,9 @@ public class MainActivity extends Activity {
         if (p <= 0) return "未开启 · 点这里启动内网服务台";
         String ip = lanIp();
         if (ip == null || ip.isEmpty()) return "已开启 · 连上 WiFi 后电脑可访问";
-        return "已开启 · http://" + ip + ":" + p;
+        int hp = LanPortal.httpsPort();
+        if (hp > 0) return "已开启 · https://" + ip + ":" + hp + (p > 0 ? " · http:" + p : "");
+        return "已开启 · http://" + ip + ":" + p + (certReady() ? " · HTTPS 未启动" : " · HTTPS 证书未开启");
     }
 
     private void refreshLanPortalSubtitle() {
@@ -22823,26 +22845,50 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void updateLanPortalDialogUi(TextView status, TextView urlTv, TextView credTv,
+    private void updateLanPortalDialogUi(TextView status, TextView urlTv, TextView certTv, TextView credTv,
                                          TextView pathTv, TextView toggle) {
         int p = LanPortal.port();
         boolean on = p > 0;
+        int hp = LanPortal.httpsPort();
         String ip = lanIp();
         String host = ip == null || ip.isEmpty() ? "手机IP" : ip;
         if (on) {
-            status.setText("● 已开启 · 端口 " + p);
+            status.setText("● 已开启 · HTTP " + p + (hp > 0 ? " · HTTPS " + hp : " · HTTPS 未启动"));
             status.setTextColor(OK);
-            urlTv.setText("电脑打开：http://" + host + ":" + p + "/\n"
-                    + ((ip == null || ip.isEmpty()) ? "（现在没连 WiFi，连上后把「手机IP」换成局域网地址）" : "（点一下复制地址）"));
+            if (hp > 0) {
+                urlTv.setText("电脑打开（HTTPS 加密）：https://" + host + ":" + hp + "/\n"
+                        + "备用 HTTP：http://" + host + ":" + p + "/\n"
+                        + ((ip == null || ip.isEmpty()) ? "（现在没连 WiFi，连上后把「手机IP」换成局域网地址）" : "（点一下复制 HTTPS 地址）"));
+            } else {
+                urlTv.setText("电脑打开：http://" + host + ":" + p + "/\n"
+                        + "HTTPS 未启动：" + (certReady() ? safeText(LanPortal.httpsError(), "监听失败") : "证书未开启") + "\n"
+                        + ((ip == null || ip.isEmpty()) ? "（现在没连 WiFi，连上后把「手机IP」换成局域网地址）" : "（点一下复制地址）"));
+            }
             toggle.setText("停止服务");
         } else {
             status.setText(lanPortalEnabled() ? "○ 未开启" : "○ 已关闭");
             status.setTextColor(DIM);
-            urlTv.setText("开启后，同 WiFi 电脑用浏览器打开：\nhttp://" + host + ":" + lanPortalPrefs().getInt("port", 8086) + "/");
+            urlTv.setText("开启后，同 WiFi 电脑用浏览器打开：\nhttps://" + host + ":" + 8446 + "/（HTTPS）\nhttp://" + host + ":" + lanPortalPrefs().getInt("port", 8086) + "/（HTTP 备用）");
             toggle.setText("启动服务");
+        }
+        String cs = siteCertSummary();
+        if (on && hp > 0) {
+            certTv.setText("HTTPS 证书：" + (cs.isEmpty() ? "已就绪（与门户 / 影视站共用）" : cs)
+                    + "\n点一下复制 CA 证书下载地址（首次信任用）");
+            certTv.setTextColor(ACCENT);
+        } else if (!certReady()) {
+            certTv.setText("HTTPS 证书未就绪：点这里打开「HTTPS 与证书」开启（与门户 / 影视站共用同一张证书）");
+            certTv.setTextColor(WARN);
+        } else {
+            certTv.setText("HTTPS 未能启动：" + safeText(LanPortal.httpsError(), "端口被占用") + "，点这里重试");
+            certTv.setTextColor(WARN);
         }
         credTv.setText("账号：agentos · 密码：" + lanPortalPassword() + "\n点一下复制账号密码");
         pathTv.setText("共享文件夹：/root/share（点一下复制）");
+    }
+
+    private static String safeText(String s, String dft) {
+        return s == null || s.trim().isEmpty() ? dft : s.trim();
     }
 
     private void showLanPortalDialog() {
@@ -22863,6 +22909,13 @@ public class MainActivity extends Activity {
         urlTv.setPadding(0, dp(9), 0, 0);
         box.addView(urlTv);
 
+        TextView certTv = new TextView(this);
+        certTv.setTextSize(12.5f);
+        certTv.setTextColor(ACCENT);
+        certTv.setLineSpacing(dp(2), 1f);
+        certTv.setPadding(0, dp(9), 0, 0);
+        box.addView(certTv);
+
         TextView credTv = new TextView(this);
         credTv.setTextSize(12.5f);
         credTv.setTextColor(TEXT);
@@ -22877,7 +22930,7 @@ public class MainActivity extends Activity {
         box.addView(pathTv);
 
         TextView note = new TextView(this);
-        note.setText("同一个 WiFi 下的电脑用浏览器打开上面的地址，就能看到这台手机正在运行的网页服务、共享代理和共享文件夹（/root/share 可直接上传/下载）。页面有 Basic Auth 保护（账号 agentos + 随机密码）；App 退出后服务停止，重新打开 App 会自动拉起。");
+        note.setText("同一个 WiFi 下的电脑用浏览器打开上面的地址，就能看到这台手机正在运行的网页服务、共享代理和共享文件夹（/root/share 可直接上传/下载）。HTTPS 与统一门户 / 影视站 / Caddy 共用本机自签证书：首次提示不安全点「继续」，或在首页下载 CA 证书安装信任。页面有 Basic Auth 保护（账号 agentos + 随机密码）；App 退出后服务停止，重新打开 App 会自动拉起。");
         note.setTextSize(11.5f);
         note.setTextColor(DIM);
         note.setLineSpacing(dp(2), 1f);
@@ -22906,6 +22959,7 @@ public class MainActivity extends Activity {
 
         urlTv.setOnClickListener(v -> {
             int p = LanPortal.port();
+            int hp = LanPortal.httpsPort();
             String ip = lanIp();
             if (p <= 0) {
                 toast("先点下面的「启动服务」");
@@ -22915,7 +22969,32 @@ public class MainActivity extends Activity {
                 toast("现在没连 WiFi：连上 WiFi 后再复制");
                 return;
             }
-            copyText("电脑访问地址", "http://" + ip + ":" + p + "/");
+            if (hp > 0) {
+                copyText("电脑访问地址（HTTPS）", "https://" + ip + ":" + hp + "/");
+            } else {
+                copyText("电脑访问地址", "http://" + ip + ":" + p + "/");
+            }
+        });
+        certTv.setOnClickListener(v -> {
+            int p = LanPortal.port();
+            int hp = LanPortal.httpsPort();
+            String ip = lanIp();
+            if (p > 0 && hp > 0) {
+                if (ip == null || ip.isEmpty()) {
+                    toast("现在没连 WiFi：连上 WiFi 后再复制");
+                    return;
+                }
+                copyText("CA 证书下载地址", "http://" + ip + ":" + p + "/agentos-ca.crt");
+                return;
+            }
+            if (!certReady()) {
+                showHttpsDialog();
+                return;
+            }
+            boolean ok = lanPortalStart();
+            toast(ok && LanPortal.httpsPort() > 0 ? "HTTPS 已启动" : "HTTPS 仍未启动：" + safeText(LanPortal.httpsError(), "端口被占用"));
+            updateLanPortalDialogUi(status, urlTv, certTv, credTv, pathTv, toggle);
+            refreshLanPortalSubtitle();
         });
         credTv.setOnClickListener(v -> copyText("内网服务台账号密码",
                 "账号：agentos\n密码：" + lanPortalPassword()));
@@ -22931,20 +23010,23 @@ public class MainActivity extends Activity {
                 if (!ok) {
                     setLanPortalEnabledPref(false);
                     toast("启动失败：端口被占用（" + LanPortal.lastError() + "）");
+                } else if (LanPortal.httpsPort() > 0) {
+                    toast("电脑访问已开启（HTTPS + HTTP）");
                 } else {
-                    toast("电脑访问已开启");
+                    toast("电脑访问已开启（HTTP；HTTPS 未启动）");
                 }
             }
-            updateLanPortalDialogUi(status, urlTv, credTv, pathTv, toggle);
+            updateLanPortalDialogUi(status, urlTv, certTv, credTv, pathTv, toggle);
             refreshLanPortalSubtitle();
         });
         refresh.setOnClickListener(v -> {
-            updateLanPortalDialogUi(status, urlTv, credTv, pathTv, toggle);
+            if (lanPortalEnabled()) lanPortalStart();
+            updateLanPortalDialogUi(status, urlTv, certTv, credTv, pathTv, toggle);
             refreshLanPortalSubtitle();
             toast("已刷新");
         });
 
-        updateLanPortalDialogUi(status, urlTv, credTv, pathTv, toggle);
+        updateLanPortalDialogUi(status, urlTv, certTv, credTv, pathTv, toggle);
         dlg.show();
     }
 
