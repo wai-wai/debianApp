@@ -1,7 +1,7 @@
 {
-  "versionName": "3.5.41",
-  "versionCode": 333,
-  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.41",
-  "notes": "## 3.5.41 · 共享文件夹单文件下载与目录 ZIP 打包下载\n\n- 新增 `GET/HEAD /files/download?path=<相对路径>`（Basic Auth）：文件直接以附件下载；文件夹在手机端递归打包为 UTF-8 ZIP 后下载（子目录 `<目录名>.zip`，根目录 `share.zip`）。\n- 共享文件夹目录页：每个文件新增「下载」按钮，每个文件夹新增「打包 ZIP」按钮，工具行新增「📦 打包下载当前目录（ZIP）」，保留原有上传、预览、编辑、重命名、删除与新建文件夹。\n- ZIP 打包安全：规范路径校验阻止越界与符号链接逃逸，避免目录环；单次上限 512 MB / 5000 条目，超限 413 中文提示；中文文件名与目录名使用 UTF-8；临时 ZIP 发送后立即删除。\n- 五号机 3.5.41/333 真机验证通过：`/files/` 页面含 1 个下载 / 2 个打包 ZIP / 当前目录 ZIP 入口；单文件下载 40 B 且 sha256 与手机原文件一致；`配置示例` 目录 ZIP 条目与内容正确、`testzip()` 通过；根目录 ZIP 含全部 3 个文件/子目录；HEAD 200；缺失 path 400、越界 403、不存在 404、未认证 401、HTTP 8086 正常。其余手机晚上统一回归，frp 保持暂停。\n- APK 分三卷（apk.part0 + apk.part1 + apk.part2，合并即可），sha256 见 apk-manifest.json。versionCode 333。",
-  "publishedAt": "2026-12-21 12:55:00"
+  "versionName": "3.5.42",
+  "versionCode": 334,
+  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.42",
+  "notes": "## 3.5.42 · 共享文件夹多选打包下载\n\n- 共享文件夹目录页每行新增复选框，表头支持「全选 / 取消全选」，底部新增「打包下载选中项（ZIP）」：可一次勾选多个文件与文件夹（含整个子目录）打包为一个 ZIP 下载。\n- 新增 `POST /files/download-batch`（Basic Auth）：校验 `dir` 与每个选中项仍在当前目录内、拒绝越界与目录穿越；ZIP 顶层为所选文件/文件夹原名（子目录递归、保留修改时间、UTF-8 中文名）；单次最多 200 项，总大小 512 MB / 5000 条目上限，超限 413 中文提示；临时 ZIP 发送后立即删除。\n- 窄屏适配：≤560px 时共享文件夹改为卡片式行布局，操作按钮换行完整显示，上传区与工具行不再横向溢出。\n- 五号机 3.5.42/334 真机验证通过：文件+文件夹混合打包条目与内容正确、`testzip()` 通过；子目录打包、空选择 400、越界/跨目录 403、不存在 404、未认证 401、HTTP 8086 正常。其余手机晚上统一回归，frp 保持暂停。\n- APK 分三卷（apk.part0 + apk.part1 + apk.part2，合并即可），sha256 见 apk-manifest.json。versionCode 334。",
+  "publishedAt": "2026-12-21 13:20:00"
 }
