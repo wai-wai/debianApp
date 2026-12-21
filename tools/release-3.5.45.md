@@ -1,0 +1,21 @@
+# 3.5.45 共享文件夹新建文本文件 · 发版记录
+
+- **版本**：`versionCode 337` / `3.5.45`
+- **APK**：`build-3545\app\outputs\apk\debug\app-debug.apk`
+  - 大小：191,009,350 B
+  - sha256：`5562ecf39cd9b88839d501c4c48778dc9defa55cc2925fb89d628b1d499e4550`
+- **分卷**：`artifacts/apk-parts-3.5.45/`
+  - `apk-manifest.json`：662 B，sha256 `38e993d00abcdcf977f516b955109f9b810b4ecaa435938fa2960af3f87f63d9`
+  - `apk.part0`：83,886,080 B，sha256 `6f1c6ae780aa18ef499ae4b74881d1371e2adb08da33a3821d668f4912b965f6`
+  - `apk.part1`：83,886,080 B，sha256 `6bef51ed961f11ef38ae1807e9e228051dc2a06b21e0d19e0967e051a6509f96`
+  - `apk.part2`：23,237,190 B，sha256 `ec22846568e6884be0c546e7a07028ad32df14b5a42961680417eb053d1ca020`
+- **构建**：`JAVA_HOME=D:\android\jdk17`、`ANDROID_HOME=D:\android\sdk`，`.\gradlew.bat clean assembleDebug -I artifacts\_build3545.gradle --offline --console=plain`，`BUILD SUCCESSFUL in 57s`。
+- **五号机真机验证**：`2020ba9a`（vivo V1921A Android 10，IP 192.168.0.5）安装成功（lastUpdateTime 2026-12-21 19:18:30），启动后 `/api/status` 返回 `vivo V1921A · Debian 环境 3.5.45 (337)`、`httpsAvailable=true`、`httpsPort=8446`。
+- **端到端验证**：`_test45.py`（HTTPS 8446 Basic Auth + HTTP 8086 入口）28 项断言全部通过：目录页新建文本文件表单；未认证 401；空名 400；回收站目录 403；不存在目录 404；无后缀自动补 `.txt` 并 303 到 `created=1` 编辑页；新建横幅；空文件；保存与回读；同名文件 409；嵌套目录 + 显式 `.md` 新建/横幅/保存；含 `&` 名称横幅转义；带点目录同名冲突 409；无 `created` 隐藏新建横幅；HTTP 8086 正常；清理后根目录恢复 3 项、回收站（0）。
+- **截图**：`artifacts/3.5.45/files-newfile.png`（1000x741，目录页新建文本文件入口）、`artifacts/3.5.45/files-new-edit.png`（1000x676，新建后编辑页横幅）。
+- **Gitee Release**：`v3.5.45`，Release id `1489956`，标题「v3.5.45 共享文件夹新建文本文件」，tag `v3.5.45`。
+  - 附件：`apk-manifest.json`（`4269811`）、`apk.part0`（`4269818`）、`apk.part1`（`4269825`）、`apk.part2`（`4269826`）。
+  - 删除旧版 v3.5.43 的 4 个 APK 附件（`4262840`/`4262903`/`4262991`/`4263005`），仓库保留最近两版 APK（v3.5.44 / v3.5.45）；v3.5.43 part0 匿名下载已 404。
+  - 匿名下载 4 个附件均 HTTP 200，大小与 sha256 与本地一致。
+- **文档回填**：README 顶部 P161 + 末尾 3.5.45 小节与两张截图；`tools/roadmap-remaining.md` 第 15 项已完成；`dist/app-update.json` 更新为 3.5.45 / 337；提交 `artifacts/_build3545.gradle`、`artifacts/_split.py`、截图与文档。
+- **设备说明**：本轮仅五号机安装验证；三号机 `d803a8e7` 数字密码锁屏保持旧版本，FRD-AL10 设备与四号机/ WiFi 机按约定晚上统一回归；frp 调研规划按用户要求暂不执行。

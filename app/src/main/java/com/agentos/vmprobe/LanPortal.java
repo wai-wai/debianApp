@@ -514,6 +514,10 @@ public final class LanPortal {
                 handleMkdir(in, out, h, hd);
                 return;
             }
+            if ("POST".equals(method) && "/files/newfile".equals(path)) {
+                handleNewFile(in, out, h, hd);
+                return;
+            }
             if ("POST".equals(method) && "/files/delete".equals(path)) {
                 handleDelete(in, out, h, hd);
                 return;
@@ -1768,9 +1772,13 @@ public final class LanPortal {
                 .append("<input type=\"hidden\" name=\"dir\" value=\"").append(attr(cleanRel)).append("\">")
                 .append("<input type=\"text\" name=\"name\" placeholder=\"新文件夹名\" maxlength=\"80\" required>")
                 .append("<button class=\"dir\" type=\"submit\">新建文件夹</button></form>")
+                .append("<form class=\"inline\" method=\"post\" action=\"/files/newfile\">")
+                .append("<input type=\"hidden\" name=\"dir\" value=\"").append(attr(cleanRel)).append("\">")
+                .append("<input type=\"text\" name=\"name\" placeholder=\"新文件名\" maxlength=\"80\" required>")
+                .append("<button class=\"dir\" type=\"submit\">新建文本文件</button></form>")
                 .append("<a class=\"mini\" href=\"/files/trash\">🗑 回收站（").append(trashN).append("）</a>")
                 .append("<span class=\"muted\">删除会先移入回收站，可恢复或永久删除</span></div></div>")
-                .append("<div class=\"muted\" style=\"margin-top:14px\">支持按名称搜索当前目录、按名称 / 大小 / 修改时间升序或降序排序；删除的文件 / 文件夹会先移入回收站，可随时恢复或永久删除；支持一次选择多个文件批量上传；可勾选多个文件 / 文件夹后点「打包下载选中项（ZIP）」一次下载，也可点单行「下载」/「打包 ZIP」或「打包下载当前目录」整体压缩（单次上限 512 MB / 5000 个条目，最多选 200 项）；图片（png / jpg / jpeg / gif / webp / bmp）会显示缩略图并可点「预览」看大图；上传/下载/编辑/管理都需要手机 App 里显示的账号 agentos 与随机密码；文本文件可在线编辑，保存直接覆盖原文件。</div>")
+                .append("<div class=\"muted\" style=\"margin-top:14px\">支持按名称搜索当前目录、按名称 / 大小 / 修改时间升序或降序排序；删除的文件 / 文件夹会先移入回收站，可随时恢复或永久删除；可新建文本文件（未写后缀自动补 .txt）并直接进入在线编辑；支持一次选择多个文件批量上传；可勾选多个文件 / 文件夹后点「打包下载选中项（ZIP）」一次下载，也可点单行「下载」/「打包 ZIP」或「打包下载当前目录」整体压缩（单次上限 512 MB / 5000 个条目，最多选 200 项）；图片（png / jpg / jpeg / gif / webp / bmp）会显示缩略图并可点「预览」看大图；上传/下载/编辑/管理都需要手机 App 里显示的账号 agentos 与随机密码；文本文件可在线编辑，保存直接覆盖原文件。</div>")
                 .append("<iframe name=\"zipFrame\" style=\"display:none\"></iframe>")
                 .append("<script>function upInfo(){var i=document.getElementById('upFile');var f=i&&i.files?i.files:[];var s=0;for(var k=0;k<f.length;k++)s+=f[k].size;var el=document.getElementById('pickInfo');if(!el)return;if(!f.length){el.textContent='可一次选多个文件 · 单文件上限 32 MB · 整批上限 64 MB';return;}el.textContent='已选 '+f.length+' 个文件 · '+(s>=1048576?(s/1048576).toFixed(1)+' MB':(s/1024).toFixed(0)+' KB');}")
                 .append("function toggleAll(c){var a=document.querySelectorAll('input[name=ck]');for(var i=0;i<a.length;i++)a[i].checked=c.checked;}")
@@ -1884,6 +1892,77 @@ public final class LanPortal {
         dst.setReadable(true, false);
         dst.setExecutable(true, false);
         sendRedirect(out, dirUrl(dirRel));
+    }
+
+    /** 3.5.45：在共享文件夹当前目录新建文本文件并直接进入在线编辑（未写后缀自动补 .txt） */
+    private static void handleNewFile(InputStream in, OutputStream out, Host h, Map<String, String> hd) throws IOException {
+        java.io.File root = shareRoot(h);
+        if (root == null) {
+            sendText(out, 500, "Internal Error", "共享目录不可用");
+            return;
+        }
+        Map<String, String> form = readForm(in, hd);
+        String dirRel = cleanRel(form.get("dir"));
+        if (isTrashRel(dirRel)) {
+            sendText(out, 403, "Forbidden", "路径不允许");
+            return;
+        }
+        java.io.File parent = safeResolve(root, dirRel);
+        if (parent == null) {
+            sendText(out, 403, "Forbidden", "路径不允许");
+            return;
+        }
+        if (!parent.isDirectory()) {
+            sendText(out, 404, "Not Found", "当前目录不存在");
+            return;
+        }
+        String raw = form.get("name");
+        if (raw == null || raw.trim().isEmpty()) {
+            sendText(out, 400, "Bad Request", "文件名不能为空");
+            return;
+        }
+        String name = sanitizeName(raw);
+        if (name.isEmpty()) {
+            sendText(out, 400, "Bad Request", "文件名不合法");
+            return;
+        }
+        if (!name.contains(".")) {
+            if (name.length() > 116) name = name.substring(0, 116);
+            name = name + ".txt";
+        }
+        if (TRASH_DIR.equals(name)) {
+            sendText(out, 403, "Forbidden", "该名称为系统保留目录");
+            return;
+        }
+        java.io.File dst = safeResolve(parent, name);
+        if (dst == null) {
+            sendText(out, 403, "Forbidden", "文件名不允许");
+            return;
+        }
+        if (dst.exists()) {
+            sendText(out, 409, "Conflict", "同名文件或文件夹已存在");
+            return;
+        }
+        boolean created = false;
+        try {
+            created = dst.createNewFile();
+            if (created) {
+                try (OutputStream fo = new java.io.FileOutputStream(dst)) {
+                    fo.write(new byte[0]);
+                }
+            }
+        } catch (Throwable e) {
+            if (created) dst.delete();
+            sendText(out, 500, "Internal Error", "新建文件失败，请重试");
+            return;
+        }
+        if (!created) {
+            sendText(out, 409, "Conflict", "同名文件或文件夹已存在");
+            return;
+        }
+        dst.setReadable(true, false);
+        String newRel = dirRel.isEmpty() ? name : dirRel + "/" + name;
+        sendRedirect(out, "/files/edit?path=" + urlEnc(newRel) + "&created=1");
     }
 
     private static void handleDelete(InputStream in, OutputStream out, Host h, Map<String, String> hd) throws IOException {
@@ -2168,11 +2247,12 @@ public final class LanPortal {
             return;
         }
         boolean saved = "1".equals(q.get("saved"));
-        byte[] page = editHtml(f, rel, saved).getBytes(StandardCharsets.UTF_8);
+        boolean created = "1".equals(q.get("created"));
+        byte[] page = editHtml(f, rel, saved, created).getBytes(StandardCharsets.UTF_8);
         send(out, 200, "OK", "text/html; charset=utf-8", "HEAD".equals(method) ? new byte[0] : page, "");
     }
 
-    private static String editHtml(java.io.File f, String rel, boolean saved) {
+    private static String editHtml(java.io.File f, String rel, boolean saved, boolean created) {
         String parentRel = "";
         int slash = rel.lastIndexOf('/');
         if (slash > 0) parentRel = rel.substring(0, slash);
@@ -2234,7 +2314,9 @@ public final class LanPortal {
                 .append("<h1>编辑文本文件</h1><div class=\"muted\">手机内路径 /root/share/").append(esc(rel))
                 .append(" · <a href=\"").append(attr(dirUrl(parentRel))).append("\">← 返回所在目录</a>")
                 .append(" · <a href=\"").append(attr(fileUrl)).append("\">下载原文件</a></div>");
-        if (saved) {
+        if (created) {
+            sb.append("<div class=\"banner\">✓ 已新建文本文件（").append(esc(f.getName())).append("），可直接编写内容并保存</div>");
+        } else if (saved) {
             sb.append("<div class=\"banner\">✓ 已保存修改（").append(esc(f.getName())).append("）</div>");
         }
         sb.append("<div class=\"card\">");
