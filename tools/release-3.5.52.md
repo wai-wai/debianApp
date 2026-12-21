@@ -1,0 +1,21 @@
+# 3.5.52 共享文件夹批量解压选中的 .zip · 发版记录
+
+- **版本**：`versionCode 344` / `3.5.52`
+- **APK**：`build-3552\app\outputs\apk\debug\app-debug.apk`
+  - 大小：191,025,734 B
+  - sha256：`3044282620645700900caddf15ce56ec91725e9118ba820b14ef691a32a1401c`
+- **分卷**：`artifacts/apk-parts-3.5.52/`
+  - `apk-manifest.json`：662 B，sha256 `823a7e81f6403a97340bf715ff0962a93a38128a51de40f6c1c64b8d94793b77`
+  - `apk.part0`：83,886,080 B，sha256 `86c7ffc1dddfa5a2d5774b8237871a0b6b722b66cb16ce85331814dbdaef0a13`
+  - `apk.part1`：83,886,080 B，sha256 `f4b29ebc43d76804659e96c13575b41e3188f8590062039b6a1a1a47a04ad6e7`
+  - `apk.part2`：23,253,574 B，sha256 `40c20dfe95819e7a759237352664551a22e620d5af716cc746731d1fee696cc4`
+- **构建**：`JAVA_HOME=D:\android\jdk17`、`ANDROID_HOME=D:\android\sdk`，`.\gradlew.bat clean assembleDebug -I artifacts\_build3552.gradle --offline --console=plain`，`BUILD SUCCESSFUL in 26s`（39 tasks）。
+- **五号机真机验证**：`2020ba9a`（vivo V1921A Android 10，IP 192.168.0.5）安装成功（lastUpdateTime 2026-12-21 21:57:42 → 22:06:06），启动后 `/api/status` 返回 `vivo V1921A · Debian 环境 3.5.52 (344)`、`httpsAvailable=true`。
+- **端到端验证**：`_test52.py`（HTTPS 8446 Basic Auth + HTTP 8086 入口）47 项断言全部通过：页面存在批量解压表单/按钮/`submitUnzipBatch()` 且 HTTP 8086 同样可用；未认证 401；空选 400；不存在当前目录 404；回收站当前目录与条目 403；不存在条目 404；跨目录条目 403；普通文本/文件夹伪装 `.zip` 400；批量解压 `甲.zip`+`乙.zip`（含重复项与空行）303 `?unzippedmany=1&n=2&files=3`、横幅「已批量解压 2 个压缩包（共 3 个文件）到各自同名文件夹」、中文/嵌套文件内容完整、未选中项不解压；目标已存在整批 409 且不创建其他项、已有文件不变；同批 `同名.zip`+`同名.ZIP` 冲突 409 且不创建目录；批次含损坏包或 Zip Slip 恶意包 400 并回滚前一项已解压目录；单项解压接口回归正常；51 个压缩包 413 且不创建任何目录；恰好 50 个成功；清理后根目录恢复 3 项（`电脑文件`、`配置示例`、`测试文件 3.5.28.txt`）、回收站为空。
+- **截图**：`artifacts/3.5.52/files-unzip-batch-select.png`（1000x908，勾选两个 zip 与青色「批量解压选中项」按钮）、`artifacts/3.5.52/files-unzip-batch-done.png`（1000x1069，批量解压后横幅与两个同名文件夹）。
+- **Gitee Release**：`v3.5.52`，Release id `1490673`，标题「v3.5.52 共享文件夹批量解压选中的 .zip」，tag `v3.5.52`。
+  - 附件：`apk-manifest.json`（`4272349`）、`apk.part0`（`4272352`）、`apk.part1`（`4272355`）、`apk.part2`（`4272356`）。
+  - 上传前删除旧版 v3.5.50 的 4 个 APK 附件（`4272002`/`4272003`/`4272011`/`4272016`）释放配额，最终仓库保留最近两版 APK（v3.5.51 / v3.5.52）。
+  - 匿名下载 4 个附件均 HTTP 200，大小与 sha256 与本地一致；v3.5.50 part0 匿名下载已 404；Release 页面 HTTP 200。
+- **文档回填**：README 顶部 P168 + 末尾 3.5.52 小节与两张截图；`tools/roadmap-remaining.md` 第 22 项已完成；`dist/app-update.json` 更新为 3.5.52 / 344（publishedAt `2026-12-21 22:25:00`）；提交 `artifacts/_build3552.gradle`、`artifacts/_split.py`、截图与文档。
+- **设备说明**：本轮仅五号机安装验证；其余在线手机按约定晚上统一回归；frp 调研规划按用户要求暂不执行；荣耀6/Android 6/armv7 不记录、不推进。
