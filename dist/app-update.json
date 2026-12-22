@@ -1,7 +1,7 @@
 {
-  "versionName": "3.5.85",
-  "versionCode": 377,
-  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.85",
-  "notes": "## 3.5.85 · 最近播放历史单条删除\n\n- 视频与音频预览页底部「最近播放」每条记录右侧新增「×」删除按钮，点击或键盘 Enter / 空格可单独删除一条记录，不跳转预览页、不触发播放器快捷键。\n- 删除非当前项后立即可见并同步写入本地存储；计数与空状态实时更新。\n- 删除当前正在播放文件的记录后，本次页面会话内不再自动写回（timeupdate / 暂停不会重新添加），直到重新打开页面；刷新后可正常重新记录。\n- 清空历史仍保留；五号机 3.5.85 / 377 真机验证通过，45 项接口/HTML 断言与 Edge 真实浏览器 54 项断言全通过。\n- APK 分三卷（apk.part0 + apk.part1 + apk.part2，合并即可），sha256 见 apk-manifest.json。versionCode 377。",
-  "publishedAt": "2026-12-22 22:58:34"
+  "versionName": "3.5.86",
+  "versionCode": 378,
+  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.86",
+  "notes": "## 3.5.86 · 服务商店分类推荐与新模板\n\n- 服务商店新增 6 类用途筛选（文件同步 / 影音下载 / 开发网站 / 网络安全 / 备忘提醒 / 监控运维，chips 带数量），可与状态筛选、搜索叠加并联动计数；推荐模板带「★ 推荐」标记，搜索可直接匹配分类名与推荐词。\n- 新增 4 个便捷模板：Adminer 数据库管理（:8099，内置影视站 MariaDB / SQLite 可视化）、IT-Tools 在线工具箱（:8100，离线开发小工具）、PrivateBin 密文剪贴板（:8102，浏览器端加密临时传文本）、phpSysInfo 系统状态（:8101，CPU / 内存 / 磁盘 / 网络总览）。\n- 五号机 3.5.86 / 378 真机逐一安装验证 4 个新模板并访问 HTTP 200，21 个已登记服务全部运行；PrivateBin 避开多机管理端口 8098，IT-Tools 避开统一门户 8090。\n- APK 分三卷（apk.part0 + apk.part1 + apk.part2，合并即可），sha256 见 apk-manifest.json。versionCode 378。",
+  "publishedAt": "2026-12-23 00:28:36"
 }

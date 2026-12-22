@@ -60,7 +60,8 @@
 | 53 | 3.5.83 | 播放列表手动排序（上移 / 下移并记忆顺序） | 排序下拉新增 `manual`「手动排序」，按目录存 `agentos.play.plorder:<目录>`；手动模式下每项显示 ↑/↓ 按钮，点击或键盘 Enter/空格与相邻项交换并保存，不触发跳转或播放器快捷键；重排同步刷新 `#navBox` 上一个/下一个、`#plCurPos` 序号、顺序连播/列表循环与 `[` `]` 导航；五号机真机 28 项接口断言 + Edge 真实浏览器 53 项断言验证通过。**已完成** |
 
 | 54 | 3.5.84 | 播放位置分享链接（复制当前时间链接 / 打开自动定位） | 视频/音频工具行 `#seekBox` 新增 `#shareBtn`「复制时间链接」，`shareLink()` 写入当前时间 `t`（1 位小数）并移除 `autoplay`，`copyShareLink()` 剪贴板优先、失败回退临时 textarea，成功「已复制当前时间链接 · 0:02.5」/失败红色提示；加载时解析 `t`（秒/mm:ss/h:mm:ss），`onMeta()` 优先于本地续播定位并夹取到 `[0,duration]`，提示「已定位到分享时间 0:02.5」，`sharedDone` 防重复，`history.replaceState` 清理 `t`；非法/负数 `t` 忽略回退续播；五号机真机 45 项接口/HTML 断言 + Edge 真实浏览器 56 项断言验证通过。**已完成** |
-| 55 | 3.5.85 | 最近播放历史单条删除 | 预览页「最近播放」每条 `.hist-item` 右侧新增 `<button type="button" class="hist-del" data-rel="…" title="删除这条记录" aria-label="删除这条记录">×</button>` 与 `.hist-del` 样式；点击 / 键盘 Enter / 空格通过事件委托调用 `removeHistory(rel)` 并阻止跳转与冒泡，`localStorage['agentos.play.history']` 过滤重写并重绘，计数与空态 `historyEmpty` 实时更新；删除当前页记录时置 `historySuppress=true`，本次会话 `touchHistory()` 跳过写回，timeupdate / 暂停不重新添加；播放器 keydown 对 `.hist-del` 提前返回；清空历史保留；五号机真机 45 项接口/HTML 断言 + Edge 真实浏览器 54 项断言通过。**已完成** |
+| 55 | 3.5.85 | 最近播放历史单条删除 | 预览页「最近播放」每条 `.hist-item` 右侧新增 `<button type="button" class="hist-del" data-rel="…" title="删除这条记录" aria-label="删除这条记录">×</button>` 与 `.hist-del` 样式；点击 / 键盘 Enter / 空格通过事件委托调用 `removeHistory(rel)` 并阻止跳转与冒泡，`localStorage['agentos.play.history']` 过滤重写并重绘，计数与空态 `historyEmpty` 实时更新；删除当前页记录时置 `historySuppress=true`，本次会话 `touchHistory()` 跳过写回，timeupdate / 暂停不重新添加；播放器 keydown 对 `.hist-del` 提前返回；清空历史保留；五号机真机 45 项接口/HTML 断言 + Edge 真实浏览器 54 项断言通过。**已完成** |
+| 56 | 3.5.86 | 服务商店分类筛选、推荐标记与新模板 | 用途分类 chips（文件同步 / 影音下载 / 开发网站 / 网络安全 / 备忘提醒 / 监控运维，带数量）与状态、搜索叠加过滤并联动计数，模板副标题显示分类，推荐模板「★ 推荐」且可搜索；新增 Adminer（8099）、IT-Tools（8100）、PrivateBin（8102）、phpSysInfo（8101）4 个模板；真机逐项安装 HTTP 200，21 个已登记服务全部运行。**已完成** |
 
 ## 后续候选（未开始）
 

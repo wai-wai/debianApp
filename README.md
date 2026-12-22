@@ -14,6 +14,7 @@
 | --- | --- | --- |
 | P170 共享文件夹 .zip 在线内容预览与安全检查（`3.5.54`） | ✅ 完成 | `.zip` 文件行内新增「内容」入口，新增只读 `GET/HEAD /files/zip-info` 在线查看压缩包条目清单（只读取中央目录元信息、不解压不写文件）：显示条目总数/文件数/文件夹数/解压后总大小/压缩包大小，列出前 200 项的名称、类型、原始大小、压缩后大小与修改时间；同步执行与在线解压一致的越界路径/非法路径/重复条目/路径冲突/空包/2000 条目/512 MB 检查，发现问题时红色列出并禁止显示解压按钮，同名目标已存在或名称非法给出黄色提示；检查通过时页面内可直接「解压到同名文件夹」或下载；五号机真机与电脑端 60 项断言验证通过 |
 | P171 共享文件夹大文件分片上传（`3.5.55`） | ✅ 完成 | 目录页上传卡片新增「分片上传大文件」：`POST /files/upload-chunk` 逐片上传（每片 4 MB、单文件最大 1 GB、最多 512 片），offset 严格对齐、会话参数一致性与超限/末片大小校验，重名自动编号 `base-i.ext`，失败或取消自动清理临时分片；`POST /files/upload-abort` 主动取消且幂等；页面显示进度条与百分比、网络异常自动重试最多 2 次并从头重传；隐藏临时目录 `.agentos-uploads` 不出现在列表、不可浏览/下载/删除/预览；五号机真机与电脑端 72 项断言全部通过。 |
+| P202 服务商店分类筛选、推荐标记与新模板（`3.5.86`） | ✅ 完成 | 服务商店恢复用途分类筛选（文件同步 / 影音下载 / 开发网站 / 网络安全 / 备忘提醒 / 监控运维，chips 带该类数量，可与状态筛选、搜索叠加并联动计数）；推荐模板带「★ 推荐」前缀且搜索可直接匹配推荐词，分类空态与搜索空态分别提示；新增 4 个便捷模板：Adminer 数据库管理（`8099`，内置影视站 MariaDB / SQLite 可视化管理）、IT-Tools 在线工具箱（`8100`，离线开发小工具）、PrivateBin 密文剪贴板（`8102`，浏览器端加密临时传文本，避开多机管理端口 `8098`）、phpSysInfo 系统状态（`8101`，CPU / 内存 / 磁盘 / 网络状态页）；五号机 `2020ba9a` 安装 3.5.86 / 378 后 4 个新模板逐一安装并 HTTP 200，`/api/status` 21 个已登记服务全部运行。 |
 | P201 最近播放历史单条删除（`3.5.85`） | ✅ 完成 | 视频 / 音频预览页底部「最近播放」卡片每条记录右侧新增「×」删除按钮 `.hist-del`（`type="button"`、`title` / `aria-label`「删除这条记录」、`data-rel`），点击或键盘 Enter / 空格通过事件委托调用 `removeHistory(rel)`，阻止跳转与冒泡；过滤 `localStorage['agentos.play.history']` 并重写、重绘列表，条数与空状态 `historyEmpty` 实时更新，非当前项删除不影响播放状态与其他历史项；删除当前页记录时置 `historySuppress=true`，本次会话内 `touchHistory()` 跳过写回，timeupdate / 暂停不重新出现，重新打开页面后可重新记录；播放器 keydown 对 `.hist-del` 提前返回，避免空格触发播放/暂停；清空历史保留；五号机真机 45 项接口/HTML 断言与 Edge 真实浏览器 54 项断言全通过。 |
 | P200 播放位置分享链接（复制当前时间链接 / 打开自动定位）（`3.5.84`） | ✅ 完成 | 视频 / 音频预览页工具行在 `#seekBox` 新增 `#shareBtn`「复制时间链接」（title「复制带当前播放时间的链接」），基于当前地址写入 `t`（保留 1 位小数）并移除 `autoplay`；`copyShareLink()` 优先 `navigator.clipboard.writeText`，不可用或被拒绝时回退临时 textarea + `document.execCommand('copy')`，成功提示「已复制当前时间链接 · 0:02.5」（`fmtShare` 保留 1 位小数），失败红色提示；加载时解析 `t`（秒 / mm:ss / h:mm:ss），`onMeta()` 优先于本地续播定位到 `[0, duration]` 并显示「已定位到分享时间 0:02.5」与提示条，`sharedDone` 防重复触发，`history.replaceState` 清理地址栏 `t`；非法/负数忽略并回退续播，超过总时长夹取到结尾；五号机真机 45 项接口/HTML 断言与 Edge 真实浏览器 56 项断言全通过。 |
 | P199 播放列表手动排序（上移 / 下移并记忆顺序）（`3.5.83`） | ✅ 完成 | 预览页同目录播放列表排序下拉新增「手动排序」`manual`：排序选择持久化并在刷新/切集后保持，列表容器切到 `pl-list manual` 时每项显示 ↑/↓ 控件（`.pl-mv` 的 `pl-up`/`pl-down`，`role=button`、`tabindex=0`、`aria-label` 上移/下移）；顺序按父目录保存在 `localStorage['agentos.play.plorder:<目录>']`，`saveManualOrder()` / `movePl()` 与 `applyPlSort()` 负责保存、交换相邻项与恢复，未记录的新项排后；点击与键盘 Enter/空格可移动且不触发跳转或播放器快捷键（`.pl-mv` 焦点时播放器快捷键提前返回），重排后同步重建 `#navBox` 上一个/下一个并刷新头部 `#plCurPos`「当前第 N / 总数 个」，同时作用于顺序播放下一项、列表循环与 `[` `]` 导航；五号机真机 28 项接口/HTML 断言与 Edge 真实浏览器 53 项断言全通过。 |
@@ -7939,6 +7940,25 @@ rootfs.tar.gz 148MB 超 Gitee 单附件 100MB 上限，改「分卷 + manifest�
 ![3.5.82 视频页时间跳转：输入 2 点击跳转后跳到 0:02，显示「已跳转到 0:02」，画面显示 English Subtitle 3.5.82](artifacts/3.5.82/seek-jump-video.png)
 
 ![3.5.82 播放器快捷键面板：有字幕视频共 18 项，新增 PgUp / PgDn 快进 / 快退 30 秒](artifacts/3.5.82/seek-keys-panel.png)
+
+#### 3.5.86 服务商店分类推荐与新模板
+
+1. **3.5.86-A 用途分类与筛选**：`Templates.CATS` 定义「文件同步 / 影音下载 / 开发网站 / 网络安全 / 备忘提醒 / 监控运维」6 类，`catOf(key)` 给 26 个模板归类；服务商店在状态筛选行下新增横向滚动分类 chips（带该类数量），选中后绿色高亮，与状态、搜索叠加；`buildStoreList()` 按分类和搜索共同过滤，计数只统计当前分类下匹配模板，空态区分「没找到模板」与当前分类无匹配，模板副标题显示 `分类 · :端口 · 目录`。
+2. **3.5.86-B 推荐标记与搜索**：`recommended(key)` 标记 OpenList、Syncthing、苹果CMS、Memos、Adminer、IT-Tools、PrivateBin、phpSysInfo；列表 metadata 前缀 `★ 推荐 · `；搜索覆盖模板名 / key / 说明 / 端口 / 分类名与推荐词，顶部显示 `26 个模板 · 6 类 · 已装 X · 在跑 Y`；新增模板图标映射（Adminer→BOX、IT-Tools→WRENCH、PrivateBin→FILE、phpSysInfo→GAUGE）。
+3. **3.5.86-C 新增 4 个便捷模板**：
+   - **Adminer 数据库管理**（`:8099`，`/opt/adminer`，需下 1 MB）：下载 `adminer-4.8.1-en.php`，apt 安装 `php8.2-cli php8.2-mysql php8.2-sqlite3`，`php -S 0.0.0.0:8099 -t /opt/adminer /opt/adminer/adminer.php`；详情提示影视站默认库 `127.0.0.1 / mac / mac123 / maccms10`，Adminer 无独立登录门、仅建议内网使用。
+   - **IT-Tools 在线工具箱**（`:8100`，`/opt/ittools`，需下 4 MB）：下载 `it-tools-2024.10.22-7ca5933.zip`，解包校验 `dist/index.html`，`python3 -m http.server 8100 --bind 0.0.0.0`；原先 8090 与 legacy nginx 门户冲突，改为 8100。
+   - **PrivateBin 密文剪贴板**（`:8102`，`/opt/privatebin`，需下 1 MB）：下载 `privatebin-2.1.1.zip`，apt 安装 `unzip php8.2-cli php8.2-mbstring php8.2-gd`（openssl 为 php8.2-cli 内置，不存在 `php8.2-openssl` 包），解包复制 `PrivateBin-2.1.1/.`，建 `data/` 并 `chmod 777 data`，`php -S 0.0.0.0:8102 -t /opt/privatebin`；原定 8098 与多机协同管理接口 `PeerManager.HTTP_PORT` 冲突，真机端口检测提示后改为 8102。
+   - **phpSysInfo 系统状态**（`:8101`，`/opt/phpsysinfo`，需下 2 MB）：下载 `phpsysinfo-3.4.7.zip`，apt 安装 `unzip php8.2-cli php8.2-xml php8.2-mbstring`，解包后执行 `cp -f phpsysinfo.ini.new phpsysinfo.ini`，`php -S 0.0.0.0:8101 -t /opt/phpsysinfo`，访问根路径自动跳转 `index.php?disp=bootstrap` 状态页。
+4. **3.5.86-D 五号机真机安装与排障**：五号机 `2020ba9a`（vivo V1921A Android 10，IP 192.168.0.5）安装 3.5.86 / 378 成功（lastUpdateTime `2026-12-23 00:16:27`），`/api/status` 返回 `vivo V1921A · Debian 环境 3.5.86 (378)`。经商店 UI 逐一安装验证：Adminer `8099` HTTP 200（`<title>Login - Adminer</title>`，版本 4.8.1，`adminer.php` 317,072 B）；IT-Tools `8100` HTTP 200（`<title>IT Tools - Handy online tools for developers`，`dist/` 解包完整）；PrivateBin `8102` HTTP 200（`<title>PrivateBin`，页面 22,783 B）；phpSysInfo `8101` HTTP 200（重定向页后 `index.php?disp=bootstrap` 返回 18,938 B，`<title>phpSysInfo 3.4.7`）。安装过程中修复 PrivateBin 端口 8098 冲突与 apt 包名错误；Adminer / IT-Tools / PrivateBin 首次点击因安装线程瞬时失败出现「apt 装不上」空日志，点「再试一次」后全部成功（重试保留已下缓存），phpSysInfo 首次即成功。最终 `files/rootfs/opt` 下 4 个目录齐全，`/api/status` 21 个已登记服务 `running=true` 全部在跑。
+5. **3.5.86-E 真机界面验证**：服务商店分类选择「开发网站 4」后标题 `26 个模板 · 6 类 · 已装 4 · 在跑 4`、状态行 `全部 4 / 在跑 4`，列表依次 Gitea、Caddy、Adminer（★ 推荐）、IT-Tools（★ 推荐）；搜索 `privatebin` 命中 1 项并显示 `★ 推荐 · :8102 · 需下 1 MB`；服务详情页显示 PrivateBin「端口 8102 · 运行中」、目录 `/opt/privatebin · 3.9 MB · 230 个文件`、同 WiFi 地址 `http://192.168.0.5:8102/`。
+6. **3.5.86-F 发版**：Gitee Release `v3.5.86 服务商店分类推荐与新模板`（ID `1497038`，创建于 `2026-12-23T00:28:36+08:00`）上传 `apk-manifest.json`（4292385）/ `apk.part0`（4292388）/ `apk.part1`（4292389）/ `apk.part2`（4292390），上传前删除旧版 v3.5.84 的 4 个 APK 附件（4291012 / 4291052 / 4291057 / 4291061），仓库保留最近两版 v3.5.85 与 v3.5.86；匿名下载四附件大小与 sha256 均与 manifest 一致；尝试向 `tpl` Release 追加新模板附件时 Adminer PHP 被 Gitee 判为 `malicious file` 拒绝，未强行绕过，4 个新模板继续使用 `preferGitee` → GitHub 镜像自动回退链路并已真机安装通过；`dist/app-update.json` 更新为 3.5.86 / 378；路线图第 56 项标记已完成；测试全程未操作共享目录。
+
+**版本**：`versionCode 378` / `3.5.86`，APK 191,074,886 B（sha256 `892f96902a04fda1ce843daf48de604afbfa40e7330990fcd13589d22fddd328`，五号机已装最终版 + 分卷上传的同一份；其余手机晚上统一回归）。
+
+![3.5.86 服务商店开发网站分类：26 个模板 · 6 类 · 已装 4 · 在跑 4，推荐模板 Adminer 与 IT-Tools 带 ★ 推荐](artifacts/3.5.86/store-category.png)
+
+![3.5.86 PrivateBin 密文剪贴板服务详情：端口 8102 运行中，目录 /opt/privatebin](artifacts/3.5.86/privatebin-running.png)
 
 #### 3.5.85 最近播放历史单条删除
 
