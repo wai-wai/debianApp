@@ -3217,7 +3217,7 @@ public final class LanPortal {
                 .append("<button class=\"dir\" type=\"submit\">新建文本文件</button></form>")
                 .append("<a class=\"mini\" href=\"/files/trash\">🗑 回收站（").append(trashN).append("）</a>")
                 .append("<span class=\"muted\">删除会先移入回收站，可恢复或永久删除</span></div></div>")
-                .append("<div class=\"muted\" style=\"margin-top:14px\">上传区支持普通批量上传（单文件 32 MB / 整批 64 MB）与「分片上传大文件」（每片 4 MB、单文件最大 1 GB，显示进度，网络异常自动重试）；按名称 / 大小 / 修改时间升序或降序排序；删除的文件 / 文件夹会先移入回收站，可随时恢复或永久删除；可新建文本文件（未写后缀自动补 .txt）并直接进入在线编辑；支持一次选择多个文件批量上传；可勾选多个文件 / 文件夹后点「打包下载选中项（ZIP）」一次下载，也可点「批量移入回收站」一次移入回收站（可恢复），或勾选后选择目标目录点「移动到…」跨目录整理文件 / 文件夹，或点「复制到…」在目标目录生成副本（两种操作的目标同名冲突都会整批拒绝、不会覆盖，复制失败自动回滚）；也可填写前缀/后缀后点「批量重命名」给选中项统一加前缀或后缀（后缀加在完整文件名末尾，同名冲突整批拒绝）；.zip 文件行内会显示「内容」与「解压」，「内容」可先在线查看压缩包条目清单与安全检查结果（只读元信息、不解压），「解压」可解压到当前目录下的同名文件夹（防越界路径、同名冲突 409 不覆盖、失败自动回滚，上限 2000 个条目 / 512 MB），也可勾选多个 .zip 文件后点「批量解压选中项」一次解压到各自同名文件夹（任一项失败整批回滚，最多 50 个）；也可勾选多个文件 / 文件夹、填写压缩包名后点「打包为 ZIP」在当前目录直接生成 ZIP 文件（默认名称 打包.zip，未写后缀自动补 .zip，同名冲突 409 不覆盖，上限 512 MB / 5000 个条目）；也可点单行「下载」/「打包 ZIP」或「打包下载当前目录」整体压缩（单次上限 512 MB / 5000 个条目，最多选 200 项）；图片（png / jpg / jpeg / gif / webp / bmp）会显示缩略图并可点「预览」看大图，音视频（mp4 / m4v / webm / ogv / mp3 / m4a / wav / ogg / flac / aac）可点「播放」在线预览并拖动进度；下载与音视频播放支持 HTTP Range 断点续传 / 分段加载（206 Partial Content）；上传/下载/编辑/管理都需要手机 App 里显示的账号 agentos 与随机密码；文本文件可在线编辑，保存直接覆盖原文件。</div>")
+                .append("<div class=\"muted\" style=\"margin-top:14px\">上传区支持普通批量上传（单文件 32 MB / 整批 64 MB）与「分片上传大文件」（每片 4 MB、单文件最大 1 GB，显示进度，网络异常自动重试）；按名称 / 大小 / 修改时间升序或降序排序；删除的文件 / 文件夹会先移入回收站，可随时恢复或永久删除；可新建文本文件（未写后缀自动补 .txt）并直接进入在线编辑；支持一次选择多个文件批量上传；可勾选多个文件 / 文件夹后点「打包下载选中项（ZIP）」一次下载，也可点「批量移入回收站」一次移入回收站（可恢复），或勾选后选择目标目录点「移动到…」跨目录整理文件 / 文件夹，或点「复制到…」在目标目录生成副本（两种操作的目标同名冲突都会整批拒绝、不会覆盖，复制失败自动回滚）；也可填写前缀/后缀后点「批量重命名」给选中项统一加前缀或后缀（后缀加在完整文件名末尾，同名冲突整批拒绝）；.zip 文件行内会显示「内容」与「解压」，「内容」可先在线查看压缩包条目清单与安全检查结果（只读元信息、不解压），「解压」可解压到当前目录下的同名文件夹（防越界路径、同名冲突 409 不覆盖、失败自动回滚，上限 2000 个条目 / 512 MB），也可勾选多个 .zip 文件后点「批量解压选中项」一次解压到各自同名文件夹（任一项失败整批回滚，最多 50 个）；也可勾选多个文件 / 文件夹、填写压缩包名后点「打包为 ZIP」在当前目录直接生成 ZIP 文件（默认名称 打包.zip，未写后缀自动补 .zip，同名冲突 409 不覆盖，上限 512 MB / 5000 个条目）；也可点单行「下载」/「打包 ZIP」或「打包下载当前目录」整体压缩（单次上限 512 MB / 5000 个条目，最多选 200 项）；图片（png / jpg / jpeg / gif / webp / bmp）会显示缩略图并可点「预览」看大图，音视频（mp4 / m4v / webm / ogv / mp3 / m4a / wav / ogg / flac / aac）可点「播放」在线预览并拖动进度；下载与音视频播放支持 HTTP Range 断点续传 / 分段加载（206 Partial Content），音视频预览页会列出同目录音视频（最多 100 项），可点「上一个 / 下一个」或在播放列表切换，勾选「播完自动播放下一个」后当前视频播完会自动连播下一项；上传/下载/编辑/管理都需要手机 App 里显示的账号 agentos 与随机密码；文本文件可在线编辑，保存直接覆盖原文件。</div>")
                 .append("<iframe name=\"zipFrame\" style=\"display:none\"></iframe>")
                 .append("<script>function upInfo(){var i=document.getElementById('upFile');var f=i&&i.files?i.files:[];var s=0;for(var k=0;k<f.length;k++)s+=f[k].size;var el=document.getElementById('pickInfo');if(!el)return;if(!f.length){el.textContent='可一次选多个文件 · 单文件上限 32 MB · 整批上限 64 MB';return;}el.textContent='已选 '+f.length+' 个文件 · '+(s>=1048576?(s/1048576).toFixed(1)+' MB':(s/1024).toFixed(0)+' KB');}")
                 .append("function toggleAll(c){var a=document.querySelectorAll('input[name=ck]');for(var i=0;i<a.length;i++)a[i].checked=c.checked;}")
@@ -4157,7 +4157,13 @@ public final class LanPortal {
         send(out, 200, "OK", "text/html; charset=utf-8", "HEAD".equals(method) ? new byte[0] : page, "");
     }
 
-    /** 3.5.57：视频 / 音频预览页，播放源走 ?inline=1 并支持 HTTP Range 拖动进度 */
+    /** 3.5.58：同目录音视频预览列表链接（自动连播 / 切换时带 autoplay=1） */
+    private static String mediaPreviewUrl(String rel, boolean autoplay) {
+        String u = "/files/preview?path=" + urlEnc(rel);
+        return autoplay ? u + "&autoplay=1" : u;
+    }
+
+    /** 3.5.57：视频 / 音频预览页，播放源走 ?inline=1 并支持 HTTP Range 拖动进度；3.5.58 增加同目录播放列表与自动连播 */
     private static String mediaPreviewHtml(java.io.File f, String rel, String mime) {
         String parentRel = "";
         int slash = rel.lastIndexOf('/');
@@ -4166,7 +4172,37 @@ public final class LanPortal {
         String mediaUrl = fileUrl + "?inline=1";
         boolean video = mime != null && mime.startsWith("video/");
         String kind = video ? "视频" : "音频";
-        StringBuilder sb = new StringBuilder(2048);
+        int maxList = 100;
+        List<java.io.File> media = new ArrayList<>();
+        java.io.File parent = f.getParentFile();
+        if (parent != null) {
+            java.io.File[] arr = parent.listFiles();
+            if (arr != null) {
+                for (java.io.File s : arr) {
+                    if (s.isFile() && !s.getName().startsWith(".") && mediaMime(s.getName()) != null) media.add(s);
+                }
+            }
+        }
+        Collections.sort(media, new java.util.Comparator<java.io.File>() {
+            @Override public int compare(java.io.File a, java.io.File b) {
+                return a.getName().compareToIgnoreCase(b.getName());
+            }
+        });
+        int total = media.size();
+        int curIdx = -1;
+        for (int i = 0; i < total; i++) {
+            if (media.get(i).getName().equals(f.getName())) { curIdx = i; break; }
+        }
+        int from = 0;
+        if (total > maxList) {
+            from = Math.max(0, curIdx - maxList / 2);
+            from = Math.min(from, total - maxList);
+        }
+        int to = Math.min(total, from + maxList);
+        String prevHref = null, nextHref = null;
+        if (curIdx > 0) prevHref = mediaPreviewUrl(parentRel.isEmpty() ? media.get(curIdx - 1).getName() : parentRel + "/" + media.get(curIdx - 1).getName(), true);
+        if (curIdx >= 0 && curIdx + 1 < total) nextHref = mediaPreviewUrl(parentRel.isEmpty() ? media.get(curIdx + 1).getName() : parentRel + "/" + media.get(curIdx + 1).getName(), true);
+        StringBuilder sb = new StringBuilder(4096);
         sb.append("<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">")
                 .append("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">")
                 .append("<title>").append(kind).append("预览 ").append(esc(f.getName())).append(" · Debian 环境</title><style>")
@@ -4178,6 +4214,19 @@ public final class LanPortal {
                 .append(".aud{display:block;width:100%;margin:4px 0;background:#f7f9fc;border:1px solid #e3e8f2;border-radius:10px;padding:8px;box-sizing:border-box}")
                 .append(".bar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:12px}")
                 .append(".btn{display:inline-block;background:#2456d6;color:#fff;border-radius:9px;padding:8px 14px;font-size:13.5px}")
+                .append(".btn.ghost{background:#eef3ff;color:#2456d6;border:1px solid #cfdcff}")
+                .append(".btn.disabled{background:#e8ecf3;color:#98a2b3;border:1px solid #e8ecf3;pointer-events:none;cursor:default}")
+                .append(".chk{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:#344054;margin-left:auto;white-space:nowrap}")
+                .append(".hint{font-size:12px;color:#657086;line-height:1.6;margin-top:8px}")
+                .append(".playlist{padding:12px 14px}")
+                .append(".pl-head{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:8px;font-size:14px}")
+                .append(".pl-item{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:9px;color:#1b2330;border:1px solid transparent;margin-top:5px;font-size:13.5px}")
+                .append(".pl-item:hover{background:#f5f8ff;border-color:#dbe5ff}")
+                .append(".pl-item.current{background:#edf3ff;border-color:#b9ceff;font-weight:600}")
+                .append(".pl-ico{flex:0 0 auto}.pl-name{flex:1 1 auto;word-break:break-all}")
+                .append(".pl-size{flex:0 0 auto;color:#657086;font-size:12px;font-weight:400}")
+                .append(".pl-badge{background:#2456d6;color:#fff;font-size:11px;border-radius:999px;padding:2px 7px;font-weight:400;flex:0 0 auto}")
+                .append(".pl-more{font-size:12px;color:#657086;margin-top:8px}")
                 .append("</style></head><body><div class=\"wrap\">")
                 .append("<h1>").append(kind).append("预览</h1><div class=\"muted\">手机内路径 /root/share/").append(esc(rel))
                 .append(" · <a href=\"").append(attr(dirUrl(parentRel))).append("\">← 返回所在目录</a>")
@@ -4189,9 +4238,39 @@ public final class LanPortal {
         } else {
             sb.append("<audio id=\"mediaPlayer\" class=\"aud\" controls preload=\"metadata\" src=\"").append(attr(mediaUrl)).append("\"></audio>");
         }
-        sb.append("<div class=\"bar\"><a class=\"btn\" href=\"").append(attr(fileUrl)).append("\">下载原文件</a>")
-                .append("<span class=\"muted\">浏览器内直接播放，支持拖动进度（HTTP Range 分段加载），不经过第三方服务</span></div></div>")
-                .append("</div></body></html>");
+        sb.append("<div class=\"bar\">");
+        if (prevHref != null) sb.append("<a class=\"btn ghost\" id=\"prevLink\" href=\"").append(attr(prevHref)).append("\">← 上一个</a>");
+        else sb.append("<span class=\"btn ghost disabled\" id=\"prevDisabled\">← 上一个</span>");
+        if (nextHref != null) sb.append("<a class=\"btn\" id=\"nextLink\" href=\"").append(attr(nextHref)).append("\">下一个 →</a>");
+        else sb.append("<span class=\"btn disabled\" id=\"nextDisabled\">下一个 →</span>");
+        sb.append("<a class=\"btn ghost\" href=\"").append(attr(fileUrl)).append("\">下载原文件</a>")
+                .append("<label class=\"chk\"><input type=\"checkbox\" id=\"autoNext\" checked> 播完自动播放下一个</label></div>")
+                .append("<div class=\"hint\">浏览器内直接播放，支持拖动进度（HTTP Range 分段加载）；播完默认自动切到同目录下一个音视频，可取消勾选关闭；切换与连播不经过第三方服务。</div></div>");
+        sb.append("<div class=\"card playlist\"><div class=\"pl-head\"><b>同目录播放列表</b><span class=\"muted\">共 ").append(total)
+                .append(" 个音视频 · 当前第 ").append(curIdx >= 0 ? (curIdx + 1) : 1).append(" / ").append(total >= 1 ? total : 1).append(" 个</span></div>");
+        for (int i = from; i < to; i++) {
+            java.io.File s = media.get(i);
+            String sm = mediaMime(s.getName());
+            String icon = sm != null && sm.startsWith("video/") ? "🎬" : "🎵";
+            if (i == curIdx) {
+                sb.append("<div class=\"pl-item current\" data-media=\"current\"><span class=\"pl-ico\">").append(icon)
+                        .append("</span><span class=\"pl-name\">").append(esc(s.getName()))
+                        .append("</span><span class=\"pl-size\">").append(humanSize(s.length()))
+                        .append("</span><span class=\"pl-badge\">正在播放</span></div>");
+            } else {
+                String itemRel = parentRel.isEmpty() ? s.getName() : parentRel + "/" + s.getName();
+                String href = mediaPreviewUrl(itemRel, true);
+                sb.append("<a class=\"pl-item\" href=\"").append(attr(href)).append("\"><span class=\"pl-ico\">").append(icon)
+                        .append("</span><span class=\"pl-name\">").append(esc(s.getName()))
+                        .append("</span><span class=\"pl-size\">").append(humanSize(s.length())).append("</span></a>");
+            }
+        }
+        if (total > maxList) {
+            sb.append("<div class=\"pl-more\">仅显示第 ").append(from + 1).append("–").append(to).append(" 项，同目录共 ").append(total).append(" 个音视频</div>");
+        }
+        sb.append("</div></div>")
+                .append("<script>(function(){var p=document.getElementById('mediaPlayer'),a=document.getElementById('autoNext'),n=document.getElementById('nextLink');if(!p)return;var K='agentos.play.autoNext';if(a){try{if(localStorage.getItem(K)==='0')a.checked=false;}catch(e){}a.addEventListener('change',function(){try{localStorage.setItem(K,a.checked?'1':'0');}catch(e){}});}p.addEventListener('ended',function(){if(a&&!a.checked)return;if(n){location.href=n.getAttribute('href');}});try{if(new URLSearchParams(location.search).get('autoplay')==='1'){var r=p.play();if(r&&r.catch)r.catch(function(){});}}catch(e){}})();</script>")
+                .append("</body></html>");
         return sb.toString();
     }
 
