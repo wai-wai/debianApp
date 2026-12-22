@@ -478,6 +478,10 @@ public final class LanPortal {
                 handleEditGet(out, h, method, query);
                 return;
             }
+            if (("GET".equals(method) || "HEAD".equals(method)) && "/files/subtitle".equals(path)) {
+                handleSubtitle(out, h, method, query);
+                return;
+            }
             if (("GET".equals(method) || "HEAD".equals(method)) && "/files/preview".equals(path)) {
                 handlePreview(out, h, method, query);
                 return;
@@ -3217,7 +3221,7 @@ public final class LanPortal {
                 .append("<button class=\"dir\" type=\"submit\">新建文本文件</button></form>")
                 .append("<a class=\"mini\" href=\"/files/trash\">🗑 回收站（").append(trashN).append("）</a>")
                 .append("<span class=\"muted\">删除会先移入回收站，可恢复或永久删除</span></div></div>")
-                .append("<div class=\"muted\" style=\"margin-top:14px\">上传区支持普通批量上传（单文件 32 MB / 整批 64 MB）与「分片上传大文件」（每片 4 MB、单文件最大 1 GB，显示进度，网络异常自动重试）；按名称 / 大小 / 修改时间升序或降序排序；删除的文件 / 文件夹会先移入回收站，可随时恢复或永久删除；可新建文本文件（未写后缀自动补 .txt）并直接进入在线编辑；支持一次选择多个文件批量上传；可勾选多个文件 / 文件夹后点「打包下载选中项（ZIP）」一次下载，也可点「批量移入回收站」一次移入回收站（可恢复），或勾选后选择目标目录点「移动到…」跨目录整理文件 / 文件夹，或点「复制到…」在目标目录生成副本（两种操作的目标同名冲突都会整批拒绝、不会覆盖，复制失败自动回滚）；也可填写前缀/后缀后点「批量重命名」给选中项统一加前缀或后缀（后缀加在完整文件名末尾，同名冲突整批拒绝）；.zip 文件行内会显示「内容」与「解压」，「内容」可先在线查看压缩包条目清单与安全检查结果（只读元信息、不解压），「解压」可解压到当前目录下的同名文件夹（防越界路径、同名冲突 409 不覆盖、失败自动回滚，上限 2000 个条目 / 512 MB），也可勾选多个 .zip 文件后点「批量解压选中项」一次解压到各自同名文件夹（任一项失败整批回滚，最多 50 个）；也可勾选多个文件 / 文件夹、填写压缩包名后点「打包为 ZIP」在当前目录直接生成 ZIP 文件（默认名称 打包.zip，未写后缀自动补 .zip，同名冲突 409 不覆盖，上限 512 MB / 5000 个条目）；也可点单行「下载」/「打包 ZIP」或「打包下载当前目录」整体压缩（单次上限 512 MB / 5000 个条目，最多选 200 项）；图片（png / jpg / jpeg / gif / webp / bmp）会显示缩略图并可点「预览」看大图，音视频（mp4 / m4v / webm / ogv / mp3 / m4a / wav / ogg / flac / aac）可点「播放」在线预览并拖动进度；下载与音视频播放支持 HTTP Range 断点续传 / 分段加载（206 Partial Content），音视频预览页会列出同目录音视频（最多 100 项），可点「上一个 / 下一个」或在播放列表切换，勾选「播完自动播放下一个」后当前视频播完会自动连播下一项；播放器支持 0.5×–2× 倍速（记住选择）、按文件记忆播放进度并在下次打开时续播并显示「已从上次播放位置 … 继续」、单个循环与从头播放；上传/下载/编辑/管理都需要手机 App 里显示的账号 agentos 与随机密码；文本文件可在线编辑，保存直接覆盖原文件。</div>")
+                .append("<div class=\"muted\" style=\"margin-top:14px\">上传区支持普通批量上传（单文件 32 MB / 整批 64 MB）与「分片上传大文件」（每片 4 MB、单文件最大 1 GB，显示进度，网络异常自动重试）；按名称 / 大小 / 修改时间升序或降序排序；删除的文件 / 文件夹会先移入回收站，可随时恢复或永久删除；可新建文本文件（未写后缀自动补 .txt）并直接进入在线编辑；支持一次选择多个文件批量上传；可勾选多个文件 / 文件夹后点「打包下载选中项（ZIP）」一次下载，也可点「批量移入回收站」一次移入回收站（可恢复），或勾选后选择目标目录点「移动到…」跨目录整理文件 / 文件夹，或点「复制到…」在目标目录生成副本（两种操作的目标同名冲突都会整批拒绝、不会覆盖，复制失败自动回滚）；也可填写前缀/后缀后点「批量重命名」给选中项统一加前缀或后缀（后缀加在完整文件名末尾，同名冲突整批拒绝）；.zip 文件行内会显示「内容」与「解压」，「内容」可先在线查看压缩包条目清单与安全检查结果（只读元信息、不解压），「解压」可解压到当前目录下的同名文件夹（防越界路径、同名冲突 409 不覆盖、失败自动回滚，上限 2000 个条目 / 512 MB），也可勾选多个 .zip 文件后点「批量解压选中项」一次解压到各自同名文件夹（任一项失败整批回滚，最多 50 个）；也可勾选多个文件 / 文件夹、填写压缩包名后点「打包为 ZIP」在当前目录直接生成 ZIP 文件（默认名称 打包.zip，未写后缀自动补 .zip，同名冲突 409 不覆盖，上限 512 MB / 5000 个条目）；也可点单行「下载」/「打包 ZIP」或「打包下载当前目录」整体压缩（单次上限 512 MB / 5000 个条目，最多选 200 项）；图片（png / jpg / jpeg / gif / webp / bmp）会显示缩略图并可点「预览」看大图，音视频（mp4 / m4v / webm / ogv / mp3 / m4a / wav / ogg / flac / aac）可点「播放」在线预览并拖动进度；下载与音视频播放支持 HTTP Range 断点续传 / 分段加载（206 Partial Content），音视频预览页会列出同目录音视频（最多 100 项），可点「上一个 / 下一个」或在播放列表切换，勾选「播完自动播放下一个」后当前视频播完会自动连播下一项；播放器支持 0.5×–2× 倍速（记住选择）、按文件记忆播放进度并在下次打开时续播并显示「已从上次播放位置 … 继续」、单个循环与从头播放；视频预览会自动匹配同目录同名 .srt / .vtt 字幕（也支持「视频名.语言.srt」多字幕），SRT 在线转为 WebVTT，可在播放器下方切换或勾选关闭「显示字幕」；上传/下载/编辑/管理都需要手机 App 里显示的账号 agentos 与随机密码；文本文件可在线编辑，保存直接覆盖原文件。</div>")
                 .append("<iframe name=\"zipFrame\" style=\"display:none\"></iframe>")
                 .append("<script>function upInfo(){var i=document.getElementById('upFile');var f=i&&i.files?i.files:[];var s=0;for(var k=0;k<f.length;k++)s+=f[k].size;var el=document.getElementById('pickInfo');if(!el)return;if(!f.length){el.textContent='可一次选多个文件 · 单文件上限 32 MB · 整批上限 64 MB';return;}el.textContent='已选 '+f.length+' 个文件 · '+(s>=1048576?(s/1048576).toFixed(1)+' MB':(s/1024).toFixed(0)+' KB');}")
                 .append("function toggleAll(c){var a=document.querySelectorAll('input[name=ck]');for(var i=0;i<a.length;i++)a[i].checked=c.checked;}")
@@ -4126,6 +4130,206 @@ public final class LanPortal {
         return m != null ? m : mediaMime(name);
     }
 
+    /** 3.5.60：同目录字幕（.srt / .vtt），用于视频 <track> 自动匹配 */
+    private static boolean isSubtitleFile(String name) {
+        String s = name == null ? "" : name.toLowerCase(Locale.ROOT);
+        return s.endsWith(".srt") || s.endsWith(".vtt");
+    }
+
+    private static String stripExt(String name) {
+        if (name == null) return "";
+        int dot = name.lastIndexOf('.');
+        return dot > 0 ? name.substring(0, dot) : name;
+    }
+
+    /** 3.5.60：只读字幕接口，把 SRT 转为 WebVTT（VTT 原样返回），供浏览器原生 <track> 加载 */
+    private static void handleSubtitle(OutputStream out, Host h, String method, String query) throws IOException {
+        java.io.File root = shareRoot(h);
+        if (root == null) {
+            sendText(out, 500, "Internal Error", "共享目录不可用");
+            return;
+        }
+        Map<String, String> q = parseUrlEncoded(query);
+        String rel = cleanRel(q.get("path"));
+        if (rel.isEmpty() || isTrashRel(rel)) {
+            sendText(out, 400, "Bad Request", "缺少字幕路径");
+            return;
+        }
+        java.io.File f = safeResolve(root, rel);
+        if (f == null) {
+            sendText(out, 403, "Forbidden", "路径不允许");
+            return;
+        }
+        if (!f.exists() || !f.isFile()) {
+            sendText(out, 404, "Not Found", "字幕文件不存在");
+            return;
+        }
+        if (!isSubtitleFile(f.getName())) {
+            sendText(out, 415, "Unsupported Media Type", "只支持 .srt / .vtt 字幕");
+            return;
+        }
+        if (f.length() > 5L * 1024 * 1024) {
+            sendText(out, 413, "Payload Too Large", "字幕文件最大 5 MB");
+            return;
+        }
+        byte[] raw = new byte[(int) f.length()];
+        int got = 0;
+        try (FileInputStream fis = new FileInputStream(f)) {
+            while (got < raw.length) {
+                int n = fis.read(raw, got, raw.length - got);
+                if (n < 0) break;
+                got += n;
+            }
+        }
+        String vtt = subtitleToVtt(decodeSubtitle(raw, got));
+        if (vtt == null) {
+            sendText(out, 400, "Bad Request", "字幕内容为空或无法解析（支持 SRT / WebVTT）");
+            return;
+        }
+        byte[] body = vtt.getBytes(StandardCharsets.UTF_8);
+        StringBuilder hh = new StringBuilder(256);
+        hh.append("HTTP/1.1 200 OK\r\nContent-Type: text/vtt; charset=utf-8\r\n")
+                .append("Content-Length: ").append(body.length).append("\r\n")
+                .append("Content-Disposition: inline; filename=\"subtitle.vtt\"\r\n")
+                .append("X-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n");
+        out.write(hh.toString().getBytes(StandardCharsets.ISO_8859_1));
+        if (!"HEAD".equals(method)) out.write(body);
+        out.flush();
+    }
+
+    /** 3.5.60：字幕编码识别：UTF-8（含 BOM）优先，失败回退 GBK；支持 UTF-16 BOM */
+    private static String decodeSubtitle(byte[] raw, int len) {
+        if (len >= 3 && (raw[0] & 0xFF) == 0xEF && (raw[1] & 0xFF) == 0xBB && (raw[2] & 0xFF) == 0xBF) {
+            return new String(raw, 3, len - 3, StandardCharsets.UTF_8);
+        }
+        if (len >= 2 && (raw[0] & 0xFF) == 0xFF && (raw[1] & 0xFF) == 0xFE) {
+            return new String(raw, 2, len - 2, StandardCharsets.UTF_16LE);
+        }
+        if (len >= 2 && (raw[0] & 0xFF) == 0xFE && (raw[1] & 0xFF) == 0xFF) {
+            return new String(raw, 2, len - 2, StandardCharsets.UTF_16BE);
+        }
+        try {
+            CharsetDecoder dec = StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT);
+            return dec.decode(ByteBuffer.wrap(raw, 0, len)).toString();
+        } catch (java.nio.charset.CharacterCodingException e) {
+            return new String(raw, 0, len, java.nio.charset.Charset.forName("GBK"));
+        }
+    }
+
+    private static String subtitlePadMs(String frac) {
+        if (frac.length() == 1) return frac + "00";
+        if (frac.length() == 2) return frac + "0";
+        return frac;
+    }
+
+    /** 3.5.60：SRT 时间戳转 WebVTT；已是 WEBVTT 则原样返回；没有有效字幕返回 null */
+    private static String subtitleToVtt(String raw) {
+        if (raw == null) return null;
+        String content = raw;
+        if (!content.isEmpty() && content.charAt(0) == '\uFEFF') content = content.substring(1);
+        content = content.replace("\r\n", "\n").replace('\r', '\n');
+        int lead = 0;
+        while (lead < content.length() && (content.charAt(lead) == ' ' || content.charAt(lead) == '\t' || content.charAt(lead) == '\n')) lead++;
+        content = content.substring(lead);
+        if (content.startsWith("WEBVTT")) {
+            StringBuilder lifted = new StringBuilder(content.length() + 64);
+            String[] vls = content.split("\n", -1);
+            for (int vi = 0; vi < vls.length; vi++) {
+                String vl = vls[vi];
+                if (vl.contains("-->") && !vl.contains("line:")) vl = vl.replaceAll("\\s+$", "") + " line:80%";
+                lifted.append(vl);
+                if (vi < vls.length - 1) lifted.append("\n");
+            }
+            String out = lifted.toString();
+            if (!out.endsWith("\n")) out = out + "\n";
+            return out.length() > 7 ? out : null;
+        }
+        if (content.trim().isEmpty()) return null;
+        String[] lines = content.split("\n", -1);
+        List<String> cues = new ArrayList<>();
+        int i = 0;
+        Pattern timingRe = Pattern.compile("^(?:(\\d{1,3}):)?(\\d{1,2}):(\\d{1,2})[,.](\\d{1,3})\\s*-->\\s*(?:(\\d{1,3}):)?(\\d{1,2}):(\\d{1,2})[,.](\\d{1,3})(.*)$");
+        while (i < lines.length) {
+            while (i < lines.length && lines[i].trim().isEmpty()) i++;
+            if (i >= lines.length) break;
+            int start = i;
+            while (i < lines.length && !lines[i].trim().isEmpty()) i++;
+            int end = i;
+            int timing = -1;
+            for (int k = start; k < Math.min(end, start + 3); k++) {
+                if (lines[k].contains("-->")) { timing = k; break; }
+            }
+            if (timing < 0) continue;
+            Matcher m = timingRe.matcher(lines[timing].trim());
+            if (!m.matches()) continue;
+            try {
+                int h1 = m.group(1) == null ? 0 : Integer.parseInt(m.group(1));
+                int m1 = Integer.parseInt(m.group(2)), s1 = Integer.parseInt(m.group(3));
+                int h2 = m.group(5) == null ? 0 : Integer.parseInt(m.group(5));
+                int m2 = Integer.parseInt(m.group(6)), s2 = Integer.parseInt(m.group(7));
+                if (m1 > 59 || s1 > 59 || m2 > 59 || s2 > 59) continue;
+                String rest = m.group(9) == null ? "" : m.group(9).replaceAll("\\s+$", "");
+                if (!rest.contains("line:")) rest = " line:80%" + rest;
+                StringBuilder cue = new StringBuilder();
+                cue.append(String.format(Locale.ROOT, "%02d:%02d:%02d.%s --> %02d:%02d:%02d.%s",
+                        h1, m1, s1, subtitlePadMs(m.group(4)), h2, m2, s2, subtitlePadMs(m.group(8)))).append(rest);
+                for (int k = timing + 1; k < end; k++) cue.append("\n").append(lines[k]);
+                cues.add(cue.toString());
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        if (cues.isEmpty()) return null;
+        StringBuilder sb = new StringBuilder("WEBVTT\n\n");
+        for (int c = 0; c < cues.size(); c++) {
+            if (c > 0) sb.append("\n\n");
+            sb.append(cues.get(c));
+        }
+        sb.append("\n");
+        return sb.toString();
+    }
+
+    /** 3.5.60：按视频文件名匹配同目录字幕：同名 .srt/.vtt 或 同名前缀.语言.srt/.vtt；vtt 与完全同名优先 */
+    private static List<java.io.File> matchedSubtitles(java.io.File video) {
+        List<java.io.File> res = new ArrayList<>();
+        java.io.File parent = video.getParentFile();
+        if (parent == null) return res;
+        String base = stripExt(video.getName()).toLowerCase(Locale.ROOT);
+        java.io.File[] arr = parent.listFiles();
+        if (arr == null) return res;
+        for (java.io.File s : arr) {
+            if (!s.isFile() || s.getName().startsWith(".") || !isSubtitleFile(s.getName())) continue;
+            String stem = stripExt(s.getName()).toLowerCase(Locale.ROOT);
+            if (stem.equals(base) || stem.startsWith(base + ".")) res.add(s);
+        }
+        Collections.sort(res, new java.util.Comparator<java.io.File>() {
+            @Override public int compare(java.io.File a, java.io.File b) {
+                String sa = stripExt(a.getName()).toLowerCase(Locale.ROOT), sb = stripExt(b.getName()).toLowerCase(Locale.ROOT);
+                boolean ea = sa.equals(base), eb = sb.equals(base);
+                if (ea != eb) return ea ? -1 : 1;
+                boolean va = a.getName().toLowerCase(Locale.ROOT).endsWith(".vtt");
+                boolean vb = b.getName().toLowerCase(Locale.ROOT).endsWith(".vtt");
+                if (va != vb) return va ? -1 : 1;
+                return a.getName().compareToIgnoreCase(b.getName());
+            }
+        });
+        return res;
+    }
+
+    private static String subtitleLabel(String videoName, java.io.File sub, List<String> used) {
+        String base = stripExt(videoName).toLowerCase(Locale.ROOT);
+        String stem = stripExt(sub.getName());
+        String suffix = stem.length() > base.length() ? stem.substring(base.length() + 1) : "";
+        String label = suffix.isEmpty() ? "字幕" : "字幕 · " + suffix;
+        if (used.contains(label)) {
+            String n = sub.getName().toLowerCase(Locale.ROOT);
+            label = label + " (" + (n.endsWith(".vtt") ? "vtt" : "srt") + ")";
+        }
+        used.add(label);
+        return label;
+    }
+
     private static void handlePreview(OutputStream out, Host h, String method, String query) throws IOException {
         java.io.File root = shareRoot(h);
         if (root == null) {
@@ -4202,6 +4406,10 @@ public final class LanPortal {
         String prevHref = null, nextHref = null;
         if (curIdx > 0) prevHref = mediaPreviewUrl(parentRel.isEmpty() ? media.get(curIdx - 1).getName() : parentRel + "/" + media.get(curIdx - 1).getName(), true);
         if (curIdx >= 0 && curIdx + 1 < total) nextHref = mediaPreviewUrl(parentRel.isEmpty() ? media.get(curIdx + 1).getName() : parentRel + "/" + media.get(curIdx + 1).getName(), true);
+        List<java.io.File> subs = video ? matchedSubtitles(f) : new ArrayList<java.io.File>();
+        List<String> subLabels = new ArrayList<>();
+        List<String> subUsed = new ArrayList<>();
+        for (java.io.File sf : subs) subLabels.add(subtitleLabel(f.getName(), sf, subUsed));
         StringBuilder sb = new StringBuilder(4096);
         sb.append("<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">")
                 .append("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">")
@@ -4211,6 +4419,7 @@ public final class LanPortal {
                 .append(".card{background:#fff;border:1px solid #e3e8f2;border-radius:14px;padding:16px;margin-top:14px}")
                 .append(".muted{color:#657086;font-size:12.5px;line-height:1.6}h1{font-size:20px;margin:0 0 4px;word-break:break-all}")
                 .append(".pv{display:block;width:100%;max-height:70vh;margin:0 auto;border-radius:10px;background:#0f172a;border:1px solid #e3e8f2}")
+                .append("video::cue{background:rgba(0,0,0,.72);color:#fff;font-size:19px;font-weight:600}")
                 .append(".aud{display:block;width:100%;margin:4px 0;background:#f7f9fc;border:1px solid #e3e8f2;border-radius:10px;padding:8px;box-sizing:border-box}")
                 .append(".bar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:12px}")
                 .append(".btn{display:inline-block;background:#2456d6;color:#fff;border:0;border-radius:9px;padding:8px 14px;font-size:13.5px;cursor:pointer;font-family:inherit;line-height:1.4}")
@@ -4218,7 +4427,7 @@ public final class LanPortal {
                 .append(".btn.disabled{background:#e8ecf3;color:#98a2b3;border:1px solid #e8ecf3;pointer-events:none;cursor:default}")
                 .append(".chk{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:#344054;margin-left:auto;white-space:nowrap}")
                 .append("select{font:inherit;border:1px solid #cfd8e6;border-radius:8px;padding:6px 8px;background:#fff;color:#1b2330}")
-                .append(".tools{margin-top:10px}.tools .chk{margin-left:0}")
+                .append(".tools{margin-top:10px}.tools .chk{margin-left:0}.sep{width:1px;height:20px;background:#e3e8f2;display:inline-block}")
                 .append(".tip{display:none;align-items:center;gap:8px;flex-wrap:wrap;background:#eefbf3;border:1px solid #b7ebc9;color:#146c3a;border-radius:9px;padding:7px 10px;font-size:12.5px;margin-top:10px}")
                 .append(".tip.show{display:flex}.tip button{background:#fff;border:1px solid #9eddb5;color:#146c3a;border-radius:7px;padding:4px 9px;font-size:12px;cursor:pointer;font-family:inherit}")
                 .append(".hint{font-size:12px;color:#657086;line-height:1.6;margin-top:8px}")
@@ -4238,7 +4447,14 @@ public final class LanPortal {
                 .append("<div class=\"card\"><div class=\"muted\" style=\"margin-bottom:10px\">")
                 .append(esc(f.getName())).append(" · ").append(humanSize(f.length())).append(" · ").append(esc(mime)).append("</div>");
         if (video) {
-            sb.append("<video id=\"mediaPlayer\" class=\"pv\" controls preload=\"metadata\" playsinline data-rel=\"").append(attr(rel)).append("\" src=\"").append(attr(mediaUrl)).append("\"></video>");
+            sb.append("<video id=\"mediaPlayer\" class=\"pv\" controls preload=\"metadata\" playsinline data-rel=\"").append(attr(rel)).append("\" src=\"").append(attr(mediaUrl)).append("\">");
+            for (int i = 0; i < subs.size(); i++) {
+                java.io.File sf = subs.get(i);
+                String sRel = parentRel.isEmpty() ? sf.getName() : parentRel + "/" + sf.getName();
+                sb.append("<track kind=\"subtitles\" label=\"").append(attr(subLabels.get(i))).append("\" srclang=\"zh\" src=\"/files/subtitle?path=")
+                        .append(attr(urlEnc(sRel))).append("\"").append(i == 0 ? " default" : "").append(">");
+            }
+            sb.append("</video>");
         } else {
             sb.append("<audio id=\"mediaPlayer\" class=\"aud\" controls preload=\"metadata\" data-rel=\"").append(attr(rel)).append("\" src=\"").append(attr(mediaUrl)).append("\"></audio>");
         }
@@ -4253,9 +4469,25 @@ public final class LanPortal {
                 .append("<option value=\"0.5\">0.5×</option><option value=\"0.75\">0.75×</option><option value=\"1\" selected>1×</option>")
                 .append("<option value=\"1.25\">1.25×</option><option value=\"1.5\">1.5×</option><option value=\"2\">2×</option></select></label>")
                 .append("<label class=\"chk\"><input type=\"checkbox\" id=\"loopOne\"> 单个循环</label>")
-                .append("<button type=\"button\" class=\"btn ghost\" id=\"replayBtn\">从头播放</button></div>")
-                .append("<div class=\"tip\" id=\"resumeTip\"><span id=\"resumeText\"></span><button type=\"button\" id=\"startOverBtn\">从头播放</button></div>")
-                .append("<div class=\"hint\">浏览器内直接播放，支持拖动进度（HTTP Range 分段加载）；播完默认自动切到同目录下一个音视频，可取消勾选关闭；支持 0.5×–2× 倍速、按文件记忆播放进度并续播、单个循环与从头播放；切换与连播不经过第三方服务。</div></div>");
+                .append("<button type=\"button\" class=\"btn ghost\" id=\"replayBtn\">从头播放</button>");
+        if (!subs.isEmpty()) {
+            sb.append("<span class=\"sep\"></span><label>字幕 <select id=\"subSel\">");
+            for (int i = 0; i < subLabels.size(); i++) {
+                sb.append("<option value=\"").append(i).append("\">").append(esc(subLabels.get(i))).append("</option>");
+            }
+            sb.append("</select></label><label class=\"chk\"><input type=\"checkbox\" id=\"subOn\" checked> 显示字幕</label>");
+        }
+        sb.append("</div>")
+                .append("<div class=\"tip\" id=\"resumeTip\"><span id=\"resumeText\"></span><button type=\"button\" id=\"startOverBtn\">从头播放</button></div>");
+        if (!subs.isEmpty()) {
+            sb.append("<div class=\"hint\" id=\"subHint\">已匹配同目录字幕：");
+            for (int i = 0; i < subs.size(); i++) {
+                if (i > 0) sb.append("、");
+                sb.append(esc(subs.get(i).getName()));
+            }
+            sb.append("（.srt 自动转为 WebVTT；默认显示首条，可切换或取消勾选关闭）</div>");
+        }
+        sb.append("<div class=\"hint\">浏览器内直接播放，支持拖动进度（HTTP Range 分段加载）；播完默认自动切到同目录下一个音视频，可取消勾选关闭；支持 0.5×–2× 倍速、按文件记忆播放进度并续播、单个循环与从头播放；视频会自动匹配同目录同名 .srt / .vtt 字幕（SRT 在线转为 WebVTT，可切换或关闭字幕）；切换与连播不经过第三方服务。</div></div>");
         sb.append("<div class=\"card playlist\"><div class=\"pl-head\"><b>同目录播放列表</b><span class=\"muted\">共 ").append(total)
                 .append(" 个音视频 · 当前第 ").append(curIdx >= 0 ? (curIdx + 1) : 1).append(" / ").append(total >= 1 ? total : 1).append(" 个</span></div>");
         for (int i = from; i < to; i++) {
@@ -4281,12 +4513,15 @@ public final class LanPortal {
         sb.append("</div></div>")
                 .append("<script>(function(){var p=document.getElementById('mediaPlayer'),a=document.getElementById('autoNext'),n=document.getElementById('nextLink');")
                 .append("var rate=document.getElementById('playRate'),loop=document.getElementById('loopOne'),replay=document.getElementById('replayBtn'),tip=document.getElementById('resumeTip'),tipText=document.getElementById('resumeText'),over=document.getElementById('startOverBtn');")
+                .append("var subSel=document.getElementById('subSel'),subOn=document.getElementById('subOn');")
                 .append("if(!p)return;var K='agentos.play.autoNext',KR='agentos.play.rate',KL='agentos.play.loop';var rel=p.getAttribute('data-rel')||'';var KP='agentos.play.pos:'+encodeURIComponent(rel);")
                 .append("function get(k){try{return localStorage.getItem(k);}catch(e){return null;}}function set(k,v){try{localStorage.setItem(k,v);}catch(e){}}function del(k){try{localStorage.removeItem(k);}catch(e){}}")
                 .append("if(a){if(get(K)==='0')a.checked=false;a.addEventListener('change',function(){set(K,a.checked?'1':'0');});}")
                 .append("function applyRate(){var r=parseFloat(rate.value)||1;p.defaultPlaybackRate=r;p.playbackRate=r;}")
                 .append("if(rate){var sr=get(KR);if(sr){for(var i=0;i<rate.options.length;i++){if(rate.options[i].value===sr){rate.value=sr;break;}}}applyRate();rate.addEventListener('change',function(){applyRate();set(KR,rate.value);});}")
                 .append("if(loop){if(get(KL)==='1')loop.checked=true;p.loop=loop.checked;loop.addEventListener('change',function(){p.loop=loop.checked;set(KL,loop.checked?'1':'0');});}")
+                .append("function applySub(){var tt=p.textTracks;if(!tt||!subSel||!subOn)return;var want=subOn.checked?(parseInt(subSel.value,10)||0):-1;for(var i=0;i<tt.length;i++){tt[i].mode=(i===want)?'showing':'disabled';}}")
+                .append("if(subSel&&subOn){applySub();subOn.addEventListener('change',applySub);subSel.addEventListener('change',applySub);}")
                 .append("function fmt(t){t=Math.max(0,Math.floor(t||0));var m=Math.floor(t/60),s=t%60;return m+':'+(s<10?'0':'')+s;}")
                 .append("function savePos(){if(p.ended)return;var t=p.currentTime;if(t>0.5&&isFinite(p.duration)&&t<p.duration-0.5)set(KP,String(t));}")
                 .append("var lastSave=0;p.addEventListener('timeupdate',function(){var now=Date.now();if(now-lastSave>=1000){lastSave=now;savePos();}});p.addEventListener('pause',savePos);p.addEventListener('pagehide',savePos);")

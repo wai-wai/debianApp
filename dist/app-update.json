@@ -1,7 +1,7 @@
 {
-  "versionName": "3.5.59",
-  "versionCode": 351,
-  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.59",
-  "notes": "## 3.5.59 · 共享文件夹音视频播放器增强：倍速、续播、循环与从头播放\n\n- 新增 0.5× / 0.75× / 1× / 1.25× / 1.5× / 2× 六档倍速，选择后全局记忆，下次打开任意音视频自动恢复。\n- 按文件记忆播放进度：播放中每 1 秒及暂停/离开时保存，重新打开自动定位并显示「已从上次播放位置 m:ss 继续」提示条与「从头播放」按钮；播完自动清除。\n- 新增「单个循环」开关（本地记忆）与「从头播放」按钮；单个循环开启时播完自动重播不跳转，关闭后保持同目录自动连播。\n- 五号机 3.5.59/351 真机验证通过；24 项接口/脚本断言与 Edge 真实浏览器倍速、续播、循环、自动跳转验证全过，媒体均 206 分段加载。\n- APK 分三卷（apk.part0 + apk.part1 + apk.part2，合并即可），sha256 见 apk-manifest.json。versionCode 351。",
-  "publishedAt": "2026-12-22 11:17:29"
+  "versionName": "3.5.60",
+  "versionCode": 352,
+  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.60",
+  "notes": "## 3.5.60 · 共享文件夹视频同目录字幕自动匹配、SRT 转 WebVTT 与在线切换\n\n- 视频预览页自动匹配同目录字幕：`视频名.srt` / `视频名.vtt` 以及 `视频名.语言.srt/vtt`，完全同名与 VTT 优先，默认开启首条。\n- 新增只读 `/files/subtitle` 字幕接口：SRT 在线转换为 WebVTT，兼容 UTF-8 / UTF-16 BOM / GBK 编码，保留 align 等设置并默认加 `line:80%` 避开控制条；VTT 原样保留。\n- 视频播放页工具行新增「字幕」下拉与「显示字幕」开关，可切换多语言字幕或关闭；`video::cue` 黑底白字加粗提升可读性；音频不匹配字幕，字幕文件不进入播放列表。\n- 五号机 3.5.60/352 真机验证通过；49 项接口/HTML/脚本断言与 Edge 真实浏览器双轨加载、中文字幕显示、关闭、重开切换英文字幕验证全过。\n- APK 分三卷（apk.part0 + apk.part1 + apk.part2，合并即可），sha256 见 apk-manifest.json。versionCode 352。",
+  "publishedAt": "2026-12-22 11:55:07"
 }
