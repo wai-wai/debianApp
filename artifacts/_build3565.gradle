@@ -1,0 +1,4 @@
+allprojects {
+    layout.buildDirectory.set(new File("D:/work/virtual/build-3565/" + project.name))
+}
+
