@@ -7560,6 +7560,8 @@ rootfs.tar.gz 148MB 超 Gitee 单附件 100MB 上限，改「分卷 + manifest�
 4. **3.5.59-D 五号机真机与接口/脚本验证**：五号机 `2020ba9a`（vivo V1921A Android 10，IP 192.168.0.5）安装 3.5.59 / 351，`/api/status` 返回 `vivo V1921A · Debian 环境 3.5.59 (351)`、`httpsAvailable=true`。`_test59.py` 24 项断言全过：视频/音频页均含 `data-rel`、六档倍速选项、`loopOne`/`replayBtn`/`resumeTip`/`startOverBtn`、提示文案与脚本关键逻辑（进度键按 `data-rel` 生成、保存门槛、续播门槛、`ended` 清进度与循环/连播判断）；提取内联脚本经 `node --check` 语法通过；HTTP 8086 页面一致、`HEAD` 200 空正文、Range 仍返回 206；目录页页脚含倍速/续播/循环说明；清理测试目录后根目录恢复 3 项基线、回收站为空。
 5. **3.5.59-E Edge 真实浏览器验证**：无头 Edge 经 CDP 打开真机 `演示59/01-第一集.mp4`：初始 `readyState=4`、`duration=3.033333`、1× 且未开启循环；切换 1.5× 后 `playbackRate=1.5`、`defaultPlaybackRate=1.5`、`localStorage=1.5`；播放并暂停后进度保存为 `1.4287`；刷新页面自动定位 `currentTime=1.4287`、倍速恢复 1.5×、提示条显示「已从上次播放位置 0:01 继续」；点击「从头播放」回到 0.23 秒、提示条隐藏、进度键清除；开启单个循环后从结尾附近播放仍停留 01 并从头继续（`ended=false`、`t=0.78`）；关闭循环并保持自动连播，播完后自动跳到 `02-第二集.mp4&autoplay=1`，新页 `readyState=4`、`paused=false`、倍速保持 1.5×、当前第 2 / 3 个、01 的进度键已清除；网络事件确认三段媒体均 206 `video/mp4`。
 
+6. **发版**：Gitee Release `v3.5.59` 上传 `apk-manifest.json` / `apk.part0` / `apk.part1` / `apk.part2`，上传前删除旧版 v3.5.57 的 4 个 APK 附件，仓库保留最近两版 APK（v3.5.58 / v3.5.59）；匿名下载 4 个附件校验大小与 sha256 一致，v3.5.57 part0 已 404；`dist/app-update.json` 更新为 3.5.59 / 351；`artifacts/_split.py` 指向 `build-3559` / `apk-parts-3.5.59` / 3.5.59 / 351；路线图第 29 项标记已完成。
+
 **版本**：`versionCode 351` / `3.5.59`，APK 191,042,118 B（sha256 `1d6d9f31f742a99df0fc35468d0724485ef00149012cddcc116fecb1ba984132`，五号机已装最终版 + 分卷上传的同一份；其余手机晚上统一回归）。
 
 ![3.5.59 视频预览页播放器增强：倍速下拉选中 1.5×，「单个循环」与「从头播放」按钮，下方同目录播放列表与自动连播复选框](artifacts/3.5.59/media-player-tools.png)

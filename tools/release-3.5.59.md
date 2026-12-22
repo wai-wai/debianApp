@@ -1,0 +1,22 @@
+# 3.5.59 共享文件夹音视频播放器增强：倍速、续播、循环与从头播放 · 发版记录
+
+- **版本**：`versionCode 351` / `3.5.59`
+- **APK**：`build-3559\app\outputs\apk\debug\app-debug.apk`
+  - 大小：191,042,118 B
+  - sha256：`1d6d9f31f742a99df0fc35468d0724485ef00149012cddcc116fecb1ba984132`
+- **分卷**：`artifacts/apk-parts-3.5.59/`
+  - `apk-manifest.json`：662 B，sha256 `cf83b7a8b27928f9a931e78e88b001afcc223b68b65878f470830753fa818be0`
+  - `apk.part0`：83,886,080 B，sha256 `6daf61f90262b376e4d7f572b6ee81df060a593a54173c57e0ce52950c7fda02`
+  - `apk.part1`：83,886,080 B，sha256 `f69d0003b161e748e3ab9fa4eb4e9893728aaa955c9b5c651d6a608fa4fc67ac`
+  - `apk.part2`：23,269,958 B，sha256 `13852bdaab21c00d717f45fb8047a61799470ab29d5f8c44c1d658aaa1198e98`
+- **构建**：`JAVA_HOME=D:\android\jdk17`、`ANDROID_HOME=D:\android\sdk`，`.\gradlew.bat clean assembleDebug -I artifacts\_build3559.gradle --offline --console=plain`，`BUILD SUCCESSFUL in 27s`。
+- **五号机真机验证**：`2020ba9a`（vivo V1921A Android 10，IP 192.168.0.5）安装成功（lastUpdateTime 2026-12-22 10:42:00 → 2026-12-22 11:13:53），桌面图标启动后 `/api/status` 返回 `vivo V1921A · Debian 环境 3.5.59 (351)`、`httpsAvailable=true`。
+- **端到端验证（24 项全过）**：`_test59.py` 经 HTTPS 8446 / HTTP 8086 验证：视频与音频预览页均带 `data-rel`；六档倍速 `0.5/0.75/1/1.25/1.5/2` 选项齐全且 1× 默认选中；`loopOne`、`replayBtn`、`resumeTip`、`startOverBtn` 与「已从上次播放位置」提示文案存在；脚本包含按 `data-rel` 生成进度键、1 秒节流保存、保存门槛 `t>0.5 && t<duration-0.5`、续播门槛 `saved>=1 && saved<duration-0.8`、`ended` 清进度与循环/连播判断；提取内联脚本 `node --check` 通过；HTTP 8086 页面一致、`HEAD` 返回 200 空正文、Range 仍返回 206；目录页页脚含倍速/续播/循环说明；清理测试目录后根目录恢复 3 项基线（`电脑文件`、`配置示例`、`测试文件 3.5.28.txt`）、回收站为空。
+- **Edge 真实浏览器验证**：无头 Edge（`--autoplay-policy=no-user-gesture-required`）经 CDP 打开真机 `演示59/01-第一集.mp4`：初始 `readyState=4`、`duration=3.033333`、`playbackRate=1`、未开启循环；切换 `1.5×` 后 `playbackRate=1.5`、`defaultPlaybackRate=1.5`、`localStorage['agentos.play.rate']='1.5'`；播放并暂停后进度保存为 `1.4287`；刷新后 `readyState=4`、`currentTime=1.4287`、倍速保持 1.5×、提示条 `class="tip show"` 且文案「已从上次播放位置 0:01 继续」；点击「从头播放」回到 `0.2332s`、提示条隐藏、进度键清除；开启单个循环后从结尾附近播放仍停留 01 并从头继续（`ended=false`、`t=0.7805`、`localStorage['agentos.play.loop']='1'`）；关闭循环并保持自动连播，播完自动跳到 `02-第二集.mp4&autoplay=1`，新页 `readyState=4`、`paused=false`、倍速保持 1.5×、当前第 2 / 3 个、`02` 项高亮、01 的进度键已清除、循环/连播状态为 `0`/`1`；网络事件确认 01、01（刷新）、02 三个页面媒体均返回 `206`、`video/mp4`、`Content-Range: bytes 0-154003/154004`。
+- **截图**：`artifacts/3.5.59/media-player-tools.png`（1000x1141，1.5× 倍速、单个循环、从头播放按钮与同目录播放列表）、`artifacts/3.5.59/media-resume-tip.png`（1000x1193，刷新后续播提示条「已从上次播放位置 0:01 继续」与 1.5×）。
+- **Gitee Release**：`v3.5.59`，标题「v3.5.59 共享文件夹音视频播放器增强：倍速、续播、循环与从头播放」，tag `v3.5.59`（提交 `d5021d8`）。创建接口返回 HTTP 200 JSON「创建发行版成功」。
+  - 附件：`apk-manifest.json`（`4279050`）、`apk.part0`（`4279061`）、`apk.part1`（`4279062`）、`apk.part2`（`4279070`）。
+  - 上传前删除旧版 v3.5.57 的 4 个 APK 附件（`4277692`/`4277699`/`4277705`/`4277706`，均返回 `{"error":0,"msg":"删除附件成功"}`），仓库保留最近两版 APK（v3.5.58 / v3.5.59）。
+  - 匿名下载 4 个附件经 Gitee 302 跳转后均 HTTP 200，大小与 sha256 与本地一致；v3.5.57 part0 匿名下载已 404，保留的 v3.5.58 manifest 与 part0 匿名下载 200。
+- **文档回填**：README 顶部 P175 + 末尾 3.5.59 小节与两张截图；`tools/roadmap-remaining.md` 第 29 项已完成；`dist/app-update.json` 更新为 3.5.59 / 351（publishedAt `2026-12-22 11:17:29`）；`artifacts/_split.py` 指向 `build-3559` / `apk-parts-3.5.59` / 3.5.59 / 351；`tools/plan-3.5.59-media-player-tools.md` 已提交。
+- **设备说明**：本轮仅五号机安装验证，其余在线手机按约定晚上统一回归；frp 调研规划按用户要求暂不执行；荣耀6/Android 6/armv7 不记录、不推进。
