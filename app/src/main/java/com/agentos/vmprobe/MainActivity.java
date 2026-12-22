@@ -12898,6 +12898,10 @@ public class MainActivity extends Activity {
             case "ittools": return Icons.WRENCH;
             case "privatebin": return Icons.FILE;
             case "phpsysinfo": return Icons.GAUGE;
+            case "dokuwiki": return Icons.FILE;
+            case "glance": return Icons.GRID;
+            case "picoshare": return Icons.SAVE;
+            case "librespeed": return Icons.GAUGE;
             default: return Icons.PLUG;
         }
     }
@@ -16496,7 +16500,7 @@ public class MainActivity extends Activity {
             Thread.sleep(500);
             txt = readTextFile(lf);
             if (txt.contains("__TPL_DONE__")) break;
-            if (!logSeen && lf.exists() && lf.length() > 0) logSeen = true;
+            if (!logSeen && lf.exists()) logSeen = true;
             if (!logSeen && System.currentTimeMillis() - t0 > 60_000) {
                 return "after 日志 60 秒都没建立——after 脚本在 sh 解析阶段就没跑起来"
                         + "（多半是脚本里混了 dash 不认的写法，比如 /* */ 注释），整段被拒绝执行。"
@@ -19724,6 +19728,8 @@ public class MainActivity extends Activity {
             case "readeck": return "/opt/readeck/.admin-pwd";
             case "restic": return "/opt/restic/.admin-pwd";
             case "gatus": return "/opt/gatus/.admin-pwd";
+            case "dokuwiki": return "/opt/dokuwiki/.admin-pwd";
+            case "picoshare": return "/opt/picoshare/.admin-pwd";
             default: return "";
         }
     }
@@ -19762,6 +19768,8 @@ public class MainActivity extends Activity {
         if (dir.contains("readeck")) return "readeck";
         if (dir.contains("restic")) return "restic";
         if (dir.contains("gatus")) return "gatus";
+        if (dir.contains("dokuwiki")) return "dokuwiki";
+        if (dir.contains("picoshare")) return "picoshare";
         return "";
     }
 
@@ -19788,6 +19796,8 @@ public class MainActivity extends Activity {
             case "readeck": return "Readeck 稍后读";
             case "restic": return "restic 备份仓库";
             case "gatus": return "Gatus 健康监控";
+            case "dokuwiki": return "DokuWiki 知识库";
+            case "picoshare": return "PicoShare 快传文件";
             default: return key;
         }
     }
@@ -20407,6 +20417,12 @@ public class MainActivity extends Activity {
             case "readeck": title = "Readeck 稍后读"; note = "网页登录账号密码（HTTP/HTTPS 入口共用）"; break;
             case "restic": title = "restic 备份仓库"; note = "REST Server Basic 认证账号密码（备份客户端仓库地址 rest:http://<本机IP>:8096/）"; break;
             case "gatus": title = "Gatus 健康监控"; note = "状态页 Basic 认证账号密码（HTTP/HTTPS 入口共用）"; break;
+            case "dokuwiki": title = "DokuWiki 知识库"; note = "管理员登录账号密码（HTTP/HTTPS 入口共用；访客只读，登录后可编辑）"; break;
+            case "picoshare":
+                title = "PicoShare 快传文件";
+                note = "管理页登录口令（HTTP/HTTPS 入口共用；分享下载链接免登录）";
+                acct = "管理口令  ";
+                break;
             default: return null;
         }
         final String pwd = authPwdOf(key);
@@ -20415,7 +20431,10 @@ public class MainActivity extends Activity {
         String tlsTip = "";
         if (tlsP > 0 && caddyTlsOn()
                 && readTextFile(fileInRootfs("/opt/caddy/Caddyfile")).contains(":" + tlsP + " {")) {
-            tlsTip = "\nHTTPS 加密入口 :" + tlsP + " 已启用（外层 Basic Auth，账号密码同上）";
+            boolean ownLogin = "dokuwiki".equals(key) || "picoshare".equals(key);
+            tlsTip = ownLogin
+                    ? "\nHTTPS 加密入口 :" + tlsP + " 已启用（外层 Basic Auth 用统一门户管理员账号，进入后再用上面的账号密码）"
+                    : "\nHTTPS 加密入口 :" + tlsP + " 已启用（外层 Basic Auth，账号密码同上）";
         }
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -20431,7 +20450,7 @@ public class MainActivity extends Activity {
         tv.setTextColor(TEXT);
         tv.setLineSpacing(dp(2), 1f);
         box.addView(tv);
-        final String acctCopy = acct.startsWith("管理令牌") ? pwd
+        final String acctCopy = (acct.startsWith("管理令牌") || acct.startsWith("管理口令")) ? pwd
                 : ("shiori".equals(key) ? ("shiori\n" + pwd) : ("admin\n" + pwd));
         TextView cp = ghostBtn("复制账号密码", ACCENT, v -> {
             copyText("账号密码", acctCopy);
@@ -21725,6 +21744,8 @@ public class MainActivity extends Activity {
             case "readeck": return 8465;
             case "restic": return 8466;
             case "gatus": return 8467;
+            case "dokuwiki": return 8468;
+            case "picoshare": return 8469;
             default: return -1;
         }
     }
@@ -21751,7 +21772,8 @@ public class MainActivity extends Activity {
             String line = tp + " " + up + ("qbittorrent".equals(key) ? " 127.0.0.1:" + up
                     : (("syncthing".equals(key) || "ntfy".equals(key) || "radicale".equals(key) || "restic".equals(key) || "gatus".equals(key))
                         ? " auth:" + Integer.toHexString(String.valueOf(authSecretOf(key)).hashCode())
-                        : (("vaultwarden".equals(key) || "shiori".equals(key) || "readeck".equals(key)) ? " strip" : "")));
+                        : (("vaultwarden".equals(key) || "shiori".equals(key) || "readeck".equals(key)
+                            || "dokuwiki".equals(key) || "picoshare".equals(key)) ? " strip" : "")));
             if (seen.add(String.valueOf(tp))) sb.append(line).append('\n');
         }
         return sb.toString();

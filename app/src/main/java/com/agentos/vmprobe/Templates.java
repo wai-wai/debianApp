@@ -138,6 +138,10 @@ final class Templates {
                 case "ittools": return 4;
                 case "privatebin": return 1;
                 case "phpsysinfo": return 2;
+                case "dokuwiki": return 6;
+                case "glance": return 6;
+                case "picoshare": return 8;
+                case "librespeed": return 22;
                 default: return 0;
             }
         }
@@ -998,6 +1002,7 @@ final class Templates {
             case "filebrowser":
             case "syncthing":
             case "dufs":
+            case "picoshare":
                 return "文件同步";
             case "maccms":
             case "aria2":
@@ -1021,10 +1026,13 @@ final class Templates {
             case "gotify":
             case "ntfy":
             case "privatebin":
+            case "dokuwiki":
                 return "备忘提醒";
             case "restic":
             case "gatus":
             case "phpsysinfo":
+            case "glance":
+            case "librespeed":
                 return "监控运维";
             default:
                 return "其他";
@@ -1043,6 +1051,9 @@ final class Templates {
             case "ittools":
             case "privatebin":
             case "phpsysinfo":
+            case "dokuwiki":
+            case "glance":
+            case "picoshare":
                 return true;
             default:
                 return false;
@@ -2059,6 +2070,186 @@ final class Templates {
                 startCmd("/opt/phpsysinfo",
                         "php -S 0.0.0.0:8101 -t /opt/phpsysinfo", "8101"),
                 "",
+                ""));
+
+        /* 3.5.87：第二批「审核后补的省事服务」——知识库、导航首页、临时快传、局域网测速 */
+        out.add(new Tpl(
+                "dokuwiki",
+                "DokuWiki 知识库",
+                "8103",
+                "/opt/dokuwiki",
+                "纯文件版团队百科：不用数据库，页面以文本文件保存，手机和电脑浏览器都能编辑、搜索、上传附件；"
+                        + "装完自动建好管理员 admin 和随机强密码（详情页可看可复制），访客只读、登录后可写",
+                preferGitee("dokuwiki-2026-07-14d.zip",
+                        "https://github.com/dokuwiki/dokuwiki/releases/download/release-2026-07-14d/dokuwiki-2026-07-14d.zip"),
+                "/opt/dokuwiki/dokuwiki.zip",
+                "mkdir -p /opt/dokuwiki && cd /opt/dokuwiki"
+                        + " && unzip -qo dokuwiki.zip"
+                        + " && cp -a dokuwiki-2026-07-14d/. ."
+                        + " && rm -rf dokuwiki-2026-07-14d"
+                        + " && mkdir -p data conf"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd"
+                        + " && if [ ! -s conf/local.php ]; then"
+                        + " printf '%s\\n'"
+                        + " '<?php'"
+                        + " '$conf[\"title\"] = \"AgentOS 知识库\";'"
+                        + " '$conf[\"lang\"] = \"zh\";'"
+                        + " '$conf[\"license\"] = \"none\";'"
+                        + " '$conf[\"useacl\"] = 1;'"
+                        + " '$conf[\"superuser\"] = \"@admin\";'"
+                        + " '$conf[\"disableactions\"] = \"register\";'"
+                        + " > conf/local.php"
+                        + " && P=$(cat .admin-pwd)"
+                        + " && export DW_PWD=\"$P\""
+                        + " && H=$(php -r 'echo password_hash(getenv(\"DW_PWD\"), PASSWORD_BCRYPT);')"
+                        + " && unset DW_PWD"
+                        + " && printf '%s\\n'"
+                        + " '# users.auth.php'"
+                        + " '# <?php exit()?>'"
+                        + " '# Format: login:passwordhash:Real Name:email:groups'"
+                        + " \"admin:$H:管理员:admin@local:admin,user\""
+                        + " > conf/users.auth.php"
+                        + " && printf '%s\\n'"
+                        + " '# acl.auth.php'"
+                        + " '# <?php exit()?>'"
+                        + " '*               @ALL          1'"
+                        + " '*               @user         8'"
+                        + " > conf/acl.auth.php"
+                        + " && printf '%s\\n' '<?php' '// AgentOS template init' > conf/plugins.local.php"
+                        + " ; fi"
+                        + " && php -l conf/local.php"
+                        + " && test -s conf/users.auth.php"
+                        + " && test -s conf/acl.auth.php"
+                        + " && test -s inc/init.php"
+                        + " && echo DOKUWIKI-OK",
+                "unzip php8.2-cli php8.2-xml php8.2-mbstring php8.2-gd",
+                startCmd("/opt/dokuwiki",
+                        "php -S 0.0.0.0:8103 -t /opt/dokuwiki", "8103"),
+                "/opt/dokuwiki/conf/local.php",
+                ""));
+
+        out.add(new Tpl(
+                "glance",
+                "Glance 导航面板",
+                "8104",
+                "/opt/glance",
+                "单文件自建导航首页：一屏聚合时钟、日历和常用服务书签，手机/电脑打开都是清爽卡片；"
+                        + "装完已把内网服务台、统一门户和常用工具入口排好，改 /opt/glance/glance.yml 就能加链接",
+                preferGitee("glance-linux-arm64.tar.gz",
+                        "https://github.com/glanceapp/glance/releases/download/v0.8.8/glance-linux-arm64.tar.gz"),
+                "/opt/glance/glance-linux-arm64.tar.gz",
+                "cd /opt/glance"
+                        + " && tar xzf glance-linux-arm64.tar.gz"
+                        + " && chmod +x glance"
+                        + " && if [ ! -s glance.yml ]; then"
+                        + " printf '%s\\n'"
+                        + " 'server:'"
+                        + " '  port: 8104'"
+                        + " 'pages:'"
+                        + " '  - name: 首页'"
+                        + " '    columns:'"
+                        + " '      - size: small'"
+                        + " '        widgets:'"
+                        + " '          - type: clock'"
+                        + " '            hour-format: 24h'"
+                        + " '          - type: calendar'"
+                        + " '            first-day-of-week: monday'"
+                        + " '      - size: full'"
+                        + " '        widgets:'"
+                        + " '          - type: bookmarks'"
+                        + " '            groups:'"
+                        + " '              - title: 本机服务入口'"
+                        + " '                links:'"
+                        + " '                  - title: 内网服务台'"
+                        + " '                    url: http://__LAN_IP__:8086/'"
+                        + " '                  - title: 统一 HTTPS 门户'"
+                        + " '                    url: https://__LAN_IP__:8448/'"
+                        + " '                  - title: IT-Tools 工具箱'"
+                        + " '                    url: http://__LAN_IP__:8100/'"
+                        + " '                  - title: Memos 笔记'"
+                        + " '                    url: http://__LAN_IP__:5230/'"
+                        + " > glance.yml; fi"
+                        + " && printf '%s\\n'"
+                        + " '#!/bin/sh'"
+                        + " 'export PATH=" + SVC_PATH + "'"
+                        + " 'cd /opt/glance'"
+                        + " 'exec ./glance --config /opt/glance/glance.yml'"
+                        + " > serve.sh"
+                        + " && chmod +x serve.sh"
+                        + " && sh -n serve.sh"
+                        + " && test -x ./glance"
+                        + " && echo GLANCE-OK",
+                "",
+                startCmd("/opt/glance", "./serve.sh", "8104"),
+                "/opt/glance/glance.yml",
+                ""));
+
+        out.add(new Tpl(
+                "picoshare",
+                "PicoShare 快传文件",
+                "8105",
+                "/opt/picoshare",
+                "极简文件分享：把文件拖进网页就生成直链和二维码，对方免登录下载，不限制大小和类型；"
+                        + "适合手机与电脑互传大文件、临时发给同事；管理页口令装完随机生成（详情页可看可复制）",
+                preferGitee("picoshare-v1.5.5-linux-arm64.tar.gz",
+                        "https://github.com/mtlynch/picoshare/releases/download/v1.5.5/picoshare-v1.5.5-linux-arm64.tar.gz"),
+                "/opt/picoshare/picoshare.tar.gz",
+                "cd /opt/picoshare"
+                        + " && tar xzf picoshare.tar.gz"
+                        + " && chmod +x picoshare"
+                        + " && mkdir -p data"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd"
+                        + " && printf '%s\\n'"
+                        + " '#!/bin/sh'"
+                        + " 'export PATH=" + SVC_PATH + "'"
+                        + " 'cd /opt/picoshare'"
+                        + " 'export PORT=8105'"
+                        + " 'export PS_SHARED_SECRET_FILE=/opt/picoshare/.admin-pwd'"
+                        + " 'exec ./picoshare -db /opt/picoshare/data/store.db'"
+                        + " > serve.sh"
+                        + " && chmod +x serve.sh"
+                        + " && sh -n serve.sh"
+                        + " && test -x ./picoshare"
+                        + " && echo PICOSHARE-OK",
+                "",
+                startCmd("/opt/picoshare", "./serve.sh", "8105"),
+                "/opt/picoshare/serve.sh",
+                ""));
+
+        out.add(new Tpl(
+                "librespeed",
+                "LibreSpeed 局域网测速",
+                "8106",
+                "/opt/librespeed",
+                "自建网页测速：手机或电脑访问后直接测本机 WiFi 到服务器之间的下载/上传/延迟，"
+                        + "排查是宽带慢还是手机旁边信号差很直观；不保存结果、不依赖外部测速网站",
+                preferGitee("librespeed-6.3.3.zip",
+                        "https://github.com/librespeed/speedtest/archive/refs/tags/v6.3.3.zip"),
+                "/opt/librespeed/librespeed.zip",
+                "mkdir -p /opt/librespeed && cd /opt/librespeed"
+                        + " && unzip -qo librespeed.zip"
+                        + " && cp -a speedtest-6.3.3/. ."
+                        + " && rm -rf speedtest-6.3.3 .github charts docker examples .logo"
+                        + " && mkdir -p results backend"
+                        + " && test -s index.html"
+                        + " && test -s speedtest_worker.js"
+                        + " && test -s backend/garbage.php"
+                        + " && test -s backend/empty.php"
+                        + " && printf '%s\\n'"
+                        + " '#!/bin/sh'"
+                        + " 'export PATH=" + SVC_PATH + "'"
+                        + " 'cd /opt/librespeed'"
+                        + " 'export PHP_CLI_SERVER_WORKERS=8'"
+                        + " 'exec php -S 0.0.0.0:8106 -t /opt/librespeed'"
+                        + " > serve.sh"
+                        + " && chmod +x serve.sh"
+                        + " && sh -n serve.sh"
+                        + " && echo LIBRESPEED-OK",
+                "unzip php8.2-cli php8.2-gd",
+                startCmd("/opt/librespeed", "./serve.sh", "8106"),
+                "/opt/librespeed/serve.sh",
                 ""));
 
         return out;
