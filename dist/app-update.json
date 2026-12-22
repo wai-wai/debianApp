@@ -1,7 +1,7 @@
 {
-  "versionName": "3.5.55",
-  "versionCode": 347,
-  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.55",
-  "notes": "## 3.5.55 · 共享文件夹大文件分片上传\n\n- 共享文件夹目录页上传卡片新增「分片上传大文件」：单文件最大 1 GB，按每片 4 MB 逐片上传，页面显示进度条、百分比与当前分片序号；网络异常自动取消旧会话并从头重试（最多 2 次）。\n- 新增 `POST /files/upload-chunk` 分片接口：严格校验偏移量、会话参数一致性、分片总数（最多 512）与总大小，累计超过声明大小或末片大小不符会立即取消并清理临时分片；重名文件按 `-1`、`-2` 自动编号，不覆盖原文件；`POST /files/upload-abort` 可幂等取消上传。\n- 临时分片保存在隐藏目录 `.agentos-uploads`：不出现在目录列表与目标目录下拉中，也不能通过浏览、下载、删除或压缩包预览接口访问；超过 24 小时的陈旧临时文件自动清理。\n- 五号机 3.5.55/347 真机验证通过，HTTPS/HTTP 端到端 72 项断言全部通过。\n- APK 分三卷（apk.part0 + apk.part1 + apk.part2，合并即可），sha256 见 apk-manifest.json。versionCode 347。",
-  "publishedAt": "2026-12-22 09:40:00"
+  "versionName": "3.5.56",
+  "versionCode": 348,
+  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.56",
+  "notes": "## 3.5.56 · 共享文件夹分片上传断点续传与暂停/继续\n\n- 分片上传新增灰色「暂停 / 继续上传」按钮：暂停时等待当前分片完成后保留服务端已传分片，进度区显示「已暂停 · 已上传 N%（x / y）」；点击「继续上传」从下一片继续，不再从头重传。\n- 新增只读 `GET /files/upload-status?upload=<标识>` 查询服务端已接收字节数、总大小、总片数与文件名；网络异常、超时或响应丢失时自动查询服务端断点，跳过服务端已保存的分片并从下一片续传，最多自动重试 3 次。\n- 仅当服务端会话不存在、为空或异常时才换新标识从头开始；原 400/403/404/411/413 错误仍直接显示中文原因。\n- 五号机 3.5.56/348 真机验证通过；接口/脚本 28 项断言、Node 前端仿真（暂停/继续 + 模拟响应丢失断点续传）与 Edge 真实浏览器端到端全部通过。\n- APK 分三卷（apk.part0 + apk.part1 + apk.part2，合并即可），sha256 见 apk-manifest.json。versionCode 348。",
+  "publishedAt": "2026-12-22 10:20:00"
 }

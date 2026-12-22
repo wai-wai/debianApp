@@ -546,6 +546,10 @@ public final class LanPortal {
                 handleTrashEmpty(in, out, h, hd);
                 return;
             }
+            if ("GET".equals(method) && "/files/upload-status".equals(path)) {
+                handleUploadStatus(out, h, query);
+                return;
+            }
             if (("GET".equals(method) || "HEAD".equals(method))
                     && ("/files".equals(path) || path.startsWith("/files/"))) {
                 handleFiles(out, h, method, path, query);
@@ -3034,7 +3038,7 @@ public final class LanPortal {
                 .append("<span id=\"pickInfo\" class=\"muted\">可一次选多个文件 · 单文件上限 32 MB · 整批上限 64 MB · 保存在 ").append(esc(where)).append("</span></form>")
                 .append("<div class=\"chunkup\"><form id=\"chunkForm\" onsubmit=\"return submitChunked(event)\" style=\"display:flex;gap:10px;flex-wrap:wrap;align-items:center\">")
                 .append("<input type=\"hidden\" id=\"chunkDir\" value=\"").append(attr(cleanRel)).append("\">")
-                .append("<input type=\"file\" id=\"chunkFile\" aria-label=\"选择大文件\" required> <button class=\"zip\" id=\"chunkBtn\" type=\"submit\">分片上传大文件</button>")
+                .append("<input type=\"file\" id=\"chunkFile\" aria-label=\"选择大文件\" required> <button class=\"zip\" id=\"chunkBtn\" type=\"submit\">分片上传大文件</button> <button class=\"zip\" id=\"chunkPause\" type=\"button\" disabled style=\"background:#64748b\">暂停</button>")
                 .append("<span class=\"muted\">单文件最大 1 GB · 每片 4 MB · 逐片上传并显示进度 · 保存在 ").append(esc(where)).append("</span></form>")
                 .append("<div id=\"chunkProgWrap\" style=\"display:none;margin-top:8px\"><div class=\"chunkbar\"><div id=\"chunkBar\"></div></div><div id=\"chunkMsg\" class=\"muted\" style=\"margin-top:6px\"></div></div></div></div>");
         sb.append("<div class=\"card\"><div class=\"muted\" style=\"margin-bottom:8px\">当前目录：").append(esc(where)).append("</div>");
@@ -3220,13 +3224,17 @@ public final class LanPortal {
                 .append("function submitZip(){var a=document.querySelectorAll('input[name=ck]:checked');if(!a.length){alert('请先勾选要打包下载的文件或文件夹');return false;}var vals=[];for(var i=0;i<a.length;i++)vals.push(a[i].value);document.getElementById('zipItems').value=vals.join('\\n');var b=document.getElementById('zipBtn');if(b){b.disabled=true;b.textContent='正在打包…';setTimeout(function(){b.disabled=false;b.textContent='打包下载选中项（ZIP）';},3000);}return true;}")
                 .append("function submitBatchDelete(){var a=document.querySelectorAll('input[name=ck]:checked');if(!a.length){alert('请先勾选要移入回收站的文件或文件夹');return false;}if(!confirm('确定将选中的 '+a.length+' 项移入回收站？文件夹会连同里面内容一起移入，可恢复。'))return false;var vals=[];for(var i=0;i<a.length;i++)vals.push(a[i].value);document.getElementById('delItems').value=vals.join('\\n');var b=document.getElementById('delBtn');if(b){b.disabled=true;b.textContent='正在移入回收站…';setTimeout(function(){b.disabled=false;b.textContent='批量移入回收站';},3000);}return true;}")
                 .append("function submitTransfer(e){var a=document.querySelectorAll('input[name=ck]:checked');if(!a.length){alert('请先勾选要移动或复制的文件或文件夹');return false;}var s=document.getElementById('moveDest');if(!s||!s.value){alert('请选择目标目录');return false;}var isCopy=e&&e.submitter&&e.submitter.id==='copyBtn';var verb=isCopy?'复制':'移动';var vals=[];for(var i=0;i<a.length;i++)vals.push(a[i].value);if(!confirm('确定将选中的 '+a.length+' 项'+verb+'到「'+s.options[s.selectedIndex].text+'」？'))return false;document.getElementById('moveItems').value=vals.join('\\n');var b=e&&e.submitter?e.submitter:document.getElementById('moveBtn');if(b){var orig=b.textContent;b.disabled=true;b.textContent=isCopy?'正在复制…':'正在移动…';setTimeout(function(){b.disabled=false;b.textContent=orig;},3000);}return true;}function submitRenameBatch(){var a=document.querySelectorAll('input[name=ck]:checked');if(!a.length){alert('请先勾选要重命名的文件或文件夹');return false;}var p=document.getElementById('renamePrefix');var s=document.getElementById('renameSuffix');var pv=p?p.value.trim():'';var sv=s?s.value.trim():'';if(!pv&&!sv){alert('请填写要添加的前缀或后缀');return false;}var vals=[];for(var i=0;i<a.length;i++)vals.push(a[i].value);var desc='';if(pv)desc+='前缀「'+pv+'」';if(sv)desc+=(desc?'、':'')+'后缀「'+sv+'」';if(!confirm('确定给选中的 '+a.length+' 项添加'+desc+'？后缀会加在完整文件名末尾。'))return false;document.getElementById('renameItems').value=vals.join('\\n');var b=document.getElementById('renameBatchBtn');if(b){b.disabled=true;b.textContent='正在重命名…';setTimeout(function(){b.disabled=false;b.textContent='批量重命名';},3000);}return true;}function submitUnzipBatch(){var a=document.querySelectorAll('input[name=ck]:checked');if(!a.length){alert('请先勾选要解压的 .zip 压缩包');return false;}var vals=[];for(var i=0;i<a.length;i++)vals.push(a[i].value);if(!confirm('确定解压选中的 '+a.length+' 项到各自同名文件夹？（每一项都必须是当前目录的 .zip 文件，任一项失败整批回滚）'))return false;document.getElementById('unzipItems').value=vals.join('\\n');var b=document.getElementById('unzipBatchBtn');if(b){b.disabled=true;b.textContent='正在批量解压…';setTimeout(function(){b.disabled=false;b.textContent='批量解压选中项';},3000);}return true;}function submitZipCreate(){var a=document.querySelectorAll('input[name=ck]:checked');if(!a.length){alert('请先勾选要打包为 ZIP 的文件或文件夹');return false;}var ni=document.getElementById('zipCreateName');var nv=ni?ni.value.trim():'';if(!nv)nv='打包.zip';var vals=[];for(var i=0;i<a.length;i++)vals.push(a[i].value);if(!confirm('确定将选中的 '+a.length+' 项打包为 ZIP「'+nv+'」并保存在当前目录？'))return false;document.getElementById('zcItems').value=vals.join('\\n');var b=document.getElementById('zipCreateBtn');if(b){b.disabled=true;b.textContent='正在打包…';setTimeout(function(){b.disabled=false;b.textContent='打包为 ZIP';},3000);}return true;}</script>")
-                .append("<script>function submitChunked(e){e.preventDefault();var inp=document.getElementById('chunkFile');if(!inp||!inp.files||!inp.files.length){alert('请选择要分片上传的大文件');return false;}var f=inp.files[0];if(f.size<=0){alert('不能上传空文件');return false;}if(f.size>1073741824){alert('单文件最大支持 1 GB');return false;}var dirEl=document.getElementById('chunkDir');var dir=dirEl?dirEl.value:'';var btn=document.getElementById('chunkBtn');var wrap=document.getElementById('chunkProgWrap');var bar=document.getElementById('chunkBar');var msg=document.getElementById('chunkMsg');var CH=4*1024*1024;var total=Math.ceil(f.size/CH);var attempts=0;btn.disabled=true;btn.textContent='上传中…';wrap.style.display='block';bar.style.width='0%';")
+                .append("<script>function submitChunked(e){e.preventDefault();var inp=document.getElementById('chunkFile');if(!inp||!inp.files||!inp.files.length){alert('请选择要分片上传的大文件');return false;}var f=inp.files[0];if(f.size<=0){alert('不能上传空文件');return false;}if(f.size>1073741824){alert('单文件最大支持 1 GB');return false;}var dirEl=document.getElementById('chunkDir');var dir=dirEl?dirEl.value:'';var btn=document.getElementById('chunkBtn');var pauseBtn=document.getElementById('chunkPause');var wrap=document.getElementById('chunkProgWrap');var bar=document.getElementById('chunkBar');var msg=document.getElementById('chunkMsg');var CH=4*1024*1024;var total=Math.ceil(f.size/CH);var uid='';var idx=0;var attempts=0;var paused=false;var running=false;var inFlight=false;var xhr=null;btn.disabled=true;btn.textContent='上传中…';if(pauseBtn){pauseBtn.disabled=false;pauseBtn.textContent='暂停';}wrap.style.display='block';bar.style.width='0%';")
                 .append("function sizeText(n){return n>=1048576?(n/1048576).toFixed(1)+' MB':Math.ceil(n/1024)+' KB';}")
                 .append("function newId(){var s=(Date.now().toString(36)+Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2)).toLowerCase().replace(/[^a-z0-9]/g,'');while(s.length<12)s+='0';return s.slice(0,32);}")
-                .append("function fail(t){msg.textContent='上传失败：'+t;btn.disabled=false;btn.textContent='分片上传大文件';}")
-                .append("function progress(idx,loaded){var done=Math.min(f.size,idx*CH+loaded);var pct=Math.max(0,Math.min(100,Math.round(done*100/f.size)));bar.style.width=pct+'%';msg.textContent='正在上传 '+f.name+'（'+sizeText(f.size)+'）· '+pct+'% · 分片 '+(idx+1)+' / '+total;}")
-                .append("function abort(id,cb){try{var x=new XMLHttpRequest();x.open('POST','/files/upload-abort');x.setRequestHeader('Content-Type','application/x-www-form-urlencoded');x.onload=x.onerror=x.ontimeout=function(){cb();};x.send('upload='+encodeURIComponent(id));}catch(err){cb();}}")
-                .append("function run(){var uid=newId();var idx=0;function restart(reason){if(attempts>=2){fail(reason);return;}attempts++;msg.textContent='分片中断，正在重试（'+(reason||'网络异常')+'）…';abort(uid,function(){run();});}function send(){if(idx>=total){bar.style.width='100%';msg.textContent='✓ 上传完成：'+f.name+'，正在刷新目录…';setTimeout(function(){location.href=location.pathname+'?up=1';},500);return;}var start=idx*CH;var end=Math.min(f.size,start+CH);var blob=f.slice(start,end);progress(idx,0);var x=new XMLHttpRequest();x.open('POST','/files/upload-chunk?dir='+encodeURIComponent(dir)+'&upload='+uid+'&index='+idx+'&total='+total+'&offset='+start+'&totalSize='+f.size+'&name='+encodeURIComponent(f.name));x.setRequestHeader('Content-Type','application/octet-stream');x.upload.onprogress=function(ev){if(ev.lengthComputable)progress(idx,ev.loaded);};x.onload=function(){var j=null;try{j=JSON.parse(x.responseText);}catch(err){}if(x.status===200&&j&&j.ok){idx++;if(idx>=total){bar.style.width='100%';msg.textContent='✓ 上传完成：'+(j.name?j.name:f.name)+'，正在刷新目录…';setTimeout(function(){location.href=location.pathname+'?up=1';},500);return;}send();}else{var em=j&&j.error?j.error:('HTTP '+x.status);if(x.status===400||x.status===403||x.status===404||x.status===411||x.status===413){fail(em);}else{restart(em);}}};x.onerror=function(){restart('网络异常');};x.ontimeout=function(){restart('请求超时');};x.send(blob);}send();}run();return false;}</script>")
+                .append("function fail(t){running=false;inFlight=false;xhr=null;msg.textContent='上传失败：'+t;btn.disabled=false;btn.textContent='分片上传大文件';if(pauseBtn){pauseBtn.disabled=true;pauseBtn.textContent='暂停';}}")
+                .append("function progress(i,loaded){var done=Math.min(f.size,i*CH+loaded);var pct=Math.max(0,Math.min(100,Math.round(done*100/f.size)));bar.style.width=pct+'%';msg.textContent='正在上传 '+f.name+'（'+sizeText(f.size)+'）· '+pct+'% · 分片 '+(i+1)+' / '+total;}")
+                .append("function showPaused(){var done=Math.min(f.size,idx*CH);var pct=Math.round(done*100/f.size);bar.style.width=pct+'%';msg.textContent='已暂停 · 已上传 '+pct+'%（'+sizeText(done)+' / '+sizeText(f.size)+'）· 点击「继续上传」从断点继续';}")
+                .append("function abortSession(id,cb){try{var x=new XMLHttpRequest();x.open('POST','/files/upload-abort');x.setRequestHeader('Content-Type','application/x-www-form-urlencoded');x.timeout=10000;x.onload=x.onerror=x.ontimeout=function(){cb();};x.send('upload='+encodeURIComponent(id));}catch(err){cb();}}")
+                .append("function retryOrFail(reason){if(!running)return;if(paused){showPaused();return;}if(attempts>=3){fail(reason+'（已重试 3 次）');return;}attempts++;msg.textContent='分片中断（'+reason+'），正在查询服务端已接收分片…';setTimeout(function(){if(!running)return;if(paused){showPaused();return;}var sx=new XMLHttpRequest();sx.open('GET','/files/upload-status?upload='+encodeURIComponent(uid));sx.timeout=15000;sx.onload=function(){if(!running)return;if(paused){showPaused();return;}var j=null;try{j=JSON.parse(sx.responseText);}catch(err){}if(sx.status===200&&j&&j.ok){if(j.exists&&j.received>0&&j.received<f.size&&j.received%CH===0){var ni=Math.floor(j.received/CH);if(ni!==idx){idx=ni;}msg.textContent='✓ 已从服务端断点恢复（已上传 '+Math.round(j.received*100/f.size)+'%），继续第 '+(idx+1)+' 片…';setTimeout(function(){if(running&&!paused)send();},300);return;}if(j.exists){abortSession(uid,function(){if(!running)return;if(paused){showPaused();return;}uid=newId();idx=0;msg.textContent='服务端会话异常，已重新开始分片上传…';setTimeout(function(){if(running&&!paused)send();},300);});return;}uid=newId();idx=0;msg.textContent='服务端未保存断点，重新从第 1 片开始…';setTimeout(function(){if(running&&!paused)send();},300);return;}retryOrFail('状态查询失败');};sx.onerror=sx.ontimeout=function(){retryOrFail('断点查询超时');};sx.send();},500);}")
+                .append("function send(){if(!running)return;if(paused){showPaused();return;}if(idx>=total){bar.style.width='100%';msg.textContent='✓ 上传完成：'+f.name+'，正在刷新目录…';running=false;if(pauseBtn)pauseBtn.disabled=true;setTimeout(function(){location.href=location.pathname+'?up=1';},500);return;}var start=idx*CH;var end=Math.min(f.size,start+CH);var blob=f.slice(start,end);progress(idx,0);inFlight=true;xhr=new XMLHttpRequest();xhr.open('POST','/files/upload-chunk?dir='+encodeURIComponent(dir)+'&upload='+uid+'&index='+idx+'&total='+total+'&offset='+start+'&totalSize='+f.size+'&name='+encodeURIComponent(f.name));xhr.setRequestHeader('Content-Type','application/octet-stream');xhr.timeout=120000;xhr.upload.onprogress=function(ev){if(ev.lengthComputable&&!paused)progress(idx,ev.loaded);};xhr.onload=function(){var x=xhr;xhr=null;inFlight=false;var j=null;try{j=JSON.parse(x.responseText);}catch(err){}if(x.status===200&&j&&j.ok){attempts=0;idx++;if(idx>=total){bar.style.width='100%';msg.textContent='✓ 上传完成：'+(j.name?j.name:f.name)+'，正在刷新目录…';running=false;if(pauseBtn)pauseBtn.disabled=true;setTimeout(function(){location.href=location.pathname+'?up=1';},500);return;}if(paused){showPaused();return;}send();}else{var em=j&&j.error?j.error:('HTTP '+x.status);if(x.status===400||x.status===403||x.status===404||x.status===411||x.status===413){fail(em);}else{retryOrFail(em);}}};xhr.onerror=function(){xhr=null;inFlight=false;if(paused){showPaused();}else{retryOrFail('网络异常');}};xhr.ontimeout=function(){xhr=null;inFlight=false;if(paused){showPaused();}else{retryOrFail('请求超时');}};xhr.onabort=function(){xhr=null;inFlight=false;if(paused)showPaused();};xhr.send(blob);}")
+                .append("if(pauseBtn){pauseBtn.onclick=function(){if(!running)return;if(!paused){paused=true;pauseBtn.textContent='继续上传';if(inFlight){msg.textContent='正在完成当前分片后暂停…';}else{showPaused();}}else{paused=false;pauseBtn.textContent='暂停';attempts=0;if(!inFlight){if(idx>=total){send();}else{msg.textContent='继续上传中…';send();}}}}}")
+                .append("running=true;uid=newId();idx=0;send();return false;}</script>")
                 .append("</div></body></html>");
         return sb.toString();
     }
@@ -4398,6 +4406,54 @@ public final class LanPortal {
         java.io.File meta = new java.io.File(upRoot, uid + ".meta");
         boolean removed = part.delete() | meta.delete();
         sendJson(out, 200, "OK", "{\"ok\":true,\"removed\":" + removed + "}");
+    }
+
+    /** 3.5.56：查询分片上传会话断点（只读，返回服务端已接收字节数） */
+    private static void handleUploadStatus(OutputStream out, Host h, String query) throws IOException {
+        java.io.File root = shareRoot(h);
+        if (root == null) {
+            sendJsonError(out, 500, "Internal Error", "共享目录不可用");
+            return;
+        }
+        Map<String, String> q = parseUrlEncoded(query);
+        String uid = q.get("upload") == null ? "" : q.get("upload").trim();
+        if (!uid.matches("[a-z0-9]{12,48}")) {
+            sendJsonError(out, 400, "Bad Request", "上传标识不合法");
+            return;
+        }
+        java.io.File upRoot = new java.io.File(root, UPLOAD_DIR);
+        java.io.File part = new java.io.File(upRoot, uid + ".part");
+        java.io.File meta = new java.io.File(upRoot, uid + ".meta");
+        if (!upRoot.isDirectory()) {
+            sendJson(out, 200, "OK", "{\"ok\":true,\"exists\":false,\"received\":0}");
+            return;
+        }
+        pruneStaleUploads(upRoot);
+        if (!part.isFile() || !meta.isFile()) {
+            if (part.exists() || meta.exists()) deleteUploadSession(part, meta);
+            sendJson(out, 200, "OK", "{\"ok\":true,\"exists\":false,\"received\":0}");
+            return;
+        }
+        try {
+            String[] lines = new String(java.nio.file.Files.readAllBytes(meta.toPath()), StandardCharsets.UTF_8).split("\n", -1);
+            if (lines.length < 4) throw new IOException("meta");
+            String metaDir = new String(java.util.Base64.getUrlDecoder().decode(lines[0]), StandardCharsets.UTF_8);
+            java.io.File dirF = safeResolve(root, metaDir);
+            if (dirF == null || !dirF.isDirectory()) throw new IOException("dir");
+            String metaName = lines[1];
+            int metaTotal = Integer.parseInt(lines[2]);
+            long metaSize = Long.parseLong(lines[3]);
+            if (metaName == null || metaName.isEmpty() || metaTotal < 1 || metaTotal > MAX_CHUNK_COUNT
+                    || metaSize <= 0 || metaSize > MAX_CHUNK_UPLOAD) throw new IOException("meta");
+            long received = part.length();
+            if (received > metaSize || received == metaSize) throw new IOException("size");
+            sendJson(out, 200, "OK", "{\"ok\":true,\"exists\":true,\"received\":" + received
+                    + ",\"totalSize\":" + metaSize + ",\"total\":" + metaTotal
+                    + ",\"name\":\"" + jsonEsc(metaName) + "\"}");
+        } catch (Throwable t) {
+            deleteUploadSession(part, meta);
+            sendJson(out, 200, "OK", "{\"ok\":true,\"exists\":false,\"received\":0}");
+        }
     }
 
     private static void pruneStaleUploads(java.io.File upRoot) {
