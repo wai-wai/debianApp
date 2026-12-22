@@ -1,0 +1,22 @@
+# 3.5.60 共享文件夹视频同目录字幕自动匹配、SRT 转 WebVTT 与在线切换 · 发版记录
+
+- **版本**：`versionCode 352` / `3.5.60`
+- **APK**：`build-3560\app\outputs\apk\debug\app-debug.apk`
+  - 大小：191,058,502 B
+  - sha256：`7150e8ef17c655049bca6ab7e2b3b685d4143db0904768c52da30fb11c3353ef`
+- **分卷**：`artifacts/apk-parts-3.5.60/`
+  - `apk-manifest.json`：662 B，sha256 `b05111f0c79424388c971aae2a88766883888824800b6fbf806ce47014516aa0`
+  - `apk.part0`：83,886,080 B，sha256 `62be2833b2427b6e13d72879a609bfd323c80f0d07afa6ab6fd73afdbbe40576`
+  - `apk.part1`：83,886,080 B，sha256 `17174bcbf4b58fac7e96ee62360a3869e95bd92899462c3940c59c7083799ecb`
+  - `apk.part2`：23,286,342 B，sha256 `da01e05bdbbb93ba033e09b78cd69c028a6be8ddccf6e73ef218220431c15a84`
+- **构建**：`JAVA_HOME=D:\android\jdk17`、`ANDROID_HOME=D:\android\sdk`，`.\gradlew.bat clean assembleDebug -I artifacts\_build3560.gradle --offline --console=plain`，`BUILD SUCCESSFUL in 22s`（39 tasks）。
+- **五号机真机验证**：`2020ba9a`（vivo V1921A Android 10，IP 192.168.0.5）安装最终版成功（lastUpdateTime 2026-12-22 11:50:35 → 2026-12-22 11:53:08），桌面图标启动后 `/api/status` 返回 `vivo V1921A · Debian 环境 3.5.60 (352)`、`httpsAvailable=true`。
+- **端到端验证（49 项全过）**：`_test60.py` 经 HTTPS 8446 / HTTP 8086 覆盖：未认证 401；UTF-8 SRT 两条 cue 正确转换为 `00:00:00.000 --> 00:00:02.800 line:80%` / `00:00:02.900 --> 00:00:03.000 line:80%`，序号去除、`text/vtt; charset=utf-8`、`inline`、`nosniff` 正确；VTT 单 `WEBVTT` 头保留并补 `line:80%`；GBK 与 `.SRT` 大写均输出中文；`align:start` 保留并与 `line:80%` 共存；HEAD 200 空正文且 `Content-Length` 为转换后长度；HTTP 8086 一致；`.txt` 415、不存在 404、坏字幕/空字幕 400、5 MB+ 413、缺路径 400、回收站路径拦截；`01-第一集.mp4` 两条 `<track>`（`字幕` 默认 + `字幕 · en`）、`subSel`/`subOn checked`/`subHint`/`applySub` 脚本齐全；`02-无字幕.mp4` 无字幕控件且播放列表 3 项；`03-音频.wav` 无 `<track>`；目录页页脚含字幕说明；清理后根目录恢复 3 项基线（`电脑文件`、`配置示例`、`测试文件 3.5.28.txt`）、回收站为空。
+- **Edge 真实浏览器验证**：无头 Edge 经 CDP 打开真机 `演示60/01-演示视频.mp4`：`video.textTracks.length=2`，标签 `字幕`、`字幕 · en`，初始模式 `showing`/`disabled`；定位 `currentTime=1.2` 后第一条轨道 `readyState=2`、`cues=2`、`activeCues=1`，文本「中文字幕：共享文件夹视频预览」；取消勾选「显示字幕」后两条轨道均 `disabled`、活动字幕 0；重新勾选并把下拉切到「字幕 · en」后第二条轨道 `showing`、第一条 `disabled`，`cues=1`、`activeCues=1`，文本「English subtitle: Shared folder video」；网络事件确认字幕接口 200 `text/vtt`（SRT 128→146 B、VTT 85 B）、视频仍 206 `video/mp4`。
+- **截图**：`artifacts/3.5.60/media-subtitles.png`（1000x1084，中文字幕显示在控制条上方，字幕下拉「字幕」、「显示字幕」勾选）、`artifacts/3.5.60/media-subtitles-en.png`（1000x1084，切换到「字幕 · en」显示 English subtitle）。
+- **Gitee Release**：`v3.5.60`，标题「v3.5.60 共享文件夹视频同目录字幕自动匹配、SRT 转 WebVTT 与在线切换」，tag `v3.5.60`（提交 `bbc472d`）。创建接口返回 HTTP 200 JSON「创建发行版成功」；Release tag 页匿名 HTTP 200 且含标题。
+  - 附件：`apk-manifest.json`（`4279692`）、`apk.part0`（`4279706`）、`apk.part1`（`4279711`）、`apk.part2`（`4279712`）。
+  - 上传前删除旧版 v3.5.58 的 4 个 APK 附件（`4278405`/`4278414`/`4278415`/`4278417`，均返回 `{"error":0,"msg":"删除附件成功"}`），仓库保留最近两版 APK（v3.5.59 / v3.5.60）。
+  - 匿名下载 4 个附件经 Gitee 302 跳转后均 HTTP 200，大小与 sha256 与本地一致；v3.5.58 part0 匿名下载已 404，保留的 v3.5.59 manifest 与 part0 匿名下载 200。
+- **文档回填**：README 顶部 P176 + 末尾 3.5.60 小节与两张截图；`tools/roadmap-remaining.md` 第 30 项已完成；`dist/app-update.json` 更新为 3.5.60 / 352（publishedAt `2026-12-22 11:55:07`）；`artifacts/_split.py` 指向 `build-3560` / `apk-parts-3.5.60` / 3.5.60 / 352；`tools/plan-3.5.60-media-subtitles.md` 已提交。
+- **设备说明**：本轮仅五号机安装验证，其余在线手机按约定晚上统一回归；frp 调研规划按用户要求暂不执行；荣耀6/Android 6/armv7 不记录、不推进。
