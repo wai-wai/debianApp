@@ -1,7 +1,7 @@
 {
-  "versionName": "3.5.53",
-  "versionCode": 345,
-  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.53",
-  "notes": "## 3.5.53 · 共享文件夹选中项打包为 ZIP\n\n- 共享文件夹工具行新增压缩包名输入框与绿色「打包为 ZIP」按钮：勾选当前目录文件/文件夹后可一键在当前目录生成 ZIP 文件，无需下载到电脑，生成后在列表中可直接在线解压或下载，顶部显示「已将 N 项打包为 ZIP：xxx.zip（可在列表中解压或下载）」。\n- 新增 `POST /files/zip-create`：压缩包名留空默认 `打包.zip`（未写 `.zip` 自动补全，最多 100 字符，非法字符拒绝）；空选、越界、回收站、不存在的条目均拒绝；一次最多 200 项，沿用 512 MB / 5000 条目上限；同名冲突 409 不覆盖，临时文件在失败时自动清理。\n- 五号机 3.5.53/345 真机验证通过，HTTPS/HTTP 端到端 59 项断言全部通过。\n- APK 分三卷（apk.part0 + apk.part1 + apk.part2，合并即可），sha256 见 apk-manifest.json。versionCode 345。",
-  "publishedAt": "2026-12-21 22:40:00"
+  "versionName": "3.5.54",
+  "versionCode": 346,
+  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.54",
+  "notes": "## 3.5.54 · 共享文件夹 .zip 在线内容预览\n\n- 共享文件夹 `.zip` 文件行内新增「内容」按钮：打开只读预览页查看压缩包条目清单（条目总数、文件/文件夹数量、解压后总大小、压缩包大小，以及前 200 项的类型、路径、原始大小、压缩后大小与修改时间），只读取 ZIP 中央目录元信息，不解压、不修改任何文件。\n- 预览页同步执行与在线解压一致的安全检查：越界/非法路径、重复条目、路径冲突、空包、超过 2000 条目或 512 MB 均会红色提示并禁止显示解压按钮；检查通过时可直接「解压到同名文件夹」，同名目标已存在或名称非法则黄色提示。\n- 五号机 3.5.54/346 真机验证通过，HTTPS/HTTP 端到端 60 项断言全部通过。\n- APK 分三卷（apk.part0 + apk.part1 + apk.part2，合并即可），sha256 见 apk-manifest.json。versionCode 346。",
+  "publishedAt": "2026-12-22 09:00:00"
 }
