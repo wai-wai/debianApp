@@ -1,0 +1,21 @@
+# 3.5.54 共享文件夹 .zip 在线内容预览与安全检查 · 发版记录
+
+- **版本**：`versionCode 346` / `3.5.54`
+- **APK**：`build-3554\app\outputs\apk\debug\app-debug.apk`
+  - 大小：191,025,730 B
+  - sha256：`f2c2eeb15fa8ee175006cb29fa455ad8426549a467b9e9df7143ebc40c6ba654`
+- **分卷**：`artifacts/apk-parts-3.5.54/`
+  - `apk-manifest.json`：662 B，sha256 `dc9ee7fa914c13596a21914d2cceb19b500f6739c55ce7cef9824e8852d61410`
+  - `apk.part0`：83,886,080 B，sha256 `c1b331330f0b4661c8f7a2e086615d6e4471bf24b1656d8c872eaf9e93a1d09e`
+  - `apk.part1`：83,886,080 B，sha256 `f4b29ebc43d76804659e96c13575b41e3188f8590062039b6a1a1a47a04ad6e7`
+  - `apk.part2`：23,253,570 B，sha256 `348d1f61e29dab10c940e312f9d929cce3047424f2239e30a2167683849ad2a1`
+- **构建**：`JAVA_HOME=D:\android\jdk17`、`ANDROID_HOME=D:\android\sdk`，`.\gradlew.bat clean assembleDebug -I artifacts\_build3554.gradle --offline --console=plain`，`BUILD SUCCESSFUL in 49s`（39 tasks）。首轮测试发现预览页文件夹条目未显示尾部 `/`，补齐后重新 clean 构建、重装并复测全绿。
+- **五号机真机验证**：`2020ba9a`（vivo V1921A Android 10，IP 192.168.0.5）安装成功（lastUpdateTime 2026-12-21 22:18:41 → 2026-12-22 08:45:48），桌面图标启动后 `/api/status` 返回 `vivo V1921A · Debian 环境 3.5.54 (346)`、`httpsAvailable=true`。
+- **端到端验证**：`_test54.py`（HTTPS 8446 Basic Auth + HTTP 8086 入口）60 项断言全部通过：未认证 401；空 path 400、不存在 404、回收站路径/当前目录 403、越界当前目录 403、当前目录不存在或为文件 404、跨目录项 403、非 zip/文件夹伪装 zip 400；正常压缩包（2 文件 + 2 文件夹含空目录）200、统计 4 条 / 2 文件 / 2 文件夹 / 70 B 解压后 / 522 B 包体、条目清单含 `说明.txt`、`资料/内.txt`、`资料/空目录/`、绿色通过横幅与解压表单隐藏字段 `dir`/`path` 正确、预览不产生解压目录、目录页出现「内容」入口且保留「解压」；HTTP 8086 预览一致、HEAD 200 且无正文；正常包预览后仍可 `POST /files/unzip` 成功解压，随后预览正确提示同名文件夹已存在且隐藏解压表单；越界路径包 200 红色列出 2 项问题且条目标「不安全路径」、无解压按钮；路径冲突/空包/超 2000 条目（仅显示前 200 项、共 2001 项）/超 512 MB 声明大小均正确提示并禁用解压；重复条目与损坏包 400；条目名 `<script>alert(1)</script>.txt` 已 HTML 转义；子目录内预览与表单 `dir` 正确；清理后根目录恢复 3 项（`电脑文件`、`配置示例`、`测试文件 3.5.28.txt`）、回收站为空。
+- **截图**：`artifacts/3.5.54/files-zip-info-button.png`（1000x882，目录页 `项目资料.zip` 行内「内容」「解压」按钮）、`artifacts/3.5.54/files-zip-info-page.png`（1000x778，预览页统计、绿色通过横幅、4 条清单与「解压到同名文件夹」按钮）。
+- **Gitee Release**：`v3.5.54`，标题「v3.5.54 共享文件夹 .zip 在线内容预览」，tag `v3.5.54`（提交 `2e02c5d`）。Release id 未取回（Gitee v5 API 匿名 403），不影响附件与下载验证。
+  - 附件：`apk-manifest.json`（`4276506`）、`apk.part0`（`4276510`）、`apk.part1`（`4276515`）、`apk.part2`（`4276516`）。
+  - 上传前删除旧版 v3.5.52 的 4 个 APK 附件（`4272349`/`4272352`/`4272355`/`4272356`）释放配额，最终仓库保留最近两版 APK（v3.5.53 / v3.5.54）。
+  - 匿名下载 4 个附件均 HTTP 200，大小与 sha256 与本地一致；v3.5.52 part0 匿名下载已 404、v3.5.53 保留 200；Release 页面 HTTP 200 且列出 4 个附件。
+- **文档回填**：README 顶部 P170 + 末尾 3.5.54 小节与两张截图；`tools/roadmap-remaining.md` 第 24 项已完成；`dist/app-update.json` 更新为 3.5.54 / 346（publishedAt `2026-12-22 09:00:00`）；提交 `artifacts/_build3554.gradle`、`artifacts/_split.py`、截图与文档。
+- **设备说明**：本轮仅五号机安装验证；其余在线手机按约定晚上统一回归；frp 调研规划按用户要求暂不执行；荣耀6/Android 6/armv7 不记录、不推进。
