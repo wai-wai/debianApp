@@ -1,0 +1,22 @@
+# 3.5.61 共享文件夹视频字幕同步增强：字号四档与时间轴偏移 · 发版记录
+
+- **版本**：`versionCode 353` / `3.5.61`
+- **APK**：`build-3561\app\outputs\apk\debug\app-debug.apk`
+  - 大小：191,058,502 B
+  - sha256：`8697a84e91feb291738c90177fec064f269b3d25a03a04fef4550e009cf3be96`
+- **分卷**：`artifacts/apk-parts-3.5.61/`
+  - `apk-manifest.json`：662 B，sha256 `263d168d7ca5669d2307c8b88ff79b34c0e0c261e6142d4d04b951f9db101584`
+  - `apk.part0`：83,886,080 B，sha256 `245d7a321755ba74503fc17013ed1824e53d1f1e2be1f436078c6322846706df`
+  - `apk.part1`：83,886,080 B，sha256 `17174bcbf4b58fac7e96ee62360a3869e95bd92899462c3940c59c7083799ecb`
+  - `apk.part2`：23,286,342 B，sha256 `1d263aeb7d536f29d62a712ccdaa2adff9b3fcbc4bab7cb43ea29a3967d71699`
+- **构建**：`JAVA_HOME=D:\android\jdk17`、`ANDROID_HOME=D:\android\sdk`，`.\gradlew.bat clean assembleDebug -I artifacts\_build3561.gradle --offline --console=plain`；首轮 `BUILD SUCCESSFUL in 41s`（39 tasks）；修复刷新持久化偏移在轨道加载前未命中的问题后重新 clean 构建 `BUILD SUCCESSFUL in 23s`（39 tasks），最终版为后一次产物并重新安装五号机。
+- **五号机真机验证**：`2020ba9a`（vivo V1921A Android 10，IP 192.168.0.5）安装最终版成功（lastUpdateTime 2026-12-22 12:24:43 → 2026-12-22 12:27:17），桌面图标启动后 `/api/status` 返回 `vivo V1921A · Debian 环境 3.5.61 (353)`、`httpsAvailable=true`。
+- **端到端验证（30 项全过）**：`_test61.py` 经 HTTPS 8446 / HTTP 8086 覆盖：字幕接口回归 200 `text/vtt`、SRT 两条 cue 带 `line:80%`；有字幕页含 `subTools`、四档字号（中 19 默认选中）、`-0.5s/+0.5s/归零/0.0s`、`cueBase` `WeakMap`、±30 限幅、`applyCueSize` 动态 `::cue`、存储键、4 个按钮事件绑定、`<track>` `load` 监听与重试兜底、`applySub` 末尾应用偏移；无字幕视频与音频页无调节栏、无偏移 DOM；目录页页脚含「字幕字号（小/中/大/特大）」与「时间轴偏移（±0.5 秒步进」；清理后根目录恢复 3 项基线（`电脑文件`、`配置示例`、`测试文件 3.5.28.txt`）、回收站为空。
+- **Edge 真实浏览器验证**：无头 Edge 经 CDP 打开真机 `演示61/01-演示视频.mp4`（含 `01-演示视频.srt` 与 `01-演示视频.en.vtt`）：初始 `subSize=19`、`#subOffText=0.0s`、`cueStyle=video::cue{font-size:19px}`、两条 cue `[0,2.0]/[2.1,3.0]`；选字号「大」24 并点两次 `+0.5s`：`localStorage['agentos.sub.size']=24`、偏移键=`1`、`#subOffText=+1.0s`、cue `[1.0,3.0]/[3.1,4.0]`，`currentTime=1.5` 时活动字幕「中文字幕：共享文件夹视频预览」（截图 `media-sub-offset.png`）；连点 4 次 `-0.5s` 并选「特大」30：`#subOffText=-1.0s`、偏移键=`-1`、cue `[0,1.0]/[1.1,2.0]`，`currentTime=1.5` 时活动字幕「第二条字幕」（截图 `media-sub-early.png`）；`归零` 后 cue 恢复 `[0,2.0]/[2.1,3.0]`、偏移键=`0`；再点 `+0.5s` 刷新：字号 30 与偏移 `+0.5s` 持久化，首轨 cue `[0.5,2.5]/[2.6,3.5]`；切换「字幕 · en」后第二条轨 `showing`、首轨 `disabled`，英文 cue `[0.7,3.4]`；网络事件确认字幕接口 3 次 200 `text/vtt`。
+- **截图**：`artifacts/3.5.61/media-sub-offset.png`（1000x1158，86,219 B，字号「大」+ 偏移 `+1.0s` + 中文字幕）、`artifacts/3.5.61/media-sub-early.png`（1000x1158，83,193 B，字号「特大」+ 偏移 `-1.0s` + 第二条字幕提前显示）。
+- **Gitee Release**：`v3.5.61`，标题「v3.5.61 共享文件夹视频字幕同步增强：字号四档与时间轴偏移」，tag `v3.5.61`（提交 `c794031`），创建返回 HTTP 200 且跳转后为发布 JSON（`created_at=2026-12-22T12:31:20+08:00`）。
+  - 附件：`apk-manifest.json`（`4280170`）、`apk.part0`（`4280173`）、`apk.part1`（`4280177`）、`apk.part2`（`4280178`）。
+  - 上传前删除旧版 v3.5.59 的 4 个 APK 附件（`4279050`/`4279061`/`4279062`/`4279070`，均返回 `{"error":0,"msg":"删除附件成功"}`），仓库保留最近两版 APK（v3.5.60 / v3.5.61）。
+  - 匿名下载 4 个附件跟随跳转后均 HTTP 200，大小与 sha256 与本地一致；v3.5.59 part0 已 404，保留的 v3.5.60 manifest 与 part0 匿名下载 200。
+- **文档回填**：README 顶部 P177 + 末尾 3.5.61 小节与两张截图；`tools/roadmap-remaining.md` 第 31 项已完成；`dist/app-update.json` 更新为 3.5.61 / 353（publishedAt `2026-12-22 12:31:20`）；`artifacts/_split.py` 指向 `build-3561` / `apk-parts-3.5.61` / 3.5.61 / 353；`tools/plan-3.5.61-media-sub-sync.md` 已提交。
+- **设备说明**：本轮仅五号机安装验证，其余在线手机按约定晚上统一回归；frp 调研规划按用户要求暂不执行；荣耀6/Android 6/armv7 不记录、不推进。
