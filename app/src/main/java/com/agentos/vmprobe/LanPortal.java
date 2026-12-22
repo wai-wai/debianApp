@@ -483,7 +483,7 @@ public final class LanPortal {
                 return;
             }
             if (("GET".equals(method) || "HEAD".equals(method)) && "/files/download".equals(path)) {
-                handleDownload(out, h, method, query);
+                handleDownload(out, h, method, query, hd);
                 return;
             }
             if ("POST".equals(method) && "/files/download-batch".equals(path)) {
@@ -552,7 +552,7 @@ public final class LanPortal {
             }
             if (("GET".equals(method) || "HEAD".equals(method))
                     && ("/files".equals(path) || path.startsWith("/files/"))) {
-                handleFiles(out, h, method, path, query);
+                handleFiles(out, h, method, path, query, hd);
                 return;
             }
             if ("POST".equals(method) && "/files/upload".equals(path)) {
@@ -1320,7 +1320,7 @@ public final class LanPortal {
         return d;
     }
 
-    private static void handleFiles(OutputStream out, Host h, String method, String path, String query) throws IOException {
+    private static void handleFiles(OutputStream out, Host h, String method, String path, String query, Map<String, String> hd) throws IOException {
         java.io.File root = shareRoot(h);
         if (root == null) {
             sendText(out, 500, "Internal Error", "共享目录不可用");
@@ -1361,7 +1361,7 @@ public final class LanPortal {
             return;
         }
         boolean inline = "1".equals(parseUrlEncoded(query).get("inline"));
-        sendFile(out, method, f, rel, inline);
+        sendFile(out, method, f, rel, inline, hd == null ? null : hd.get("range"));
     }
 
     /** 3.5.41：共享文件夹单文件下载与目录 ZIP 打包下载（单次上限 512 MB / 5000 条目） */
@@ -1372,7 +1372,7 @@ public final class LanPortal {
         ZipLimitException(String msg) { super(msg); }
     }
 
-    private static void handleDownload(OutputStream out, Host h, String method, String query) throws IOException {
+    private static void handleDownload(OutputStream out, Host h, String method, String query, Map<String, String> hd) throws IOException {
         java.io.File root = shareRoot(h);
         if (root == null) {
             sendText(out, 500, "Internal Error", "共享目录不可用");
@@ -1402,7 +1402,7 @@ public final class LanPortal {
             return;
         }
         if (f.isFile()) {
-            sendFile(out, method, f, rel, false);
+            sendFile(out, method, f, rel, false, hd == null ? null : hd.get("range"));
             return;
         }
         if (!f.isDirectory()) {
@@ -1436,14 +1436,14 @@ public final class LanPortal {
         try {
             String zipName = (rel.isEmpty() ? "share" : f.getName()) + ".zip";
             long size = tmp.length();
-            StringBuilder hd = new StringBuilder(256);
-            hd.append("HTTP/1.1 200 OK\r\n");
-            hd.append("Content-Type: application/zip\r\n");
-            hd.append("Content-Length: ").append(size).append("\r\n");
-            hd.append("Content-Disposition: attachment; filename=\"download.zip\"; filename*=UTF-8''")
+            StringBuilder rh = new StringBuilder(256);
+            rh.append("HTTP/1.1 200 OK\r\n");
+            rh.append("Content-Type: application/zip\r\n");
+            rh.append("Content-Length: ").append(size).append("\r\n");
+            rh.append("Content-Disposition: attachment; filename=\"download.zip\"; filename*=UTF-8''")
                     .append(urlEnc(zipName)).append("\r\n");
-            hd.append("X-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n");
-            out.write(hd.toString().getBytes(StandardCharsets.ISO_8859_1));
+            rh.append("X-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n");
+            out.write(rh.toString().getBytes(StandardCharsets.ISO_8859_1));
             if ("HEAD".equals(method)) {
                 out.flush();
                 return;
@@ -3123,17 +3123,18 @@ public final class LanPortal {
                 if (k.isDirectory()) url += "/";
                 String itemRel = cleanRel.isEmpty() ? name : cleanRel + "/" + name;
                 boolean img = !k.isDirectory() && imageMime(name) != null;
+                boolean media = !k.isDirectory() && mediaMime(name) != null;
                 sb.append("<tr><td class=\"ck\"><input type=\"checkbox\" name=\"ck\" value=\"").append(attr(itemRel)).append("\" onclick=\"syncAll()\" title=\"选择 ").append(attr(name)).append("\"></td><td>");
                 if (img) {
                     String imgUrl = base + urlEnc(name) + "?inline=1";
                     sb.append("<img class=\"thumb\" loading=\"lazy\" src=\"").append(attr(imgUrl)).append("\" alt=\"\">");
                 }
-                sb.append(k.isDirectory() ? "📁 " : (img ? "" : "📄 "))
+                sb.append(k.isDirectory() ? "📁 " : (img ? "" : (media ? (mediaMime(name).startsWith("video/") ? "🎬 " : "🎵 ") : "📄 ")))
                         .append("<a href=\"").append(attr(url)).append("\">").append(esc(name))
                         .append(k.isDirectory() ? "/" : "").append("</a></td><td class=\"sz\">")
                         .append(k.isDirectory() ? "文件夹" : humanSize(k.length())).append("</td><td class=\"act\">");
-                if (img) {
-                    sb.append("<a class=\"mini\" href=\"/files/preview?path=").append(attr(urlEnc(itemRel))).append("\">预览</a>");
+                if (img || media) {
+                    sb.append("<a class=\"mini\" href=\"/files/preview?path=").append(attr(urlEnc(itemRel))).append("\">").append(img ? "预览" : "播放").append("</a>");
                 }
                 if (!k.isDirectory()) {
                     sb.append("<a class=\"mini\" href=\"/files/edit?path=").append(attr(urlEnc(itemRel))).append("\">编辑</a>");
@@ -3216,7 +3217,7 @@ public final class LanPortal {
                 .append("<button class=\"dir\" type=\"submit\">新建文本文件</button></form>")
                 .append("<a class=\"mini\" href=\"/files/trash\">🗑 回收站（").append(trashN).append("）</a>")
                 .append("<span class=\"muted\">删除会先移入回收站，可恢复或永久删除</span></div></div>")
-                .append("<div class=\"muted\" style=\"margin-top:14px\">上传区支持普通批量上传（单文件 32 MB / 整批 64 MB）与「分片上传大文件」（每片 4 MB、单文件最大 1 GB，显示进度，网络异常自动重试）；按名称 / 大小 / 修改时间升序或降序排序；删除的文件 / 文件夹会先移入回收站，可随时恢复或永久删除；可新建文本文件（未写后缀自动补 .txt）并直接进入在线编辑；支持一次选择多个文件批量上传；可勾选多个文件 / 文件夹后点「打包下载选中项（ZIP）」一次下载，也可点「批量移入回收站」一次移入回收站（可恢复），或勾选后选择目标目录点「移动到…」跨目录整理文件 / 文件夹，或点「复制到…」在目标目录生成副本（两种操作的目标同名冲突都会整批拒绝、不会覆盖，复制失败自动回滚）；也可填写前缀/后缀后点「批量重命名」给选中项统一加前缀或后缀（后缀加在完整文件名末尾，同名冲突整批拒绝）；.zip 文件行内会显示「内容」与「解压」，「内容」可先在线查看压缩包条目清单与安全检查结果（只读元信息、不解压），「解压」可解压到当前目录下的同名文件夹（防越界路径、同名冲突 409 不覆盖、失败自动回滚，上限 2000 个条目 / 512 MB），也可勾选多个 .zip 文件后点「批量解压选中项」一次解压到各自同名文件夹（任一项失败整批回滚，最多 50 个）；也可勾选多个文件 / 文件夹、填写压缩包名后点「打包为 ZIP」在当前目录直接生成 ZIP 文件（默认名称 打包.zip，未写后缀自动补 .zip，同名冲突 409 不覆盖，上限 512 MB / 5000 个条目）；也可点单行「下载」/「打包 ZIP」或「打包下载当前目录」整体压缩（单次上限 512 MB / 5000 个条目，最多选 200 项）；图片（png / jpg / jpeg / gif / webp / bmp）会显示缩略图并可点「预览」看大图；上传/下载/编辑/管理都需要手机 App 里显示的账号 agentos 与随机密码；文本文件可在线编辑，保存直接覆盖原文件。</div>")
+                .append("<div class=\"muted\" style=\"margin-top:14px\">上传区支持普通批量上传（单文件 32 MB / 整批 64 MB）与「分片上传大文件」（每片 4 MB、单文件最大 1 GB，显示进度，网络异常自动重试）；按名称 / 大小 / 修改时间升序或降序排序；删除的文件 / 文件夹会先移入回收站，可随时恢复或永久删除；可新建文本文件（未写后缀自动补 .txt）并直接进入在线编辑；支持一次选择多个文件批量上传；可勾选多个文件 / 文件夹后点「打包下载选中项（ZIP）」一次下载，也可点「批量移入回收站」一次移入回收站（可恢复），或勾选后选择目标目录点「移动到…」跨目录整理文件 / 文件夹，或点「复制到…」在目标目录生成副本（两种操作的目标同名冲突都会整批拒绝、不会覆盖，复制失败自动回滚）；也可填写前缀/后缀后点「批量重命名」给选中项统一加前缀或后缀（后缀加在完整文件名末尾，同名冲突整批拒绝）；.zip 文件行内会显示「内容」与「解压」，「内容」可先在线查看压缩包条目清单与安全检查结果（只读元信息、不解压），「解压」可解压到当前目录下的同名文件夹（防越界路径、同名冲突 409 不覆盖、失败自动回滚，上限 2000 个条目 / 512 MB），也可勾选多个 .zip 文件后点「批量解压选中项」一次解压到各自同名文件夹（任一项失败整批回滚，最多 50 个）；也可勾选多个文件 / 文件夹、填写压缩包名后点「打包为 ZIP」在当前目录直接生成 ZIP 文件（默认名称 打包.zip，未写后缀自动补 .zip，同名冲突 409 不覆盖，上限 512 MB / 5000 个条目）；也可点单行「下载」/「打包 ZIP」或「打包下载当前目录」整体压缩（单次上限 512 MB / 5000 个条目，最多选 200 项）；图片（png / jpg / jpeg / gif / webp / bmp）会显示缩略图并可点「预览」看大图，音视频（mp4 / m4v / webm / ogv / mp3 / m4a / wav / ogg / flac / aac）可点「播放」在线预览并拖动进度；下载与音视频播放支持 HTTP Range 断点续传 / 分段加载（206 Partial Content）；上传/下载/编辑/管理都需要手机 App 里显示的账号 agentos 与随机密码；文本文件可在线编辑，保存直接覆盖原文件。</div>")
                 .append("<iframe name=\"zipFrame\" style=\"display:none\"></iframe>")
                 .append("<script>function upInfo(){var i=document.getElementById('upFile');var f=i&&i.files?i.files:[];var s=0;for(var k=0;k<f.length;k++)s+=f[k].size;var el=document.getElementById('pickInfo');if(!el)return;if(!f.length){el.textContent='可一次选多个文件 · 单文件上限 32 MB · 整批上限 64 MB';return;}el.textContent='已选 '+f.length+' 个文件 · '+(s>=1048576?(s/1048576).toFixed(1)+' MB':(s/1024).toFixed(0)+' KB');}")
                 .append("function toggleAll(c){var a=document.querySelectorAll('input[name=ck]');for(var i=0;i<a.length;i++)a[i].checked=c.checked;}")
@@ -4100,6 +4101,31 @@ public final class LanPortal {
         }
     }
 
+    /** 3.5.57：常见浏览器可直接播放的音视频 MIME（仅用于内联播放，不改变下载附件行为） */
+    private static String mediaMime(String name) {
+        String s = name == null ? "" : name.toLowerCase(Locale.ROOT);
+        int dot = s.lastIndexOf('.');
+        if (dot < 0) return null;
+        String ext = s.substring(dot + 1);
+        switch (ext) {
+            case "mp4": case "m4v": return "video/mp4";
+            case "webm": return "video/webm";
+            case "ogv": return "video/ogg";
+            case "mp3": return "audio/mpeg";
+            case "m4a": return "audio/mp4";
+            case "wav": return "audio/wav";
+            case "ogg": case "oga": return "audio/ogg";
+            case "flac": return "audio/flac";
+            case "aac": return "audio/aac";
+            default: return null;
+        }
+    }
+
+    private static String inlineMime(String name) {
+        String m = imageMime(name);
+        return m != null ? m : mediaMime(name);
+    }
+
     private static void handlePreview(OutputStream out, Host h, String method, String query) throws IOException {
         java.io.File root = shareRoot(h);
         if (root == null) {
@@ -4122,12 +4148,51 @@ public final class LanPortal {
             return;
         }
         String mime = imageMime(f.getName());
-        if (mime == null) {
-            sendText(out, 415, "Unsupported Media Type", "只支持预览 png / jpg / jpeg / gif / webp / bmp 图片");
+        String media = mediaMime(f.getName());
+        if (mime == null && media == null) {
+            sendText(out, 415, "Unsupported Media Type", "只支持预览 png / jpg / jpeg / gif / webp / bmp 图片与 mp4 / webm / ogv / mp3 / m4a / wav / ogg / flac / aac 音视频");
             return;
         }
-        byte[] page = previewHtml(f, rel).getBytes(StandardCharsets.UTF_8);
+        byte[] page = (mime != null ? previewHtml(f, rel) : mediaPreviewHtml(f, rel, media)).getBytes(StandardCharsets.UTF_8);
         send(out, 200, "OK", "text/html; charset=utf-8", "HEAD".equals(method) ? new byte[0] : page, "");
+    }
+
+    /** 3.5.57：视频 / 音频预览页，播放源走 ?inline=1 并支持 HTTP Range 拖动进度 */
+    private static String mediaPreviewHtml(java.io.File f, String rel, String mime) {
+        String parentRel = "";
+        int slash = rel.lastIndexOf('/');
+        if (slash > 0) parentRel = rel.substring(0, slash);
+        String fileUrl = "/files/" + encodePath(rel).substring(1);
+        String mediaUrl = fileUrl + "?inline=1";
+        boolean video = mime != null && mime.startsWith("video/");
+        String kind = video ? "视频" : "音频";
+        StringBuilder sb = new StringBuilder(2048);
+        sb.append("<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">")
+                .append("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">")
+                .append("<title>").append(kind).append("预览 ").append(esc(f.getName())).append(" · Debian 环境</title><style>")
+                .append("body{margin:0;background:#f3f5f9;color:#1b2330;font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",\"PingFang SC\",\"Microsoft YaHei\",sans-serif}")
+                .append(".wrap{max-width:960px;margin:0 auto;padding:24px 16px 40px}a{color:#2456d6;text-decoration:none}")
+                .append(".card{background:#fff;border:1px solid #e3e8f2;border-radius:14px;padding:16px;margin-top:14px}")
+                .append(".muted{color:#657086;font-size:12.5px;line-height:1.6}h1{font-size:20px;margin:0 0 4px;word-break:break-all}")
+                .append(".pv{display:block;width:100%;max-height:70vh;margin:0 auto;border-radius:10px;background:#0f172a;border:1px solid #e3e8f2}")
+                .append(".aud{display:block;width:100%;margin:4px 0;background:#f7f9fc;border:1px solid #e3e8f2;border-radius:10px;padding:8px;box-sizing:border-box}")
+                .append(".bar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:12px}")
+                .append(".btn{display:inline-block;background:#2456d6;color:#fff;border-radius:9px;padding:8px 14px;font-size:13.5px}")
+                .append("</style></head><body><div class=\"wrap\">")
+                .append("<h1>").append(kind).append("预览</h1><div class=\"muted\">手机内路径 /root/share/").append(esc(rel))
+                .append(" · <a href=\"").append(attr(dirUrl(parentRel))).append("\">← 返回所在目录</a>")
+                .append(" · <a href=\"/\">内网服务台</a></div>")
+                .append("<div class=\"card\"><div class=\"muted\" style=\"margin-bottom:10px\">")
+                .append(esc(f.getName())).append(" · ").append(humanSize(f.length())).append(" · ").append(esc(mime)).append("</div>");
+        if (video) {
+            sb.append("<video id=\"mediaPlayer\" class=\"pv\" controls preload=\"metadata\" playsinline src=\"").append(attr(mediaUrl)).append("\"></video>");
+        } else {
+            sb.append("<audio id=\"mediaPlayer\" class=\"aud\" controls preload=\"metadata\" src=\"").append(attr(mediaUrl)).append("\"></audio>");
+        }
+        sb.append("<div class=\"bar\"><a class=\"btn\" href=\"").append(attr(fileUrl)).append("\">下载原文件</a>")
+                .append("<span class=\"muted\">浏览器内直接播放，支持拖动进度（HTTP Range 分段加载），不经过第三方服务</span></div></div>")
+                .append("</div></body></html>");
+        return sb.toString();
     }
 
     private static String previewHtml(java.io.File f, String rel) {
@@ -4160,16 +4225,74 @@ public final class LanPortal {
         return sb.toString();
     }
 
-    private static void sendFile(OutputStream out, String method, java.io.File f, String rel, boolean inline) throws IOException {
+    private static void sendFile(OutputStream out, String method, java.io.File f, String rel, boolean inline, String rangeHdr) throws IOException {
         long size = f.length();
         String name = f.getName();
         String enc = urlEnc(name);
-        String mime = inline ? imageMime(name) : null;
+        String mime = inline ? inlineMime(name) : null;
         boolean showInline = mime != null;
-        StringBuilder h = new StringBuilder(256);
-        h.append("HTTP/1.1 200 OK\r\n");
+        boolean partial = false, unsatisfiable = false;
+        long start = 0, end = size - 1;
+        String range = rangeHdr == null ? "" : rangeHdr.trim();
+        if (!range.isEmpty() && range.toLowerCase(Locale.ROOT).startsWith("bytes=")) {
+            if (size <= 0) {
+                unsatisfiable = true;
+            } else {
+                String spec = range.substring(6).trim();
+                if (!spec.contains(",")) {
+                    int dash = spec.indexOf('-');
+                    if (dash < 0) {
+                        unsatisfiable = true;
+                    } else {
+                        String a = spec.substring(0, dash).trim();
+                        String b = spec.substring(dash + 1).trim();
+                        try {
+                            if (a.isEmpty()) {
+                                if (b.isEmpty()) {
+                                    unsatisfiable = true;
+                                } else {
+                                    long suffix = Long.parseLong(b);
+                                    if (suffix <= 0) {
+                                        unsatisfiable = true;
+                                    } else {
+                                        start = Math.max(0, size - suffix);
+                                        end = size - 1;
+                                        partial = true;
+                                    }
+                                }
+                            } else {
+                                start = Long.parseLong(a);
+                                end = b.isEmpty() ? size - 1 : Long.parseLong(b);
+                                if (start < 0 || start >= size || end < start) {
+                                    unsatisfiable = true;
+                                } else {
+                                    if (end >= size) end = size - 1;
+                                    partial = true;
+                                }
+                            }
+                        } catch (NumberFormatException e) {
+                            unsatisfiable = true;
+                        }
+                    }
+                }
+            }
+        }
+        if (unsatisfiable) {
+            String h416 = "HTTP/1.1 416 Range Not Satisfiable\r\nAccept-Ranges: bytes\r\nContent-Range: bytes */" + size
+                    + "\r\nContent-Length: 0\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
+            out.write(h416.getBytes(StandardCharsets.ISO_8859_1));
+            out.flush();
+            return;
+        }
+        long len = partial ? (end - start + 1) : size;
+        StringBuilder h = new StringBuilder(288);
+        h.append(partial ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 200 OK\r\n");
         h.append("Content-Type: ").append(showInline ? mime : "application/octet-stream").append("\r\n");
-        h.append("Content-Length: ").append(size).append("\r\n");
+        h.append("Content-Length: ").append(len).append("\r\n");
+        h.append("Accept-Ranges: bytes\r\n");
+        if (partial) {
+            h.append("Content-Range: bytes ").append(start).append("-").append(end).append("/").append(size).append("\r\n");
+        }
         h.append("Content-Disposition: ").append(showInline ? "inline" : "attachment")
                 .append("; filename=\"download\"; filename*=UTF-8''").append(enc).append("\r\n");
         h.append("X-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n");
@@ -4178,10 +4301,16 @@ public final class LanPortal {
             out.flush();
             return;
         }
-        try (InputStream in = new java.io.FileInputStream(f)) {
+        try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(f, "r")) {
+            raf.seek(start);
             byte[] buf = new byte[64 * 1024];
-            int n;
-            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            long left = len;
+            while (left > 0) {
+                int n = raf.read(buf, 0, (int) Math.min(buf.length, left));
+                if (n <= 0) break;
+                out.write(buf, 0, n);
+                left -= n;
+            }
             out.flush();
         }
     }
