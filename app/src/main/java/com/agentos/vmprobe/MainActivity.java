@@ -270,6 +270,8 @@ public class MainActivity extends Activity {
     private Templates.Tpl storeSel;
     /** 商店筛选：0 全部 / 1 在跑 / 2 已停止 / 3 未安装 */
     private int storeFilter = 0;
+    /** 3.5.86 服务分类筛选：空串=全部，否则为 Templates.CATS 中的一项 */
+    private String storeCat = "";
     private String storeQuery = "";
     private final java.util.Set<String> storeUp = new java.util.HashSet<>();
     private final java.util.Set<String> storeDown = new java.util.HashSet<>();
@@ -12892,6 +12894,10 @@ public class MainActivity extends Activity {
             case "gotify": return Icons.PLUG;
             case "qbittorrent": return Icons.SAVE;
             case "caddy": return Icons.GLOBE;
+            case "adminer": return Icons.BOX;
+            case "ittools": return Icons.WRENCH;
+            case "privatebin": return Icons.FILE;
+            case "phpsysinfo": return Icons.GAUGE;
             default: return Icons.PLUG;
         }
     }
@@ -12976,7 +12982,7 @@ public class MainActivity extends Activity {
         java.util.Map<String, String[]> byPort = new java.util.HashMap<>();
         for (String[] s : myServices()) byPort.put(s[1], s);
         StringBuilder sb = new StringBuilder();
-        sb.append(storeQuery).append('|').append(storeFilter).append('|')
+        sb.append(storeQuery).append('|').append(storeFilter).append('|').append(storeCat).append('|')
                 .append(storeSel == null ? "" : storeSel.key).append('|');
         for (Templates.Tpl t : Templates.all()) {
             sb.append(t.key).append(':').append(storeStateOf(t, byPort)).append(',');
@@ -13001,22 +13007,26 @@ public class MainActivity extends Activity {
         for (String[] s : myServices()) byPort.put(s[1], s);
         final java.util.List<Templates.Tpl> all = Templates.all();
 
-        int nRun = 0, nStop = 0, nNone = 0;
+        int nRun = 0, nStop = 0, nNone = 0, nMatch = 0;
+        final String qLower = storeQuery == null ? "" : storeQuery.toLowerCase();
         for (Templates.Tpl t : all) {
+            if (!storeInCat(t) || !storeSearchHit(t, qLower)) continue;
+            nMatch++;
             int st = storeStateOf(t, byPort);
             if (st == ST_RUN) nRun++;
             else if (st == ST_STOP) nStop++;
             else if (st == ST_NONE) nNone++;
         }
         if (storeCountTv != null) {
-            storeCountTv.setText(all.size() + " 个模板 · 已装 " + (nRun + nStop) + " · 在跑 " + nRun);
+            storeCountTv.setText(all.size() + " 个模板 · " + Templates.CATS.length + " 类 · 已装 "
+                    + (nRun + nStop) + " · 在跑 " + nRun);
         }
 
-        /* 筛选 chips：点数字就是筛 */
+        /* 第一排筛选 chips：点数字就是按运行状态筛 */
         LinearLayout chips = new LinearLayout(this);
         chips.setOrientation(LinearLayout.HORIZONTAL);
-        chips.setPadding(dp(14), dp(6), dp(14), dp(6));
-        final String[] labels = {"全部 " + all.size(), "在跑 " + nRun, "已停止 " + nStop, "未安装 " + nNone};
+        chips.setPadding(dp(14), dp(6), dp(14), dp(4));
+        final String[] labels = {"全部 " + nMatch, "在跑 " + nRun, "已停止 " + nStop, "未安装 " + nNone};
         for (int i = 0; i < labels.length; i++) {
             final int idx = i;
             TextView c = new TextView(this);
@@ -13040,6 +13050,41 @@ public class MainActivity extends Activity {
         cscroll.addView(chips);
         storeBody.addView(cscroll);
 
+        /* 3.5.86 第二排按用途分类：文件同步 / 影音下载 / 开发网站 / 网络安全 / 备忘提醒 / 监控运维 */
+        LinearLayout catBar = new LinearLayout(this);
+        catBar.setOrientation(LinearLayout.HORIZONTAL);
+        catBar.setPadding(dp(14), dp(1), dp(14), dp(6));
+        final String[] catDefs = new String[Templates.CATS.length + 1];
+        catDefs[0] = "";
+        for (int i = 0; i < Templates.CATS.length; i++) catDefs[i + 1] = Templates.CATS[i];
+        for (int i = 0; i < catDefs.length; i++) {
+            final String ck = catDefs[i];
+            int cc = 0;
+            for (Templates.Tpl t : all) {
+                if (!storeSearchHit(t, qLower)) continue;
+                if (ck.isEmpty() || ck.equals(Templates.catOf(t.key))) cc++;
+            }
+            TextView c = new TextView(this);
+            c.setText((ck.isEmpty() ? "全部" : ck) + " " + cc);
+            c.setTextSize(11f);
+            c.setPadding(dp(10), dp(4), dp(10), dp(5));
+            boolean on = ck.isEmpty() ? storeCat.isEmpty() : ck.equals(storeCat);
+            c.setTextColor(on ? OK : DIM);
+            c.setBackground(round(on ? 0x2634C77B : PANEL, on ? 0x8034C77B : LINE, 999));
+            c.setOnClickListener(v -> {
+                storeCat = ck;
+                renderStore(false);
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i > 0) lp.leftMargin = dp(6);
+            catBar.addView(c, lp);
+        }
+        android.widget.HorizontalScrollView catScroll = new android.widget.HorizontalScrollView(this);
+        catScroll.setHorizontalScrollBarEnabled(false);
+        catScroll.addView(catBar);
+        storeBody.addView(catScroll);
+
         if (storeWide()) {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
@@ -13062,6 +13107,18 @@ public class MainActivity extends Activity {
 
     /* ---------- 卡片列表 ---------- */
 
+    private boolean storeInCat(Templates.Tpl t) {
+        return storeCat == null || storeCat.isEmpty() || storeCat.equals(Templates.catOf(t.key));
+    }
+
+    /** 搜索命中：名称/标识/说明/端口/分类都能搜，标了推荐的模板搜「推荐」也能出来 */
+    private boolean storeSearchHit(Templates.Tpl t, String qLower) {
+        if (qLower == null || qLower.isEmpty()) return true;
+        String hay = (t.name + " " + t.key + " " + t.note + " " + t.port + " "
+                + Templates.catOf(t.key) + (Templates.recommended(t.key) ? " 推荐" : "")).toLowerCase();
+        return hay.contains(qLower);
+    }
+
     private ScrollView buildStoreList(java.util.List<Templates.Tpl> all,
                                       java.util.Map<String, String[]> byPort, boolean twoCol) {
         ScrollView sv = new ScrollView(this);
@@ -13075,14 +13132,14 @@ public class MainActivity extends Activity {
         String q = storeQuery == null ? "" : storeQuery.toLowerCase();
         java.util.List<Templates.Tpl> hit = new java.util.ArrayList<>();
         for (Templates.Tpl t : all) {
-            if (!q.isEmpty()) {
-                String hay = (t.name + " " + t.key + " " + t.note + " " + t.port).toLowerCase();
-                if (!hay.contains(q)) continue;
-            }
+            if (!storeInCat(t) || !storeSearchHit(t, q)) continue;
             hit.add(t);
         }
         if (hit.isEmpty()) {
-            box.addView(emptyBox(Icons.BOX, "没找到模板", "换个词试试；模板一共 " + all.size() + " 个"));
+            String emptyTip = storeCat.isEmpty()
+                    ? "换个词试试；模板一共 " + all.size() + " 个"
+                    : "「" + storeCat + "」里没有匹配的模板；换个分类或清掉搜索词试试";
+            box.addView(emptyBox(Icons.BOX, "没找到模板", emptyTip));
             return sv;
         }
 
@@ -13178,17 +13235,18 @@ public class MainActivity extends Activity {
     }
 
     private String storeMetaText(Templates.Tpl t, int st) {
-        if (st == ST_INST) return ":" + t.port + " · " + (t.sizeMb() > 0 ? t.sizeMb() + " MB" : "apt 安装");
+        String star = Templates.recommended(t.key) ? "★ 推荐 · " : "";
+        if (st == ST_INST) return star + ":" + t.port + " · " + (t.sizeMb() > 0 ? t.sizeMb() + " MB" : "apt 安装");
         if (st == ST_RUN) {
             String up = "";
             try {
                 up = svcUptime(t.port);
             } catch (Throwable ignored) {
             }
-            return ":" + t.port + " · " + (up == null || up.isEmpty() ? "在跑" : up);
+            return star + ":" + t.port + " · " + (up == null || up.isEmpty() ? "在跑" : up);
         }
-        if (st == ST_STOP) return ":" + t.port + " · 已停";
-        return ":" + t.port + " · " + (t.sizeMb() > 0 ? "需下 " + t.sizeMb() + " MB" : "apt 安装");
+        if (st == ST_STOP) return star + ":" + t.port + " · 已停";
+        return star + ":" + t.port + " · " + (t.sizeMb() > 0 ? "需下 " + t.sizeMb() + " MB" : "apt 安装");
     }
 
     private TextView storeBtn(String label, int fg, int bg, int stroke, Runnable r) {
@@ -13551,7 +13609,7 @@ public class MainActivity extends Activity {
         nm.setEllipsize(android.text.TextUtils.TruncateAt.END);
         col.addView(nm);
         TextView mt = new TextView(this);
-        mt.setText(":" + t.port + " · " + t.dir);
+        mt.setText(Templates.catOf(t.key) + " · :" + t.port + " · " + t.dir);
         mt.setTextColor(DIM);
         mt.setTextSize(10f);
         mt.setSingleLine(true);

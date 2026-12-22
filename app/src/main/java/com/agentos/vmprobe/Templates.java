@@ -134,6 +134,10 @@ final class Templates {
                 case "readeck": return 27;
                 case "restic": return 4;
                 case "gatus": return 25;
+                case "adminer": return 1;
+                case "ittools": return 4;
+                case "privatebin": return 1;
+                case "phpsysinfo": return 2;
                 default: return 0;
             }
         }
@@ -981,6 +985,68 @@ final class Templates {
                 + " then echo 已经跑起来了：端口 " + port + ";"
                 + " else echo 没起来，日志 /tmp/agentos-svc-" + port + ".log 最后几行：;"
                 + " tail -n 8 /tmp/agentos-svc-" + port + ".log; fi";
+    }
+
+    /** 服务商店分类顺序；{@link #catOf(String)} 必须都落在这里的某一项里 */
+    static final String[] CATS = {"文件同步", "影音下载", "开发网站", "网络安全", "备忘提醒", "监控运维"};
+
+    /** 3.5.86：给每个模板归一个用途分类，商店里能按类筛，不用在二十多个卡片里翻 */
+    static String catOf(String key) {
+        if (key == null) return "其他";
+        switch (key) {
+            case "openlist":
+            case "filebrowser":
+            case "syncthing":
+            case "dufs":
+                return "文件同步";
+            case "maccms":
+            case "aria2":
+            case "navidrome":
+            case "qbittorrent":
+                return "影音下载";
+            case "gitea":
+            case "caddy":
+            case "adminer":
+            case "ittools":
+                return "开发网站";
+            case "adguardhome":
+            case "frp":
+            case "mihomo":
+            case "vaultwarden":
+                return "网络安全";
+            case "memos":
+            case "shiori":
+            case "readeck":
+            case "radicale":
+            case "gotify":
+            case "ntfy":
+            case "privatebin":
+                return "备忘提醒";
+            case "restic":
+            case "gatus":
+            case "phpsysinfo":
+                return "监控运维";
+            default:
+                return "其他";
+        }
+    }
+
+    /** 3.5.86：审核后挑出的「装上就能明显省事」的一档，在商店卡片上标 ★ 推荐 */
+    static boolean recommended(String key) {
+        if (key == null) return false;
+        switch (key) {
+            case "openlist":
+            case "syncthing":
+            case "maccms":
+            case "memos":
+            case "adminer":
+            case "ittools":
+            case "privatebin":
+            case "phpsysinfo":
+                return true;
+            default:
+                return false;
+        }
     }
 
     static List<Tpl> all() {
@@ -1899,6 +1965,100 @@ final class Templates {
                 "python3-bcrypt",
                 startCmd("/opt/gatus", "./serve.sh", "8097"),
                 "/opt/gatus/config.yaml",
+                ""));
+
+        /* 3.5.86：审核后补的一批「装上就省事」的服务——数据库管理、浏览器工具箱、密文剪贴板、系统状态页 */
+        out.add(new Tpl(
+                "adminer",
+                "Adminer 数据库管理",
+                "8099",
+                "/opt/adminer",
+                "网页版数据库管理（Adminer）：连内置苹果CMS的 MariaDB 或 SQLite，"
+                        + "建库、改表、改数据、导出 SQL 都在浏览器里完成；"
+                        + "打开后用数据库自己的账号登录（影视站默认 127.0.0.1 / mac / mac123，库 maccms10，改过就用新密码）；"
+                        + "Adminer 自身没有独立的登录门，只建议在内网使用",
+                preferGitee("adminer-4.8.1-en.php",
+                        "https://github.com/vrana/adminer/releases/download/v4.8.1/adminer-4.8.1-en.php"),
+                "/opt/adminer/adminer.php",
+                "chmod 644 /opt/adminer/adminer.php"
+                        + " && php -l /opt/adminer/adminer.php",
+                "php8.2-cli php8.2-mysql php8.2-sqlite3",
+                startCmd("/opt/adminer",
+                        "php -S 0.0.0.0:8099 -t /opt/adminer /opt/adminer/adminer.php", "8099"),
+                "",
+                ""));
+
+        out.add(new Tpl(
+                "ittools",
+                "IT-Tools 在线工具箱",
+                "8100",
+                "/opt/ittools",
+                "离线开发者工具箱：JSON / Base64 / 哈希 / 正则 / IP 计算 / 时间戳 / 二维码等几十种小工具，"
+                        + "数据都在浏览器本地算，不联网也能用；手机和电脑打开同一个地址就能随手查",
+                preferGitee("it-tools-2024.10.22-7ca5933.zip",
+                        "https://github.com/CorentinTh/it-tools/releases/download/v2024.10.22-7ca5933/it-tools-2024.10.22-7ca5933.zip"),
+                "/opt/ittools/it-tools.zip",
+                "cd /opt/ittools"
+                        + " && unzip -qo it-tools.zip"
+                        + " && test -s dist/index.html"
+                        + " && echo ITTOOLS-OK",
+                "python3 unzip",
+                startCmd("/opt/ittools/dist",
+                        "python3 -m http.server 8100 --bind 0.0.0.0", "8100"),
+                "",
+                ""));
+
+        out.add(new Tpl(
+                "privatebin",
+                "PrivateBin 密文剪贴板",
+                "8102",
+                "/opt/privatebin",
+                "浏览器端加密的剪贴板：粘贴文字或链接生成一条分享链接，可设密码、过期时间和阅后即焚，"
+                        + "服务器只存密文；手机和电脑之间临时传文本、配置片段很方便，不用注册账号",
+                preferGitee("privatebin-2.1.1.zip",
+                        "https://github.com/PrivateBin/PrivateBin/archive/refs/tags/2.1.1.zip"),
+                "/opt/privatebin/privatebin.zip",
+                "mkdir -p /opt/privatebin/data"
+                        + " && cd /opt/privatebin"
+                        + " && unzip -qo privatebin.zip"
+                        + " && cp -a PrivateBin-2.1.1/. ."
+                        + " && rm -rf PrivateBin-2.1.1"
+                        + " && mkdir -p data cfg"
+                        + " && chmod 777 data"
+                        + " && test -s index.php"
+                        + " && test -s vendor/autoload.php"
+                        + " && php -l index.php"
+                        + " && echo PRIVATEBIN-OK",
+                "unzip php8.2-cli php8.2-mbstring php8.2-gd",
+                startCmd("/opt/privatebin",
+                        "php -S 0.0.0.0:8102 -t /opt/privatebin", "8102"),
+                "",
+                ""));
+
+        out.add(new Tpl(
+                "phpsysinfo",
+                "phpSysInfo 系统状态",
+                "8101",
+                "/opt/phpsysinfo",
+                "手机作为服务器的可视化状态页：CPU、内存、磁盘、网络流量、运行时间和系统概况一眼可见；"
+                        + "打开 http://<本机IP>:8101 就能看，排障前先扫一眼比翻终端快",
+                preferGitee("phpsysinfo-3.4.7.zip",
+                        "https://github.com/phpsysinfo/phpsysinfo/archive/refs/tags/v3.4.7.zip"),
+                "/opt/phpsysinfo/phpsysinfo.zip",
+                "mkdir -p /opt/phpsysinfo"
+                        + " && cd /opt/phpsysinfo"
+                        + " && unzip -qo phpsysinfo.zip"
+                        + " && cp -a phpsysinfo-3.4.7/. ."
+                        + " && rm -rf phpsysinfo-3.4.7"
+                        + " && cp -f phpsysinfo.ini.new phpsysinfo.ini"
+                        + " && test -s index.php"
+                        + " && test -s phpsysinfo.ini"
+                        + " && php -l index.php"
+                        + " && echo PHPSYSINFO-OK",
+                "unzip php8.2-cli php8.2-xml php8.2-mbstring",
+                startCmd("/opt/phpsysinfo",
+                        "php -S 0.0.0.0:8101 -t /opt/phpsysinfo", "8101"),
+                "",
                 ""));
 
         return out;
