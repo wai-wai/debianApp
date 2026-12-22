@@ -3221,7 +3221,7 @@ public final class LanPortal {
                 .append("<button class=\"dir\" type=\"submit\">新建文本文件</button></form>")
                 .append("<a class=\"mini\" href=\"/files/trash\">🗑 回收站（").append(trashN).append("）</a>")
                 .append("<span class=\"muted\">删除会先移入回收站，可恢复或永久删除</span></div></div>")
-                .append("<div class=\"muted\" style=\"margin-top:14px\">上传区支持普通批量上传（单文件 32 MB / 整批 64 MB）与「分片上传大文件」（每片 4 MB、单文件最大 1 GB，显示进度，网络异常自动重试）；按名称 / 大小 / 修改时间升序或降序排序；删除的文件 / 文件夹会先移入回收站，可随时恢复或永久删除；可新建文本文件（未写后缀自动补 .txt）并直接进入在线编辑；支持一次选择多个文件批量上传；可勾选多个文件 / 文件夹后点「打包下载选中项（ZIP）」一次下载，也可点「批量移入回收站」一次移入回收站（可恢复），或勾选后选择目标目录点「移动到…」跨目录整理文件 / 文件夹，或点「复制到…」在目标目录生成副本（两种操作的目标同名冲突都会整批拒绝、不会覆盖，复制失败自动回滚）；也可填写前缀/后缀后点「批量重命名」给选中项统一加前缀或后缀（后缀加在完整文件名末尾，同名冲突整批拒绝）；.zip 文件行内会显示「内容」与「解压」，「内容」可先在线查看压缩包条目清单与安全检查结果（只读元信息、不解压），「解压」可解压到当前目录下的同名文件夹（防越界路径、同名冲突 409 不覆盖、失败自动回滚，上限 2000 个条目 / 512 MB），也可勾选多个 .zip 文件后点「批量解压选中项」一次解压到各自同名文件夹（任一项失败整批回滚，最多 50 个）；也可勾选多个文件 / 文件夹、填写压缩包名后点「打包为 ZIP」在当前目录直接生成 ZIP 文件（默认名称 打包.zip，未写后缀自动补 .zip，同名冲突 409 不覆盖，上限 512 MB / 5000 个条目）；也可点单行「下载」/「打包 ZIP」或「打包下载当前目录」整体压缩（单次上限 512 MB / 5000 个条目，最多选 200 项）；图片（png / jpg / jpeg / gif / webp / bmp）会显示缩略图并可点「预览」看大图，音视频（mp4 / m4v / webm / ogv / mp3 / m4a / wav / ogg / flac / aac）可点「播放」在线预览并拖动进度；下载与音视频播放支持 HTTP Range 断点续传 / 分段加载（206 Partial Content），音视频预览页会列出同目录音视频（最多 100 项），可点「上一个 / 下一个」或在播放列表切换，勾选「播完自动播放下一个」后当前视频播完会自动连播下一项；播放器支持 0.5×–2× 倍速（记住选择）、按文件记忆播放进度并在下次打开时续播并显示「已从上次播放位置 … 继续」、单个循环与从头播放；视频预览会自动匹配同目录同名 .srt / .vtt / .ass / .ssa 字幕（也支持「视频名.语言.srt」多字幕），在线转为 WebVTT，可在播放器下方切换或勾选关闭「显示字幕」，并可调字幕字号（小/中/大/特大）与时间轴偏移（±0.5 秒步进、最长 ±30 秒、一键归零，按当前视频记忆）；上传/下载/编辑/管理都需要手机 App 里显示的账号 agentos 与随机密码；文本文件可在线编辑，保存直接覆盖原文件。</div>")
+                .append("<div class=\"muted\" style=\"margin-top:14px\">上传区支持普通批量上传（单文件 32 MB / 整批 64 MB）与「分片上传大文件」（每片 4 MB、单文件最大 1 GB，显示进度，网络异常自动重试）；按名称 / 大小 / 修改时间升序或降序排序；删除的文件 / 文件夹会先移入回收站，可随时恢复或永久删除；可新建文本文件（未写后缀自动补 .txt）并直接进入在线编辑；支持一次选择多个文件批量上传；可勾选多个文件 / 文件夹后点「打包下载选中项（ZIP）」一次下载，也可点「批量移入回收站」一次移入回收站（可恢复），或勾选后选择目标目录点「移动到…」跨目录整理文件 / 文件夹，或点「复制到…」在目标目录生成副本（两种操作的目标同名冲突都会整批拒绝、不会覆盖，复制失败自动回滚）；也可填写前缀/后缀后点「批量重命名」给选中项统一加前缀或后缀（后缀加在完整文件名末尾，同名冲突整批拒绝）；.zip 文件行内会显示「内容」与「解压」，「内容」可先在线查看压缩包条目清单与安全检查结果（只读元信息、不解压），「解压」可解压到当前目录下的同名文件夹（防越界路径、同名冲突 409 不覆盖、失败自动回滚，上限 2000 个条目 / 512 MB），也可勾选多个 .zip 文件后点「批量解压选中项」一次解压到各自同名文件夹（任一项失败整批回滚，最多 50 个）；也可勾选多个文件 / 文件夹、填写压缩包名后点「打包为 ZIP」在当前目录直接生成 ZIP 文件（默认名称 打包.zip，未写后缀自动补 .zip，同名冲突 409 不覆盖，上限 512 MB / 5000 个条目）；也可点单行「下载」/「打包 ZIP」或「打包下载当前目录」整体压缩（单次上限 512 MB / 5000 个条目，最多选 200 项）；图片（png / jpg / jpeg / gif / webp / bmp）会显示缩略图并可点「预览」看大图，音视频（mp4 / m4v / webm / ogv / mp3 / m4a / wav / ogg / flac / aac）可点「播放」在线预览并拖动进度；下载与音视频播放支持 HTTP Range 断点续传 / 分段加载（206 Partial Content），音视频预览页会列出同目录音视频（最多 100 项），可点「上一个 / 下一个」或在播放列表切换，勾选「播完自动播放下一个」后当前视频播完会自动连播下一项；播放器支持 0.5×–2× 倍速（记住选择）、按文件记忆播放进度并在下次打开时续播并显示「已从上次播放位置 … 继续」、单个循环与从头播放；视频预览会自动匹配同目录同名 .srt / .vtt / .ass / .ssa 字幕（也支持「视频名.语言.srt」多字幕），在线转为 WebVTT，可在播放器下方切换或勾选关闭「显示字幕」，并可调字幕字号（小/中/大/特大）与时间轴偏移（±0.5 秒步进、最长 ±30 秒、一键归零，按当前视频记忆）；视频播放页还支持网页全屏（点击「网页全屏」或按 F，Esc 退出）与键盘快捷键：空格 播放/暂停、←/→ 快退/快进 5 秒、↑/↓ 音量；上传/下载/编辑/管理都需要手机 App 里显示的账号 agentos 与随机密码；文本文件可在线编辑，保存直接覆盖原文件。</div>")
                 .append("<iframe name=\"zipFrame\" style=\"display:none\"></iframe>")
                 .append("<script>function upInfo(){var i=document.getElementById('upFile');var f=i&&i.files?i.files:[];var s=0;for(var k=0;k<f.length;k++)s+=f[k].size;var el=document.getElementById('pickInfo');if(!el)return;if(!f.length){el.textContent='可一次选多个文件 · 单文件上限 32 MB · 整批上限 64 MB';return;}el.textContent='已选 '+f.length+' 个文件 · '+(s>=1048576?(s/1048576).toFixed(1)+' MB':(s/1024).toFixed(0)+' KB');}")
                 .append("function toggleAll(c){var a=document.querySelectorAll('input[name=ck]');for(var i=0;i<a.length;i++)a[i].checked=c.checked;}")
@@ -4536,21 +4536,27 @@ public final class LanPortal {
                 .append(".pl-size{flex:0 0 auto;color:#657086;font-size:12px;font-weight:400}")
                 .append(".pl-badge{background:#2456d6;color:#fff;font-size:11px;border-radius:999px;padding:2px 7px;font-weight:400;flex:0 0 auto}")
                 .append(".pl-more{font-size:12px;color:#657086;margin-top:8px}")
+                .append(".pbox{position:relative}.fsExit{display:none}")
+                .append("body.webfs{overflow:hidden;background:#000}body.webfs .wrap{max-width:none;padding:0}body.webfs .wrap>*{display:none}")
+                .append("body.webfs .wrap>#playerCard{display:flex;position:fixed;inset:0;z-index:9999;margin:0;padding:0;border:0;border-radius:0;background:#000;align-items:center;justify-content:center}")
+                .append("body.webfs #playerCard>*{display:none!important}body.webfs #playerCard>#playerBox{display:flex!important;width:100%;height:100%;align-items:center;justify-content:center}")
+                .append("body.webfs .pbox .pv{width:100vw;height:100vh;max-height:none;object-fit:contain;border-radius:0;border:0}")
+                .append("body.webfs .fsExit{display:block;position:fixed;top:14px;right:16px;z-index:10001;background:rgba(15,23,42,.78);color:#fff;border:1px solid rgba(255,255,255,.35);border-radius:8px;padding:7px 12px;font-size:13px;cursor:pointer;font-family:inherit}")
                 .append("</style></head><body><div class=\"wrap\">")
                 .append("<h1>").append(kind).append("预览</h1><div class=\"muted\">手机内路径 /root/share/").append(esc(rel))
                 .append(" · <a href=\"").append(attr(dirUrl(parentRel))).append("\">← 返回所在目录</a>")
                 .append(" · <a href=\"/\">内网服务台</a></div>")
-                .append("<div class=\"card\"><div class=\"muted\" style=\"margin-bottom:10px\">")
+                .append("<div class=\"card\" id=\"playerCard\"><div class=\"muted\" style=\"margin-bottom:10px\">")
                 .append(esc(f.getName())).append(" · ").append(humanSize(f.length())).append(" · ").append(esc(mime)).append("</div>");
         if (video) {
-            sb.append("<video id=\"mediaPlayer\" class=\"pv\" controls preload=\"metadata\" playsinline data-rel=\"").append(attr(rel)).append("\" src=\"").append(attr(mediaUrl)).append("\">");
+            sb.append("<div id=\"playerBox\" class=\"pbox\"><video id=\"mediaPlayer\" class=\"pv\" controls preload=\"metadata\" playsinline data-rel=\"").append(attr(rel)).append("\" src=\"").append(attr(mediaUrl)).append("\">");
             for (int i = 0; i < subs.size(); i++) {
                 java.io.File sf = subs.get(i);
                 String sRel = parentRel.isEmpty() ? sf.getName() : parentRel + "/" + sf.getName();
                 sb.append("<track kind=\"subtitles\" label=\"").append(attr(subLabels.get(i))).append("\" srclang=\"zh\" src=\"/files/subtitle?path=")
                         .append(attr(urlEnc(sRel))).append("\"").append(i == 0 ? " default" : "").append(">");
             }
-            sb.append("</video>");
+            sb.append("</video><button type=\"button\" class=\"fsExit\" id=\"fsExit\">退出网页全屏 (Esc)</button></div>");
         } else {
             sb.append("<audio id=\"mediaPlayer\" class=\"aud\" controls preload=\"metadata\" data-rel=\"").append(attr(rel)).append("\" src=\"").append(attr(mediaUrl)).append("\"></audio>");
         }
@@ -4566,6 +4572,7 @@ public final class LanPortal {
                 .append("<option value=\"1.25\">1.25×</option><option value=\"1.5\">1.5×</option><option value=\"2\">2×</option></select></label>")
                 .append("<label class=\"chk\"><input type=\"checkbox\" id=\"loopOne\"> 单个循环</label>")
                 .append("<button type=\"button\" class=\"btn ghost\" id=\"replayBtn\">从头播放</button>");
+        if (video) sb.append("<button type=\"button\" class=\"btn ghost\" id=\"fsBtn\" title=\"网页全屏（F），Esc 退出\">网页全屏</button>");
         if (!subs.isEmpty()) {
             sb.append("<span class=\"sep\"></span><label>字幕 <select id=\"subSel\">");
             for (int i = 0; i < subLabels.size(); i++) {
@@ -4590,7 +4597,7 @@ public final class LanPortal {
             }
             sb.append("（.srt / .vtt 自动转为 WebVTT，.ass / .ssa 在线提取对白转 WebVTT；默认显示首条，可切换或取消勾选关闭；字号与时间轴偏移会按当前视频记在本机浏览器）</div>");
         }
-        sb.append("<div class=\"hint\">浏览器内直接播放，支持拖动进度（HTTP Range 分段加载）；播完默认自动切到同目录下一个音视频，可取消勾选关闭；支持 0.5×–2× 倍速、按文件记忆播放进度并续播、单个循环与从头播放；视频会自动匹配同目录同名 .srt / .vtt / .ass / .ssa 字幕（在线转为 WebVTT，可切换或关闭字幕，并支持字幕字号四档与 ±0.5 秒时间轴偏移调节）；切换与连播不经过第三方服务。</div></div>");
+        sb.append("<div class=\"hint\">浏览器内直接播放，支持拖动进度（HTTP Range 分段加载）；播完默认自动切到同目录下一个音视频，可取消勾选关闭；支持 0.5×–2× 倍速、按文件记忆播放进度并续播、单个循环与从头播放；视频会自动匹配同目录同名 .srt / .vtt / .ass / .ssa 字幕（在线转为 WebVTT，可切换或关闭字幕，并支持字幕字号四档与 ±0.5 秒时间轴偏移调节）；视频支持网页全屏（F / Esc）与键盘快捷键：空格 播放/暂停、←/→ 快退/快进 5 秒、↑/↓ 音量；切换与连播不经过第三方服务。</div></div>");
         sb.append("<div class=\"card playlist\"><div class=\"pl-head\"><b>同目录播放列表</b><span class=\"muted\">共 ").append(total)
                 .append(" 个音视频 · 当前第 ").append(curIdx >= 0 ? (curIdx + 1) : 1).append(" / ").append(total >= 1 ? total : 1).append(" 个</span></div>");
         for (int i = from; i < to; i++) {
@@ -4634,6 +4641,9 @@ public final class LanPortal {
                 .append("function applySub(){var tt=p.textTracks;if(!tt||!subSel||!subOn)return;var want=subOn.checked?(parseInt(subSel.value,10)||0):-1;for(var i=0;i<tt.length;i++){tt[i].mode=(i===want)?'showing':'disabled';}applyOffset();}")
                 .append("if(subSel&&subOn){var trks=document.querySelectorAll('track');for(var ti=0;ti<trks.length;ti++){trks[ti].addEventListener('load',applyOffset);}applySub();subOn.addEventListener('change',function(){applySub();setTimeout(applyOffset,80);});subSel.addEventListener('change',function(){applySub();setTimeout(applyOffset,120);});if(subOff!==0){var rt=0;var wf=function(){applyOffset();if(rt++<15)setTimeout(wf,120);};setTimeout(wf,50);}}")
                 .append("function fmt(t){t=Math.max(0,Math.floor(t||0));var m=Math.floor(t/60),s=t%60;return m+':'+(s<10?'0':'')+s;}")
+                .append("var fsBtn=document.getElementById('fsBtn'),fsExit=document.getElementById('fsExit');function fsOn(){return document.body.classList.contains('webfs');}function setFs(on){if(!fsBtn)return;if(on){document.body.classList.add('webfs');fsBtn.textContent='退出网页全屏';try{window.scrollTo(0,0);}catch(e){}}else{document.body.classList.remove('webfs');fsBtn.textContent='网页全屏';}}function toggleFs(){setFs(!fsOn());}")
+                .append("if(fsBtn)fsBtn.addEventListener('click',toggleFs);if(fsExit)fsExit.addEventListener('click',function(){setFs(false);});")
+                .append("document.addEventListener('keydown',function(e){if(e.ctrlKey||e.metaKey||e.altKey)return;var tg=e.target&&e.target.tagName;if(tg==='INPUT'||tg==='SELECT'||tg==='TEXTAREA')return;var k=e.key;if(k===' '||k==='Spacebar'){e.preventDefault();if(p.paused){var pr=p.play();if(pr&&pr.catch)pr.catch(function(){});}else p.pause();}else if(k==='ArrowLeft'){e.preventDefault();p.currentTime=Math.max(0,p.currentTime-5);}else if(k==='ArrowRight'){e.preventDefault();p.currentTime=isFinite(p.duration)?Math.min(p.duration,p.currentTime+5):p.currentTime+5;}else if(k==='ArrowUp'){e.preventDefault();p.volume=Math.min(1,Math.round((p.volume+0.05)*100)/100);}else if(k==='ArrowDown'){e.preventDefault();p.volume=Math.max(0,Math.round((p.volume-0.05)*100)/100);}else if(k==='f'||k==='F'){if(fsBtn){e.preventDefault();toggleFs();}}else if(k==='Escape'){if(fsOn()){e.preventDefault();setFs(false);}}});")
                 .append("function savePos(){if(p.ended)return;var t=p.currentTime;if(t>0.5&&isFinite(p.duration)&&t<p.duration-0.5)set(KP,String(t));}")
                 .append("var lastSave=0;p.addEventListener('timeupdate',function(){var now=Date.now();if(now-lastSave>=1000){lastSave=now;savePos();}});p.addEventListener('pause',savePos);p.addEventListener('pagehide',savePos);")
                 .append("function clearPos(){del(KP);if(tip)tip.className='tip';}")

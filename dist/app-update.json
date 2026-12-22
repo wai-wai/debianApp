@@ -1,7 +1,7 @@
 {
-  "versionName": "3.5.62",
-  "versionCode": 354,
-  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.62",
-  "notes": "## 3.5.62 · 共享文件夹视频 ASS / SSA 外挂字幕兼容并在线转 WebVTT\n\n- 字幕自动匹配与 /files/subtitle 扩展支持 .ass / .ssa：在线解析 [Events] 的 Dialogue 对白转为 WebVTT，兼容 UTF-8 / UTF-16 BOM 与 GBK 编码、自定义 Format 列顺序与旧版 SSA 格式。\n- 自动去除 {\\...} 样式覆盖标签与绘图事件，\\N 转换行、\\h 转空格，保留文本逗号并做 HTML 转义，跳过注释与无效时间。\n- 同名多字幕排序 VTT > SRT > ASS/SSA；播放页仍可切换多语言字幕并复用字号四档与时间轴偏移。\n- 五号机 3.5.62/354 真机验证通过；30 项接口/HTML 断言与 Edge 真实浏览器 ASS 中文显示、多行文本、切换 en SRT 验证全过。\n- APK 分三卷（apk.part0 + apk.part1 + apk.part2，合并即可），sha256 见 apk-manifest.json。versionCode 354。",
-  "publishedAt": "2026-12-22 13:02:06"
+  "versionName": "3.5.63",
+  "versionCode": 355,
+  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.63",
+  "notes": "## 3.5.63 · 共享文件夹视频播放器网页全屏与键盘快捷键\n\n- 视频预览页新增「网页全屏」按钮：隐藏页面其他区域，视频按比例铺满整个浏览器视口，右上角提供「退出网页全屏 (Esc)」，退出后恢复原布局与播放列表。\n- 新增键盘快捷键：空格 播放/暂停、←/→ 快退/快进 5 秒、↑/↓ 音量 ±0.05、F 切换网页全屏、Esc 退出；输入框、下拉框与文本域聚焦时不拦截。\n- 音频页不显示网页全屏按钮，但空格与方向键快捷键同样可用；字幕、倍速、续播、循环、自动连播保持正常。\n- 五号机 3.5.63/355 真机验证通过；32 项接口/HTML 断言与 Edge 真实浏览器快捷键、全屏样式与退出验证全过。\n- APK 分三卷（apk.part0 + apk.part1 + apk.part2，合并即可），sha256 见 apk-manifest.json。versionCode 355。",
+  "publishedAt": "2026-12-22 13:26:52"
 }
