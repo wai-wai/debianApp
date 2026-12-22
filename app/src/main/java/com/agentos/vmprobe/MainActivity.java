@@ -12906,6 +12906,9 @@ public class MainActivity extends Activity {
             case "mailpit": return Icons.PLUG;
             case "vikunja": return Icons.GRID;
             case "sftpgo": return Icons.BRANCH;
+            case "beszel": return Icons.GAUGE;
+            case "kanboard": return Icons.GRID;
+            case "homebox": return Icons.BOX;
             default: return Icons.PLUG;
         }
     }
@@ -16490,9 +16493,20 @@ public class MainActivity extends Activity {
         File lf = new File(getFilesDir(), "rootfs" + logPath);
         //noinspection ResultOfMethodCallIgnored
         lf.delete();
-        Thread th = new Thread(() -> guestRun(wrap));
-        th.setDaemon(true);
-        th.start();
+        /* 3.5.89：nativeExecAny 固定用 3 号槽，而 App 刚启动时自启线程也在用这个槽跑一长串
+           「拉起已有服务」命令；撞上时 guestRun 2 秒就返回「[繁忙]」而不是执行，以前直接当成
+           after 日志 60 秒没建立（误报脚本解析失败）。这里把「繁忙」当成可以等的状态：等自启
+           那串命令跑完再自动重试，最多等 15 分钟；只有确实返回了非繁忙错误才判失败。 */
+        final java.util.concurrent.atomic.AtomicReference<String> ret =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        final Thread[] cur = new Thread[1];
+        Runnable launch = () -> {
+            String r = guestRun(wrap);
+            ret.set(r);
+        };
+        cur[0] = new Thread(launch);
+        cur[0].setDaemon(true);
+        cur[0].start();
         long deadline = System.currentTimeMillis() + 30L * 60 * 1000;
         /* 3.4.55：日志文件 60 秒都不出现 → wrap 脚本在 sh 解析阶段就挂了（整段拒绝执行，
            重定向都没建立）。真机踩过：after 里混进一行 C 风格注释，dash 直接语法错误，
@@ -16502,14 +16516,32 @@ public class MainActivity extends Activity {
         String txt = "";
         while (System.currentTimeMillis() < deadline) {
             Thread.sleep(500);
+            if (!lf.exists()) {
+                if (!cur[0].isAlive() && System.currentTimeMillis() - t0 > 2500) {
+                    String r = ret.get() == null ? "" : ret.get();
+                    if (r.contains("繁忙")) {
+                        if (System.currentTimeMillis() - t0 > 15L * 60 * 1000) {
+                            return "执行槽一直被后台自启占着，after 脚本等了 15 分钟还没轮到，"
+                                    + "请等地面服务自启完后再点一次安装。";
+                        }
+                        ret.set(null);
+                        cur[0] = new Thread(launch);
+                        cur[0].setDaemon(true);
+                        cur[0].start();
+                        continue;
+                    }
+                    return "after 脚本没跑起来：" + r;
+                }
+                if (!logSeen && System.currentTimeMillis() - t0 > 60_000) {
+                    return "after 日志 60 秒都没建立——after 脚本在 sh 解析阶段就没跑起来"
+                            + "（多半是脚本里混了 dash 不认的写法，比如 /* */ 注释），整段被拒绝执行。"
+                            + "修脚本后重装即可。";
+                }
+                continue;
+            }
+            logSeen = true;
             txt = readTextFile(lf);
             if (txt.contains("__TPL_DONE__")) break;
-            if (!logSeen && lf.exists()) logSeen = true;
-            if (!logSeen && System.currentTimeMillis() - t0 > 60_000) {
-                return "after 日志 60 秒都没建立——after 脚本在 sh 解析阶段就没跑起来"
-                        + "（多半是脚本里混了 dash 不认的写法，比如 /* */ 注释），整段被拒绝执行。"
-                        + "修脚本后重装即可。";
-            }
             if (Thread.currentThread().isInterrupted()) break;
         }
         /* 日志尾巴给失败时看：最后 40 行，别把整份 5000 行的解包清单塞进对话框 */
@@ -17352,11 +17384,15 @@ public class MainActivity extends Activity {
         //noinspection ResultOfMethodCallIgnored
         out.delete();
         try {
-            MainActivity.nativeExecAnyExternal(getFilesDir().getAbsolutePath(), cmd, out.getAbsolutePath());
+            String ret = MainActivity.nativeExecAnyExternal(getFilesDir().getAbsolutePath(), cmd, out.getAbsolutePath());
+            String fileOut = readTextFile(out);
+            /* 槽被自启占住时 native 直接返回「[繁忙]…」，没有打开输出文件；把这句话带回去给
+               runAfterToLog 识别并等待重试，不能再读空文件把它吞掉。 */
+            if (ret != null && ret.contains("繁忙")) return ret;
+            return fileOut.isEmpty() && ret != null ? ret : fileOut;
         } catch (Throwable e) {
             return "执行失败：" + e;
         }
-        return readTextFile(out);
     }
 
     /** 3.4.57：「停下」以前只置 quit 标志，apt/dpkg 卡死时（12% 零流量）要等满超时才松手，
@@ -19737,6 +19773,9 @@ public class MainActivity extends Activity {
             case "freshrss": return "/opt/freshrss/.admin-pwd";
             case "vikunja": return "/opt/vikunja/.admin-pwd";
             case "sftpgo": return "/opt/sftpgo/.admin-pwd";
+            case "beszel": return "/opt/beszel/.admin-pwd";
+            case "kanboard": return "/opt/kanboard/.admin-pwd";
+            case "homebox": return "/opt/homebox/.admin-pwd";
             default: return "";
         }
     }
@@ -19781,6 +19820,9 @@ public class MainActivity extends Activity {
         if (dir.contains("mailpit")) return "mailpit";
         if (dir.contains("vikunja")) return "vikunja";
         if (dir.contains("sftpgo")) return "sftpgo";
+        if (dir.contains("beszel")) return "beszel";
+        if (dir.contains("kanboard")) return "kanboard";
+        if (dir.contains("homebox")) return "homebox";
         return "";
     }
 
@@ -19812,6 +19854,9 @@ public class MainActivity extends Activity {
             case "freshrss": return "FreshRSS RSS 阅读器";
             case "vikunja": return "Vikunja 待办清单";
             case "sftpgo": return "SFTPGo 文件传输";
+            case "beszel": return "Beszel 资源监控面板";
+            case "kanboard": return "Kanboard 任务看板";
+            case "homebox": return "HomeBox 家庭物品管理";
             default: return key;
         }
     }
@@ -20440,6 +20485,17 @@ public class MainActivity extends Activity {
             case "freshrss": title = "FreshRSS RSS 阅读器"; note = "网页登录账号密码（HTTP 入口；登录后可在设置里改语言/主题）"; break;
             case "vikunja": title = "Vikunja 待办清单"; note = "网页登录账号密码（HTTP 入口；登录后可在设置里改语言/头像）"; break;
             case "sftpgo": title = "SFTPGo 文件传输"; note = "Web 管理台与 SFTP 登录账号密码（管理台 8110 / SFTP 2022 / HTTP 入口）"; break;
+            case "beszel":
+                title = "Beszel 资源监控面板";
+                note = "网页登录邮箱与密码（HTTP 入口；登录邮箱 admin@example.com，首次启动自动建管理员）";
+                acct = "邮箱  admin@example.com　密码  ";
+                break;
+            case "kanboard": title = "Kanboard 任务看板"; note = "网页登录账号密码（HTTP 入口；账号 admin，已将默认口令改为随机强密码）"; break;
+            case "homebox":
+                title = "HomeBox 家庭物品管理";
+                note = "网页登录邮箱与密码（HTTP 入口；登录邮箱 admin@example.com，自动建管理员并关闭后续注册）";
+                acct = "邮箱  admin@example.com　密码  ";
+                break;
             default: return null;
         }
         final String pwd = authPwdOf(key);
@@ -22463,6 +22519,9 @@ public class MainActivity extends Activity {
             case "adguardhome": return new String[]{"运维", "⛨", "局域网广告与跟踪过滤", "", ""};
             case "gotify": return new String[]{"运维", "🔔", "轻量消息推送", "", ""};
             case "gitea": return new String[]{"运维", "⎇", "私有 Git 仓库", "", ""};
+            case "beszel": return new String[]{"运维", "◉", "资源监控面板，CPU / 内存 / 磁盘 / 网络", "", ""};
+            case "kanboard": return new String[]{"效率", "▦", "轻量看板任务管理", "", ""};
+            case "homebox": return new String[]{"生活", "⌂", "家庭物品台账，位置 / 照片 / 保修", "", ""};
             default: {
                 String d = t.note == null ? "" : t.note;
                 int cut = d.indexOf('：');

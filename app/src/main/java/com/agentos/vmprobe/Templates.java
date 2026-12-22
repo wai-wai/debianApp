@@ -146,6 +146,9 @@ final class Templates {
                 case "mailpit": return 10;
                 case "vikunja": return 51;
                 case "sftpgo": return 16;
+                case "beszel": return 12;
+                case "kanboard": return 5;
+                case "homebox": return 12;
                 default: return 0;
             }
         }
@@ -1048,12 +1051,15 @@ final class Templates {
             case "dokuwiki":
             case "freshrss":
             case "vikunja":
+            case "kanboard":
+            case "homebox":
                 return "备忘提醒";
             case "restic":
             case "gatus":
             case "phpsysinfo":
             case "glance":
             case "librespeed":
+            case "beszel":
                 return "监控运维";
             default:
                 return "其他";
@@ -1078,6 +1084,9 @@ final class Templates {
             case "freshrss":
             case "vikunja":
             case "sftpgo":
+            case "beszel":
+            case "kanboard":
+            case "homebox":
                 return true;
             default:
                 return false;
@@ -2423,6 +2432,122 @@ final class Templates {
                 "",
                 startCmd("/opt/sftpgo", "./serve.sh", "8110"),
                 "/opt/sftpgo/serve.sh",
+                ""));
+
+        /* 3.5.89：第四批便捷服务——资源监控、轻量看板、家庭物品台账 */
+        out.add(new Tpl(
+                "beszel",
+                "Beszel 资源监控面板",
+                "8111",
+                "/opt/beszel",
+                "轻量服务器资源监控中心：网页查看 CPU / 内存 / 磁盘 / 网络历史曲线与告警；"
+                        + "装完自动建好管理员 admin@example.com 随机强密码（详情页可看可复制），"
+                        + "在面板里添加系统后按提示部署 Agent 即可监控多台设备",
+                proxyFirst("https://github.com/henrygd/beszel/releases/download/v0.21.2/beszel_linux_arm64.tar.gz"),
+                "/opt/beszel/beszel.tar.gz",
+                "mkdir -p /opt/beszel && cd /opt/beszel"
+                        + " && tar xzf beszel.tar.gz"
+                        + " && rm -f readme.md LICENSE"
+                        + " && chmod +x beszel"
+                        + " && timeout 10 ./beszel --version"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd"
+                        + " && printf '%s\\n'"
+                        + " '#!/bin/sh'"
+                        + " 'export PATH=" + SVC_PATH + "'"
+                        + " 'cd /opt/beszel'"
+                        + " 'P=$(cat .admin-pwd)'"
+                        + " 'export USER_EMAIL=\"admin@example.com\"'"
+                        + " 'export USER_PASSWORD=\"$P\"'"
+                        + " 'export APP_URL=\"http://__LAN_IP__:8111\"'"
+                        + " 'exec ./beszel serve --http 0.0.0.0:8111 --dir /opt/beszel/beszel_data'"
+                        + " > serve.sh"
+                        + " && chmod +x serve.sh"
+                        + " && sh -n serve.sh"
+                        + " && echo BESZEL-OK",
+                "",
+                startCmd("/opt/beszel", "./serve.sh", "8111"),
+                "/opt/beszel/serve.sh",
+                ""));
+
+        out.add(new Tpl(
+                "kanboard",
+                "Kanboard 任务看板",
+                "8112",
+                "/opt/kanboard",
+                "极简看板式任务管理：泳道 / 列拖拽、子任务、截止日期、附件与评论，资源占用远低于大型项目管理；"
+                        + "PHP + SQLite 免数据库，装完自动把默认口令改为 admin 随机强密码（详情页可看可复制）",
+                proxyFirst("https://github.com/kanboard/kanboard/archive/refs/tags/v1.2.60.zip"),
+                "/opt/kanboard/kanboard.zip",
+                "mkdir -p /opt/kanboard && cd /opt/kanboard"
+                        + " && unzip -qo kanboard.zip"
+                        + " && cp -a kanboard-1.2.60/. ."
+                        + " && rm -rf kanboard-1.2.60"
+                        + " && mkdir -p data"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd"
+                        + " && php cli db:migrate >/dev/null"
+                        + " && P=$(cat .admin-pwd)"
+                        + " && printf '%s\\n%s\\n' \"$P\" \"$P\" | php cli user:reset-password admin >/dev/null"
+                        + " && test -s data/db.sqlite"
+                        + " && echo KANBOARD-OK",
+                "unzip php8.2-cli php8.2-sqlite3 php8.2-gd php8.2-mbstring php8.2-xml",
+                startCmd("/opt/kanboard",
+                        "php -S 0.0.0.0:8112 -t /opt/kanboard", "8112"),
+                "",
+                ""));
+
+        out.add(new Tpl(
+                "homebox",
+                "HomeBox 家庭物品管理",
+                "8113",
+                "/opt/homebox",
+                "给家里的东西建电子台账：按房间 / 箱子分层的位置、标签、照片附件、购买价格与保修提醒，"
+                        + "找东西、搬家、盘点时手机打开就能查；单二进制 + SQLite，装完自动建好 admin@example.com "
+                        + "随机强密码（详情页可看可复制）并关闭后续注册",
+                proxyFirst("https://github.com/hay-kot/homebox/releases/download/v0.10.3/homebox_Linux_arm64.tar.gz"),
+                "/opt/homebox/homebox.tar.gz",
+                "mkdir -p /opt/homebox/data && cd /opt/homebox"
+                        + " && tar xzf homebox.tar.gz"
+                        + " && chmod +x homebox"
+                        + " && timeout 10 ./homebox --version >/dev/null"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd"
+                        + " && if [ ! -s .initialized ]; then"
+                        + " printf '%s\\n'"
+                        + " 'import json, urllib.request'"
+                        + " 'p = open(\"/opt/homebox/.admin-pwd\").read().strip()'"
+                        + " 'data = json.dumps({\"email\": \"admin@example.com\", \"name\": \"admin\", \"password\": p}).encode()'"
+                        + " 'req = urllib.request.Request(\"http://127.0.0.1:18113/api/v1/users/register\", data=data, headers={\"Content-Type\": \"application/json\"}, method=\"POST\")'"
+                        + " 'with urllib.request.urlopen(req, timeout=5) as r:'"
+                        + " '    print(r.status)'"
+                        + " > init.py;"
+                        + " ./homebox --web-host 127.0.0.1 --web-port 18113 --storage-data /opt/homebox/data"
+                        + " --storage-sqlite-url 'file:/opt/homebox/data/homebox.db?_pragma=busy_timeout(999)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)'"
+                        + " --options-allow-registration true >/opt/homebox/init.log 2>&1 &"
+                        + " HP=$!;"
+                        + " i=0; while [ $i -lt 40 ]; do"
+                        + " python3 -c 'import urllib.request; urllib.request.urlopen(\"http://127.0.0.1:18113/api/v1/status\", timeout=1)' >/dev/null 2>&1 && break;"
+                        + " i=$((i+1)); sleep 0.5; done;"
+                        + " python3 init.py || { kill $HP 2>/dev/null; wait $HP 2>/dev/null; cat /opt/homebox/init.log; exit 1; };"
+                        + " kill $HP 2>/dev/null; wait $HP 2>/dev/null;"
+                        + " printf 'ok\\n' > .initialized;"
+                        + " fi"
+                        + " && printf '%s\\n'"
+                        + " '#!/bin/sh'"
+                        + " 'export PATH=" + SVC_PATH + "'"
+                        + " 'cd /opt/homebox'"
+                        + " 'export HBOX_OPTIONS_ALLOW_REGISTRATION=false'"
+                        + " 'exec ./homebox --web-host 0.0.0.0 --web-port 8113 --storage-data /opt/homebox/data --storage-sqlite-url \"file:/opt/homebox/data/homebox.db?_pragma=busy_timeout(999)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)\"'"
+                        + " > serve.sh"
+                        + " && chmod +x serve.sh"
+                        + " && sh -n serve.sh"
+                        + " && test -s data/homebox.db"
+                        + " && test -s .initialized"
+                        + " && echo HOMEBOX-OK",
+                "",
+                startCmd("/opt/homebox", "./serve.sh", "8113"),
+                "/opt/homebox/serve.sh",
                 ""));
 
         return out;
