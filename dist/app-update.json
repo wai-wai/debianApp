@@ -1,7 +1,7 @@
 {
-  "versionName": "3.5.82",
-  "versionCode": 374,
-  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.82",
-  "notes": "## 3.5.82 · 播放器时间跳转与 ±30 秒快进退\n\n- 视频与音频预览页工具行新增时间跳转输入框与「跳转」「-30s」「+30s」按钮及行内提示；支持秒数、带小数的秒、mm:ss、h:mm:ss，回车直接跳转。\n- 跳转与快进退均夹取到 0 与总时长之间，并提示「已跳转到 0:02」「已快进 30 秒 · 0:05」「已快退 30 秒 · 0:00」；空输入或非法格式红色提示。\n- 新增快捷键 PageUp 快进 30 秒、PageDown 快退 30 秒（视频/音频通用）；快捷键面板新增一行，有字幕视频 18 项、无字幕视频 16 项、音频 11 项。\n- 五号机 3.5.82/374 真机验证通过；44 项接口/HTML 断言与 Edge 真实浏览器 26 项断言通过。\n- APK 分三卷（apk.part0 + apk.part1 + apk.part2，合并即可），sha256 见 apk-manifest.json。versionCode 374。",
-  "publishedAt": "2026-12-22 22:05:29"
+  "versionName": "3.5.83",
+  "versionCode": 375,
+  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.83",
+  "notes": "## 3.5.83 · 播放列表手动排序（上移 / 下移并记忆顺序）\n\n- 预览页播放列表排序下拉新增「手动排序」模式，选择后每项显示 ↑ / ↓ 按钮，可上移或下移调整播放顺序。\n- 手动顺序按目录保存在本机浏览器，刷新或切换文件后保持，再次切回手动排序会恢复上次保存的顺序；未记录的新文件自动排到末尾。\n- 重排同步刷新「上一个 / 下一个」、头部「当前第 N / 总数 个」、顺序连播、列表循环与快捷键导航。\n- 点击按钮或用键盘 Enter / 空格移动不会触发页面跳转或播放/暂停；搜索、类型筛选与收藏可与手动排序叠加使用。\n- 五号机 3.5.83/375 真机验证通过；28 项接口/HTML 断言与 Edge 真实浏览器 53 项断言通过。\n- APK 分三卷（apk.part0 + apk.part1 + apk.part2，合并即可），sha256 见 apk-manifest.json。versionCode 375。",
+  "publishedAt": "2026-12-22 22:27:30"
 }
