@@ -1,6 +1,6 @@
 import hashlib, json, os, shutil
-apk = r"D:\work\virtual\build-3565\app\outputs\apk\debug\app-debug.apk"
-out = r"D:\work\virtual\artifacts\apk-parts-3.5.65"
+apk = r"D:\work\virtual\build-3566\app\outputs\apk\debug\app-debug.apk"
+out = r"D:\work\virtual\artifacts\apk-parts-3.5.66"
 if os.path.isdir(out): shutil.rmtree(out)
 os.makedirs(out)
 raw = open(apk, "rb").read()
@@ -11,9 +11,10 @@ for i in range(0, len(raw), CH):
     name = "apk.part%d" % (i // CH)
     open(os.path.join(out, name), "wb").write(chunk)
     parts.append({"name": name, "size": len(chunk), "sha256": hashlib.sha256(chunk).hexdigest()})
-man = {"versionName": "3.5.65", "versionCode": 357, "file": "app-debug.apk",
+man = {"versionName": "3.5.66", "versionCode": 358, "file": "app-debug.apk",
        "size": len(raw), "sha256": hashlib.sha256(raw).hexdigest(), "parts": parts}
 open(os.path.join(out, "apk-manifest.json"), "w", encoding="utf-8").write(json.dumps(man, ensure_ascii=False, indent=2) + "\n")
 print(json.dumps(man, ensure_ascii=False, indent=2))
+
 
 
