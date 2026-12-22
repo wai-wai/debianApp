@@ -1,0 +1,22 @@
+# 3.5.62 共享文件夹视频 ASS / SSA 外挂字幕兼容并在线转 WebVTT · 发版记录
+
+- **版本**：`versionCode 354` / `3.5.62`
+- **APK**：`build-3562\app\outputs\apk\debug\app-debug.apk`
+  - 大小：191,058,502 B
+  - sha256：`d7483e7806af336c57bd3150a7264ee74734a8a2c7bf13be504352184aed6074`
+- **分卷**：`artifacts/apk-parts-3.5.62/`
+  - `apk-manifest.json`：662 B，sha256 `a164fe745ef26fd3e94a685ea37993c40289c728d6db49a558c35303b8bffbf7`
+  - `apk.part0`：83,886,080 B，sha256 `44548629260209ea668e229f4a173f1d1399036dd3bc90650477f7231492ac70`
+  - `apk.part1`：83,886,080 B，sha256 `17174bcbf4b58fac7e96ee62360a3869e95bd92899462c3940c59c7083799ecb`
+  - `apk.part2`：23,286,342 B，sha256 `815098c8da8a7aa2e2fa1ba8471054f52449c4e8f1e0caee50889ca6ec0ff803`
+- **构建**：`JAVA_HOME=D:\android\jdk17`、`ANDROID_HOME=D:\android\sdk`，`.\gradlew.bat clean assembleDebug -I artifacts\_build3562.gradle --offline --console=plain`；首轮 `BUILD SUCCESSFUL in 29s`（39 tasks）；修复 `{\p1}` 绘图事件识别正则漏掉前导匹配后重新 clean 构建 `BUILD SUCCESSFUL in 22s`（39 tasks），最终版为后一次产物并重新安装五号机。
+- **五号机真机验证**：`2020ba9a`（vivo V1921A Android 10，IP 192.168.0.5）安装最终版成功（lastUpdateTime 2026-12-22 12:56:30 → 2026-12-22 12:58:38），桌面图标启动后 `/api/status` 返回 `vivo V1921A · Debian 环境 3.5.62 (354)`、`httpsAvailable=true`。
+- **端到端验证（30 项全过）**：`_test62.py` 经 HTTPS 8446 / HTTP 8086 覆盖：UTF-8 BOM 标准 ASS 转换 200 `text/vtt; charset=utf-8`、inline、nosniff、no-store；HEAD 空正文且 `Content-Length` 与正文一致；两条有效 cue（`0–2s` 文本 `ASS 字幕：共享文件夹,预览`，`2.1–3.5s` 文本 `第一行\n第二行 空格 & <tag>` 转义为 `&amp; &lt;tag&gt;`）、样式标签 `\an8\i1\b0` 去除、文本内逗号保留；`{\p1}` 绘图行与 `Comment`/坏时间行跳过；自定义 `Format: Start, End, Text, Style` 顺序与大写 `.ASS` 正常；SSA 旧格式 `Marked=0`、三位毫秒正常；GBK 编码 ASS 输出中文；空对白 ASS 400 且文案含 ASS、`.txt` 415 且文案含 `.ass/.ssa`、缺路径 400、不存在 404；HTTP 8086 一致；`01-ASS视频.mp4` 匹配 2 条轨道（`字幕` 指向 `.ass` 默认 + `字幕 · en` 指向 `.en.srt`）；`02-视频.mp4` 同目录 srt 与 ssa 时 srt 为「字幕」、ssa 为「字幕 (ssa)」；匹配提示与目录页页脚含 `.ass / .ssa` 说明；清理后根目录恢复 3 项基线（`电脑文件`、`配置示例`、`测试文件 3.5.28.txt`）、回收站为空。
+- **Edge 真实浏览器验证**：无头 Edge 经 CDP 打开真机 `演示62/01-演示视频.mp4`（`01-演示视频.ass` + `01-演示视频.en.srt`）：`track` 标签 `字幕`、`字幕 · en`，首轨 src 指向 `.ass` 且默认 `showing`，两轨模式 `showing`/`disabled`；ASS 轨 `cues=2`、时间 `[0,1.9]/[2.1,2.95]`、文本「ASS 字幕：共享文件夹预览」与 `第一行\n第二行 空格`（覆盖标签清除、`\N` 换行、`\h` 空格、绘图行未出现）；`currentTime=1.2` 活动字幕「ASS 字幕：共享文件夹预览」，`currentTime=2.4` 活动字幕双行文本；切换下拉到「字幕 · en」后第二轨 `showing`、首轨 `disabled`，`cues=1` 活动字幕「English subtitle from SRT」；网络事件确认 `.ass` 与 `.en.srt` 字幕接口均 200 `text/vtt`；3.5.61 字号/偏移控件保持默认 `19` / `0.0s` 正常。
+- **截图**：`artifacts/3.5.62/media-ass-subtitle.png`（1000x1176，85,397 B，默认 ASS 轨显示「ASS 字幕：共享文件夹预览」）、`artifacts/3.5.62/media-ass-en.png`（1000x1176，84,533 B，切换 en SRT 显示「English subtitle from SRT」）。
+- **Gitee Release**：`v3.5.62`，标题「v3.5.62 共享文件夹视频 ASS / SSA 外挂字幕兼容并在线转 WebVTT」，tag `v3.5.62`（提交 `9cf304e`），创建接口 HTTP 200，发布 JSON `created_at=2026-12-22T13:02:06+08:00`。
+  - 附件：`apk-manifest.json`（`4280591`）、`apk.part0`（`4280593`）、`apk.part1`（`4280595`）、`apk.part2`（`4280596`）。
+  - 上传前删除旧版 v3.5.60 的 4 个 APK 附件（`4279692`/`4279706`/`4279711`/`4279712`，均返回 `{"error":0,"msg":"删除附件成功"}`），仓库保留最近两版 APK（v3.5.61 / v3.5.62）。
+  - 匿名下载 4 个附件跟随跳转后均 HTTP 200，大小与 sha256 与本地一致；v3.5.60 part0 已 404，保留的 v3.5.61 manifest 与 part0 匿名下载 200。
+- **文档回填**：README 顶部 P178 + 末尾 3.5.62 小节与两张截图；`tools/roadmap-remaining.md` 第 32 项已完成；`dist/app-update.json` 更新为 3.5.62 / 354（publishedAt `2026-12-22 13:02:06`）；`artifacts/_split.py` 指向 `build-3562` / `apk-parts-3.5.62` / 3.5.62 / 354；`tools/plan-3.5.62-ass-subtitles.md` 已提交。
+- **设备说明**：本轮仅五号机安装验证，其余在线手机按约定晚上统一回归；frp 调研规划按用户要求暂不执行；荣耀6/Android 6/armv7 不记录、不推进。
