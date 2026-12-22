@@ -4541,6 +4541,9 @@ public final class LanPortal {
                 .append(".pl-badge{background:#2456d6;color:#fff;font-size:11px;border-radius:999px;padding:2px 7px;font-weight:400;flex:0 0 auto}")
                 .append(".pl-more{font-size:12px;color:#657086;margin-top:8px}")
                 .append(".pbox{position:relative}.fsExit{display:none}.vol{width:96px;vertical-align:middle}.pict{width:86px;vertical-align:middle}.pval{display:inline-block;min-width:38px;text-align:right;font-size:12px;color:#475569}.snapmsg{display:none;font-size:12px;color:#146c3a;margin-left:4px}.snapmsg.show{display:inline}.pipmsg{display:none;font-size:12px;color:#b42318}.pipmsg.show{display:inline}")
+                .append(".keys-mask{display:none;position:fixed;inset:0;z-index:10002;background:rgba(15,23,42,.62);align-items:center;justify-content:center;padding:16px}.keys-mask.show{display:flex}")
+                .append(".keys-box{background:#fff;color:#1b2330;border-radius:14px;box-shadow:0 24px 60px rgba(15,23,42,.35);padding:16px 18px;width:100%;max-width:520px;max-height:86vh;overflow:auto}.keys-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;font-size:15px}")
+                .append(".keys-grid{display:grid;grid-template-columns:auto 1fr;gap:8px 12px;align-items:center;font-size:13px;line-height:1.5}.keys-grid .kbd{justify-self:start;display:inline-block;background:#eef2f8;border:1px solid #d5dcea;border-radius:6px;padding:2px 8px;font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#1b2330;white-space:nowrap}.keys-foot{margin-top:12px;font-size:12px;color:#657086}")
                 .append("body.webfs{overflow:hidden;background:#000}body.webfs .wrap{max-width:none;padding:0}body.webfs .wrap>*{display:none}")
                 .append("body.webfs .wrap>#playerCard{display:flex;position:fixed;inset:0;z-index:9999;margin:0;padding:0;border:0;border-radius:0;background:#000;align-items:center;justify-content:center}")
                 .append("body.webfs #playerCard>*{display:none!important}body.webfs #playerCard>#playerBox{display:flex!important;width:100%;height:100%;align-items:center;justify-content:center}")
@@ -4562,9 +4565,9 @@ public final class LanPortal {
                 sb.append("<track kind=\"subtitles\" label=\"").append(attr(subLabels.get(i))).append("\" srclang=\"zh\" src=\"/files/subtitle?path=")
                         .append(attr(urlEnc(sRel))).append("\"").append(i == 0 ? " default" : "").append(">");
             }
-            sb.append("</video><button type=\"button\" class=\"fsExit\" id=\"fsExit\">退出网页全屏 (Esc)</button></div>");
+            sb.append("</video><button type=\"button\" class=\"fsExit\" id=\"fsExit\">退出网页全屏 (Esc)</button>").append(keysPanelHtml(true)).append("</div>");
         } else {
-            sb.append("<audio id=\"mediaPlayer\" class=\"aud\" controls preload=\"metadata\" data-rel=\"").append(attr(rel)).append("\" src=\"").append(attr(mediaUrl)).append("\"></audio>");
+            sb.append("<audio id=\"mediaPlayer\" class=\"aud\" controls preload=\"metadata\" data-rel=\"").append(attr(rel)).append("\" src=\"").append(attr(mediaUrl)).append("\"></audio>").append(keysPanelHtml(false));
         }
         sb.append("<div class=\"bar\">");
         if (prevHref != null) sb.append("<a class=\"btn ghost\" id=\"prevLink\" href=\"").append(attr(prevHref)).append("\">← 上一个</a>");
@@ -4577,7 +4580,8 @@ public final class LanPortal {
                 .append("<option value=\"0.5\">0.5×</option><option value=\"0.75\">0.75×</option><option value=\"1\" selected>1×</option>")
                 .append("<option value=\"1.25\">1.25×</option><option value=\"1.5\">1.5×</option><option value=\"2\">2×</option></select></label>")
                 .append("<label class=\"chk\"><input type=\"checkbox\" id=\"loopOne\"> 单个循环</label>")
-                .append("<button type=\"button\" class=\"btn ghost\" id=\"replayBtn\">从头播放</button>");
+                .append("<button type=\"button\" class=\"btn ghost\" id=\"replayBtn\">从头播放</button>")
+                .append("<button type=\"button\" class=\"btn ghost\" id=\"keysBtn\" title=\"查看快捷键（?）\" aria-expanded=\"false\" aria-controls=\"keysPanel\">快捷键</button>");
         if (video) sb.append("<button type=\"button\" class=\"btn ghost\" id=\"fsBtn\" title=\"网页全屏（F），Esc 退出\">网页全屏</button>");
         if (video) sb.append("<button type=\"button\" class=\"btn ghost\" id=\"pipBtn\" title=\"画中画（P）\">画中画</button><span class=\"pipmsg\" id=\"pipMsg\"></span>")
                 .append("<label>画面 <select id=\"fitSel\" title=\"画面适配（A 切换）\"><option value=\"contain\" selected>完整显示</option><option value=\"cover\">裁剪铺满</option><option value=\"fill\">拉伸铺满</option></select></label>");
@@ -4618,7 +4622,7 @@ public final class LanPortal {
             }
             sb.append("（.srt / .vtt 自动转为 WebVTT，.ass / .ssa 在线提取对白转 WebVTT；默认显示首条，可切换或取消勾选关闭；字号、颜色、背景、描边与位置会记在本机浏览器，时间轴偏移按当前视频记忆）</div>");
         }
-        sb.append("<div class=\"hint\">浏览器内直接播放，支持拖动进度（HTTP Range 分段加载）；播完默认自动切到同目录下一个音视频，可取消勾选关闭；支持 0.5×–2× 倍速、按文件记忆播放进度并续播、单个循环与从头播放；视频会自动匹配同目录同名 .srt / .vtt / .ass / .ssa 字幕（在线转为 WebVTT，可切换或关闭字幕，并支持字幕字号四档、颜色/背景/描边、垂直位置与 ±0.5 秒时间轴偏移调节）；视频支持网页全屏（F / Esc）、画中画（P，浏览器支持时）、画面适配（完整显示 / 裁剪铺满 / 拉伸铺满，A 切换并记住选择）、画面亮度/对比度/饱和度调节（重置画面恢复默认，记在本机浏览器）、截取当前帧（点击「截取画面」或按 C，保存原始分辨率 PNG 并套用画面滤镜）与键盘快捷键：空格 播放/暂停、←/→ 快退/快进 5 秒、↑/↓ 音量、M 静音；音量与静音状态会记在本机浏览器；同目录播放列表支持按文件名搜索与按类型（全部 / 视频 / 音频）筛选；切换与连播不经过第三方服务。</div></div>");
+        sb.append("<div class=\"hint\">浏览器内直接播放，支持拖动进度（HTTP Range 分段加载）；播完默认自动切到同目录下一个音视频，可取消勾选关闭；支持 0.5×–2× 倍速、按文件记忆播放进度并续播、单个循环与从头播放；视频会自动匹配同目录同名 .srt / .vtt / .ass / .ssa 字幕（在线转为 WebVTT，可切换或关闭字幕，并支持字幕字号四档、颜色/背景/描边、垂直位置与 ±0.5 秒时间轴偏移调节）；视频支持网页全屏（F / Esc）、画中画（P，浏览器支持时）、画面适配（完整显示 / 裁剪铺满 / 拉伸铺满，A 切换并记住选择）、画面亮度/对比度/饱和度调节（重置画面恢复默认，记在本机浏览器）、截取当前帧（点击「截取画面」或按 C，保存原始分辨率 PNG 并套用画面滤镜）与键盘快捷键（空格 播放/暂停、←/→ 快退/快进 5 秒、↑/↓ 音量、M 静音，按 ? 或点击「快捷键」查看全部并暂停其他快捷键响应）；音量与静音状态会记在本机浏览器；同目录播放列表支持按文件名搜索与按类型（全部 / 视频 / 音频）筛选；切换与连播不经过第三方服务。</div></div>");
         sb.append("<div class=\"card playlist\" id=\"playlistCard\"><div class=\"pl-head\"><b>同目录播放列表</b><span class=\"muted\">共 ").append(total)
                 .append(" 个音视频 · 当前第 ").append(curIdx >= 0 ? (curIdx + 1) : 1).append(" / ").append(total >= 1 ? total : 1)
                 .append(" 个</span></div><div class=\"pl-filter\"><input type=\"search\" id=\"plFilter\" placeholder=\"搜索播放列表文件名\" aria-label=\"搜索播放列表文件名\"><select id=\"plType\" title=\"按类型筛选\" aria-label=\"按类型筛选\"><option value=\"all\" selected>全部类型</option><option value=\"video\">仅视频</option><option value=\"audio\">仅音频</option></select><span id=\"plMatch\" class=\"muted\">共 ").append(total).append(" 项</span><button type=\"button\" class=\"obtn\" id=\"plClear\">清除筛选</button></div><div class=\"pl-empty\" id=\"plEmpty\">没有匹配的播放项</div>");
@@ -4680,7 +4684,8 @@ public final class LanPortal {
                 .append("if(fsBtn)fsBtn.addEventListener('click',toggleFs);if(fsExit)fsExit.addEventListener('click',function(){setFs(false);});")
                 .append("var pipBtn=document.getElementById('pipBtn'),pipMsg=document.getElementById('pipMsg');function pipOn(){return document.pictureInPictureElement===p;}function setPipMsg(t){if(!pipMsg)return;if(t){pipMsg.textContent=t;pipMsg.className='pipmsg show';}else{pipMsg.textContent='';pipMsg.className='pipmsg';}}")
                 .append("if(pipBtn){if(!document.pictureInPictureEnabled||typeof p.requestPictureInPicture!=='function'){pipBtn.className='btn ghost disabled';pipBtn.title='当前浏览器不支持画中画';pipBtn.setAttribute('aria-disabled','true');}else{var syncPip=function(){pipBtn.textContent=pipOn()?'退出画中画':'画中画';};var togglePip=function(){setPipMsg('');if(pipOn()){document.exitPictureInPicture().then(syncPip).catch(function(){syncPip();});return;}try{var r=p.requestPictureInPicture();if(r&&r.then){r.then(syncPip).catch(function(e){setPipMsg('无法进入画中画：'+(e&&e.message?e.message:'浏览器限制'));});}else{syncPip();}}catch(e){setPipMsg('无法进入画中画');}};pipBtn.addEventListener('click',togglePip);p.addEventListener('enterpictureinpicture',syncPip);p.addEventListener('leavepictureinpicture',syncPip);}}")
-                .append("document.addEventListener('keydown',function(e){if(e.ctrlKey||e.metaKey||e.altKey)return;var tg=e.target&&e.target.tagName;if(tg==='INPUT'||tg==='SELECT'||tg==='TEXTAREA')return;var k=e.key;if(k===' '||k==='Spacebar'){e.preventDefault();if(p.paused){var pr=p.play();if(pr&&pr.catch)pr.catch(function(){});}else p.pause();}else if(k==='ArrowLeft'){e.preventDefault();p.currentTime=Math.max(0,p.currentTime-5);}else if(k==='ArrowRight'){e.preventDefault();p.currentTime=isFinite(p.duration)?Math.min(p.duration,p.currentTime+5):p.currentTime+5;}else if(k==='ArrowUp'){e.preventDefault();if(p.muted)p.muted=false;p.volume=Math.min(1,Math.round((p.volume+0.05)*100)/100);}else if(k==='ArrowDown'){e.preventDefault();if(p.muted)p.muted=false;p.volume=Math.max(0,Math.round((p.volume-0.05)*100)/100);}else if(k==='m'||k==='M'){if(muteBtn){e.preventDefault();toggleMute();}}else if(k==='p'||k==='P'){if(pipBtn&&pipBtn.className.indexOf('disabled')<0){e.preventDefault();pipBtn.click();}}else if(k==='a'||k==='A'){if(fitSel){e.preventDefault();var fo=['contain','cover','fill'];fitSel.value=fo[(fo.indexOf(fitSel.value)+1)%fo.length];applyFit();set(KF,fitSel.value);}}else if(k==='c'||k==='C'){if(snapBtn){e.preventDefault();snapFrame();}}else if(k==='f'||k==='F'){if(fsBtn){e.preventDefault();toggleFs();}}else if(k==='Escape'){if(fsOn()){e.preventDefault();setFs(false);}}});")
+                .append("var keysBtn=document.getElementById('keysBtn'),keysPanel=document.getElementById('keysPanel'),keysClose=document.getElementById('keysClose');function keysOn(){return !!(keysPanel&&keysPanel.className.indexOf('show')>=0);}function setKeys(on){if(!keysPanel)return;keysPanel.className=on?'keys-mask show':'keys-mask';if(keysBtn)keysBtn.setAttribute('aria-expanded',on?'true':'false');}if(keysBtn)keysBtn.addEventListener('click',function(){setKeys(!keysOn());});if(keysClose)keysClose.addEventListener('click',function(){setKeys(false);});if(keysPanel)keysPanel.addEventListener('click',function(e){if(e.target===keysPanel)setKeys(false);});")
+                .append("document.addEventListener('keydown',function(e){if(e.ctrlKey||e.metaKey||e.altKey)return;var tg=e.target&&e.target.tagName;if(tg==='INPUT'||tg==='SELECT'||tg==='TEXTAREA')return;var k=e.key;if(keysOn()){if(k==='Escape'||k==='?'){e.preventDefault();setKeys(false);}return;}if(k==='?'){if(keysPanel){e.preventDefault();setKeys(true);}return;}if(k===' '||k==='Spacebar'){e.preventDefault();if(p.paused){var pr=p.play();if(pr&&pr.catch)pr.catch(function(){});}else p.pause();}else if(k==='ArrowLeft'){e.preventDefault();p.currentTime=Math.max(0,p.currentTime-5);}else if(k==='ArrowRight'){e.preventDefault();p.currentTime=isFinite(p.duration)?Math.min(p.duration,p.currentTime+5):p.currentTime+5;}else if(k==='ArrowUp'){e.preventDefault();if(p.muted)p.muted=false;p.volume=Math.min(1,Math.round((p.volume+0.05)*100)/100);}else if(k==='ArrowDown'){e.preventDefault();if(p.muted)p.muted=false;p.volume=Math.max(0,Math.round((p.volume-0.05)*100)/100);}else if(k==='m'||k==='M'){if(muteBtn){e.preventDefault();toggleMute();}}else if(k==='p'||k==='P'){if(pipBtn&&pipBtn.className.indexOf('disabled')<0){e.preventDefault();pipBtn.click();}}else if(k==='a'||k==='A'){if(fitSel){e.preventDefault();var fo=['contain','cover','fill'];fitSel.value=fo[(fo.indexOf(fitSel.value)+1)%fo.length];applyFit();set(KF,fitSel.value);}}else if(k==='c'||k==='C'){if(snapBtn){e.preventDefault();snapFrame();}}else if(k==='f'||k==='F'){if(fsBtn){e.preventDefault();toggleFs();}}else if(k==='Escape'){if(fsOn()){e.preventDefault();setFs(false);}}});")
                 .append("function savePos(){if(p.ended)return;var t=p.currentTime;if(t>0.5&&isFinite(p.duration)&&t<p.duration-0.5)set(KP,String(t));}")
                 .append("var lastSave=0;p.addEventListener('timeupdate',function(){var now=Date.now();if(now-lastSave>=1000){lastSave=now;savePos();}});p.addEventListener('pause',savePos);p.addEventListener('pagehide',savePos);")
                 .append("function clearPos(){del(KP);if(tip)tip.className='tip';}")
@@ -4692,6 +4697,25 @@ public final class LanPortal {
                 .append("try{if(new URLSearchParams(location.search).get('autoplay')==='1'){var r=p.play();if(r&&r.catch)r.catch(function(){});}}catch(e){}})();</script>")
                 .append("</body></html>");
         return sb.toString();
+    }
+
+    private static String keysPanelHtml(boolean video) {
+        StringBuilder k = new StringBuilder();
+        k.append("<div class=\"keys-mask\" id=\"keysPanel\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"keysTitle\"><div class=\"keys-box\"><div class=\"keys-head\"><b id=\"keysTitle\">播放器快捷键</b><button type=\"button\" class=\"obtn\" id=\"keysClose\">关闭</button></div><div class=\"keys-grid\">");
+        k.append("<span class=\"kbd\">空格</span><span>播放 / 暂停</span>");
+        k.append("<span class=\"kbd\">← / →</span><span>快退 / 快进 5 秒</span>");
+        k.append("<span class=\"kbd\">↑ / ↓</span><span>音量增加 / 减少 5%</span>");
+        k.append("<span class=\"kbd\">M</span><span>静音 / 取消静音</span>");
+        if (video) {
+            k.append("<span class=\"kbd\">F</span><span>进入 / 退出网页全屏</span>");
+            k.append("<span class=\"kbd\">P</span><span>画中画（浏览器支持时）</span>");
+            k.append("<span class=\"kbd\">A</span><span>切换画面适配（完整显示 / 裁剪铺满 / 拉伸铺满）</span>");
+            k.append("<span class=\"kbd\">C</span><span>截取当前帧保存为 PNG</span>");
+        }
+        k.append("<span class=\"kbd\">?</span><span>打开 / 关闭快捷键面板</span>");
+        k.append("<span class=\"kbd\">Esc</span><span>").append(video ? "关闭快捷键面板；面板未打开时退出网页全屏" : "关闭快捷键面板").append("</span>");
+        k.append("</div><div class=\"keys-foot\">面板打开时其他快捷键暂停响应；在输入框、下拉框聚焦时快捷键不生效。</div></div></div>");
+        return k.toString();
     }
 
     private static String previewHtml(java.io.File f, String rel) {
