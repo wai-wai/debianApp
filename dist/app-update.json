@@ -3,5 +3,5 @@
   "versionCode": 349,
   "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.57",
   "notes": "## 3.5.57 · 共享文件夹下载 HTTP Range 断点续传与音视频在线播放预览\n\n- 文件下载与音视频内联播放统一支持 HTTP Range：响应 `Accept-Ranges: bytes`，单段 `bytes=start-end` / `bytes=start-` / `bytes=-suffix` 返回 206 + `Content-Range` + 精确长度，末尾超界自动截断；越界/非法区间返回 416 + `Content-Range: bytes */size`；多段或非 bytes 单位忽略 Range 回 200 全量；HEAD 支持 200/206 无正文；`/files/...` 与 `/files/download` 均生效。\n- `/files/preview` 新增视频/音频预览页：视频 `<video controls preload=\"metadata\" playsinline>`、音频 `<audio controls preload=\"metadata\">`，播放源 `?inline=1` 返回对应 MIME 与 `Content-Disposition: inline`；支持 mp4/m4v/webm/ogv 与 mp3/m4a/wav/ogg/oga/flac/aac；目录页音视频行显示 🎬/🎵 图标与「播放」入口，默认下载仍为附件。\n- 五号机 3.5.57/349 真机验证通过；HTTPS 8446 / HTTP 8086 端到端 89 项断言全过；Edge 真实浏览器播放 mp4 并拖动进度，网络事件确认 206 `bytes 0-154003/154004`、`video/mp4`。\n- APK 分三卷（apk.part0 + apk.part1 + apk.part2，合并即可），sha256 见 apk-manifest.json。versionCode 349。",
-  "publishedAt": "2026-12-22 10:45:00"
+  "publishedAt": "2026-12-22 10:15:36"
 }

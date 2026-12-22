@@ -1,0 +1,22 @@
+# 3.5.57 共享文件夹下载 HTTP Range 断点续传与音视频在线播放预览 · 发版记录
+
+- **版本**：`versionCode 349` / `3.5.57`
+- **APK**：`build-3557\app\outputs\apk\debug\app-debug.apk`
+  - 大小：191,042,118 B
+  - sha256：`006e2bfac53281f1ffedf1e73093d603f50fb862e6be2194380c03c2702a0e53`
+- **分卷**：`artifacts/apk-parts-3.5.57/`
+  - `apk-manifest.json`：662 B，sha256 `07613bf9973b68359b8ee68c00a9bfd35c01b3936fa8b2a3fc7855503183a220`
+  - `apk.part0`：83,886,080 B，sha256 `e47294f4c75a46fa40852782b20b567d6494184e2072e6882fd63c0147906b48`
+  - `apk.part1`：83,886,080 B，sha256 `f69d0003b161e748e3ab9fa4eb4e9893728aaa955c9b5c651d6a608fa4fc67ac`
+  - `apk.part2`：23,269,958 B，sha256 `2446adf769079738f51fe8a5576113738b8b90f4b38030772eef7c738f515374`
+- **构建**：`JAVA_HOME=D:\android\jdk17`、`ANDROID_HOME=D:\android\sdk`，`.\gradlew.bat clean assembleDebug -I artifacts\_build3557.gradle --offline --console=plain`，首次编译因 `handleDownload` 参数 `hd` 与局部 `StringBuilder hd` 重名失败，将局部重命名为 `rh` 后 `BUILD SUCCESSFUL in 26s`（39 tasks）。
+- **五号机真机验证**：`2020ba9a`（vivo V1921A Android 10，IP 192.168.0.5）安装成功（lastUpdateTime 2026-12-22 09:50:44 → 2026-12-22 10:04:18），桌面图标启动后 `/api/status` 返回 `vivo V1921A · Debian 环境 3.5.57 (349)`、`httpsAvailable=true`。
+- **端到端验证（89 项全过）**：`_test57.py` 经 HTTPS 8446 与 HTTP 8086 覆盖：状态接口 349；根目录与页脚 Range/音视频说明；目录页 mp4 🎬/wav 🎵 图标与「播放」入口、图片缩略图保留、bin 仍 📄；300,000 B 测试文件 HEAD/完整 GET（`Accept-Ranges: bytes`、无 Content-Range、attachment）；`bytes=0-99`、`bytes=1000-1999`、`bytes=299000-`、`bytes=-500`、`bytes=-999999`、`bytes=299990-999999`、`bytes=0-` 均 206 且 `Content-Range`/`Content-Length`/正文逐位一致；`bytes=300000-`、`bytes=50-10`、`bytes=abc`、`bytes=-0`、`bytes=--5`、`bytes=-`、`bytes=` 均 416 + `Content-Range: bytes */300000` + 空正文；多段 `bytes=0-10,20-30` 与 `items=0-5` 忽略 Range 回 200 全量；HEAD+Range 返回 206 且无正文；`/files/download` 与 HTTP 8086 Range 一致；mp4/wav `?inline=1` 对应 MIME 与 `Content-Disposition: inline`，默认下载仍 `application/octet-stream` + `attachment`；mp4/wav Range 206 正文一致；预览页 `<video controls preload="metadata" playsinline>` / `<audio controls preload="metadata">`、`src="...?inline=1"`、标题/返回目录/下载原文件、HEAD 200 空正文；bin 预览 415 新提示含音视频类型；删除测试目录并清空回收站后根目录恢复 3 项基线（`电脑文件`、`配置示例`、`测试文件 3.5.28.txt`）、无残留。
+- **Edge 真实浏览器验证**：无头 Edge 经 CDP 打开真机 mp4 预览页，`duration=3.033333`、`readyState=4`、`videoWidth=460`、`videoHeight=570`、实际播放 `played=1.2201s`、拖动定位 `currentTime=1.516666`、`playErr=""`、`error=null`；网络事件确认请求 `/files/演示57/入住引导演示.mp4?inline=1` 返回 206、`video/mp4`、`Content-Range: bytes 0-154003/154004`。
+- **截图**：`artifacts/3.5.57/files-media-list.png`（1000x1137，演示目录音视频图标与「播放」入口及页脚 Range 说明）、`artifacts/3.5.57/files-media-preview.png`（1000x857，真实浏览器 mp4 预览页原生播放器与下载原文件按钮）。
+- **Gitee Release**：`v3.5.57`，标题「v3.5.57 共享文件夹下载 HTTP Range 断点续传与音视频在线播放预览」，tag `v3.5.57`（提交 `d53a93d`，`d53a93d` 推送后发布）。创建接口返回 200 JSON「创建发行版成功」，随后 Release tag 页面匿名 HTTP 200、Releases 列表显示 v3.5.57 为最新版并含 4 个附件。
+  - 附件：`apk-manifest.json`（`4277692`）、`apk.part0`（`4277699`）、`apk.part1`（`4277705`）、`apk.part2`（`4277706`）。
+  - 上传前删除旧版 v3.5.55 的 4 个 APK 附件（`4276871`/`4276876`/`4276883`/`4276891`，均返回 `{"error":0,"msg":"删除附件成功"}`），最终仓库保留最近两版 APK（v3.5.56 / v3.5.57）。
+  - 匿名下载 4 个附件经 Gitee 302 跳转 foruda 后均 HTTP 200，大小与 sha256 与本地一致；v3.5.55 part0 匿名下载已 404，保留的 v3.5.56 manifest 与 part0 匿名下载 200。
+- **文档回填**：README 顶部 P173 + 末尾 3.5.57 小节与两张截图；`tools/roadmap-remaining.md` 第 27 项已完成；`dist/app-update.json` 更新为 3.5.57 / 349；`artifacts/_split.py` 指向 `build-3557` / `apk-parts-3.5.57` / 3.5.57 / 349；`tools/plan-3.5.57-files-range-media.md` 已提交。
+- **设备说明**：本轮仅五号机安装验证（当前 adb 另有 3 台设备在线，按约定其余手机晚上统一回归）；frp 调研规划按用户要求暂不执行；荣耀6/Android 6/armv7 不记录、不推进。
