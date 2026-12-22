@@ -12902,6 +12902,10 @@ public class MainActivity extends Activity {
             case "glance": return Icons.GRID;
             case "picoshare": return Icons.SAVE;
             case "librespeed": return Icons.GAUGE;
+            case "freshrss": return Icons.FILE;
+            case "mailpit": return Icons.PLUG;
+            case "vikunja": return Icons.GRID;
+            case "sftpgo": return Icons.BRANCH;
             default: return Icons.PLUG;
         }
     }
@@ -19730,6 +19734,9 @@ public class MainActivity extends Activity {
             case "gatus": return "/opt/gatus/.admin-pwd";
             case "dokuwiki": return "/opt/dokuwiki/.admin-pwd";
             case "picoshare": return "/opt/picoshare/.admin-pwd";
+            case "freshrss": return "/opt/freshrss/.admin-pwd";
+            case "vikunja": return "/opt/vikunja/.admin-pwd";
+            case "sftpgo": return "/opt/sftpgo/.admin-pwd";
             default: return "";
         }
     }
@@ -19770,6 +19777,10 @@ public class MainActivity extends Activity {
         if (dir.contains("gatus")) return "gatus";
         if (dir.contains("dokuwiki")) return "dokuwiki";
         if (dir.contains("picoshare")) return "picoshare";
+        if (dir.contains("freshrss")) return "freshrss";
+        if (dir.contains("mailpit")) return "mailpit";
+        if (dir.contains("vikunja")) return "vikunja";
+        if (dir.contains("sftpgo")) return "sftpgo";
         return "";
     }
 
@@ -19798,6 +19809,9 @@ public class MainActivity extends Activity {
             case "gatus": return "Gatus 健康监控";
             case "dokuwiki": return "DokuWiki 知识库";
             case "picoshare": return "PicoShare 快传文件";
+            case "freshrss": return "FreshRSS RSS 阅读器";
+            case "vikunja": return "Vikunja 待办清单";
+            case "sftpgo": return "SFTPGo 文件传输";
             default: return key;
         }
     }
@@ -20423,6 +20437,9 @@ public class MainActivity extends Activity {
                 note = "管理页登录口令（HTTP/HTTPS 入口共用；分享下载链接免登录）";
                 acct = "管理口令  ";
                 break;
+            case "freshrss": title = "FreshRSS RSS 阅读器"; note = "网页登录账号密码（HTTP 入口；登录后可在设置里改语言/主题）"; break;
+            case "vikunja": title = "Vikunja 待办清单"; note = "网页登录账号密码（HTTP 入口；登录后可在设置里改语言/头像）"; break;
+            case "sftpgo": title = "SFTPGo 文件传输"; note = "Web 管理台与 SFTP 登录账号密码（管理台 8110 / SFTP 2022 / HTTP 入口）"; break;
             default: return null;
         }
         final String pwd = authPwdOf(key);

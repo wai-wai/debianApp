@@ -142,6 +142,10 @@ final class Templates {
                 case "glance": return 6;
                 case "picoshare": return 8;
                 case "librespeed": return 22;
+                case "freshrss": return 6;
+                case "mailpit": return 10;
+                case "vikunja": return 51;
+                case "sftpgo": return 16;
                 default: return 0;
             }
         }
@@ -183,6 +187,19 @@ final class Templates {
         out[0] = "https://gitee.com/smalleryuan/debian-app/releases/download/tpl/" + giteeFile;
         System.arraycopy(fb, 0, out, 1, fb.length);
         return out;
+    }
+
+    /**
+     * 3.5.88：近期新增模板把 gh-proxy.com 放第一位（实测比 ghfast.top 快很多），其余镜像与官方仍保留兜底。
+     */
+    private static String[] proxyFirst(String github) {
+        return new String[]{
+                "https://gh-proxy.com/" + github,
+                "https://ghfast.top/" + github,
+                "https://ghproxy.net/" + github,
+                "https://gh-proxy.net/" + github,
+                github
+        };
     }
 
     /**
@@ -1003,6 +1020,7 @@ final class Templates {
             case "syncthing":
             case "dufs":
             case "picoshare":
+            case "sftpgo":
                 return "文件同步";
             case "maccms":
             case "aria2":
@@ -1013,6 +1031,7 @@ final class Templates {
             case "caddy":
             case "adminer":
             case "ittools":
+            case "mailpit":
                 return "开发网站";
             case "adguardhome":
             case "frp":
@@ -1027,6 +1046,8 @@ final class Templates {
             case "ntfy":
             case "privatebin":
             case "dokuwiki":
+            case "freshrss":
+            case "vikunja":
                 return "备忘提醒";
             case "restic":
             case "gatus":
@@ -1054,6 +1075,9 @@ final class Templates {
             case "dokuwiki":
             case "glance":
             case "picoshare":
+            case "freshrss":
+            case "vikunja":
+            case "sftpgo":
                 return true;
             default:
                 return false;
@@ -1249,38 +1273,29 @@ final class Templates {
                 "手机目录变成网页 + WebDAV：电脑浏览器直接翻 /root 里的文件、上传下载，电脑的 WebDAV 客户端"
                         + "（RaiDrive、Windows 映射网络驱动器 http://<本机IP>:5050）也能直接挂载"
                         + "（账号 admin，密码装的时候随机生成，服务详情页可看可复制）",
-                preferGitee("dufs-arm64.tar.gz",
-                        "https://github.com/sigoden/dufs/releases/download/v0.43.0/dufs-v0.43.0-aarch64-unknown-linux-musl.tar.gz"),
+                proxyFirst("https://github.com/sigoden/dufs/releases/download/v0.48.0/dufs-v0.48.0-aarch64-unknown-linux-musl.tar.gz"),
                 "/opt/dufs/dufs.tar.gz",
                 "cd /opt/dufs"
                         + " && tar xzf dufs.tar.gz"
                         /* 0.76.0：包留着当缓存，重装不重下 */
                         + " && chmod +x dufs"
-                        + " && ./dufs --version"
-                        + " && printf '%s\\n'"
-                        + " '#!/bin/sh'"
+                        + " && timeout 10 ./dufs -V"
+                        + " && if [ ! -s .dufs-pwd ]; then head -c 64 /dev/urandom | tr -dc A-Za-z0-9 | head -c 10 > .dufs-pwd; fi"
+                        + " && PWDV=$(cat .dufs-pwd)"
+                        + " && printf '%s\\n' '#!/bin/sh'"
                         + " 'export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'"
                         + " 'cd /opt/dufs'"
-                        + " 'exec ./dufs --allow-all --auth admin:__DUFS_PWD__@/ -b 0.0.0.0:5050 /root'"
+                        + " \"exec ./dufs --allow-all --auth admin:$PWDV@/:rw -b 0.0.0.0 -p 5050 /root\""
                         + " > serve.sh"
-                        /* 密码装的时候现生成：一份替换进 serve.sh 占位符，一份单独落 .dufs-pwd 给详情页读
-                           （同 aria2 rpc-secret 的做法；重装不重新生成，已有密码继续用） */
-                        + " && { [ -f .dufs-pwd ] || head -c 64 /dev/urandom | tr -dc A-Za-z0-9 | head -c 10 > .dufs-pwd; }"
-                        + " && PWDV=$(cat .dufs-pwd)"
-                        + " && sed -i \"s/__DUFS_PWD__/$PWDV/\" serve.sh"
                         + " && chmod +x serve.sh"
                         + " && sh -n serve.sh"
                         + " && grep -q admin serve.sh",
                 "",
                 startCmd("/opt/dufs", "./serve.sh", "5050"),
                 "/opt/dufs/serve.sh",
-                /* 3.4.66：dufs 的 musl 二进制在一号机实测打不开端口——0.43.0 和 0.41.0 都是
-                   「Listening 打印了、进程活着、但 TCP 连接全部 refused」，同环境 filebrowser
-                   (Go) 一切正常，判定为 Rust/musl 与该内核的组合问题。功能上 OpenList 已
-                   覆盖（Web 文件管理 + WebDAV /dav），先下架 dufs，等换成 Go 实现（如
-                   rclone serve webdav）再上架。 */
-                "本版暂不提供：dufs 的 musl 二进制在部分安卓内核上端口打不开（0.43/0.41 实测一致），"
-                        + "网页文件管理 + WebDAV 先用 OpenList（/dav 路径）覆盖，后续换 Go 实现再上架"));
+                /* 3.5.88：换 v0.48.0 重新上架试试；同时把 -b 拆成 -b 0.0.0.0 -p 5050、给 auth 补 :rw。
+                   旧版 0.43/0.41 musl 在一号机上「Listening 打印了但 TCP refused」，先看新版是否还复现。 */
+                ""));
 
         out.add(new Tpl(
                 "adguardhome",
@@ -2250,6 +2265,164 @@ final class Templates {
                 "unzip php8.2-cli php8.2-gd",
                 startCmd("/opt/librespeed", "./serve.sh", "8106"),
                 "/opt/librespeed/serve.sh",
+                ""));
+
+        /* 3.5.88：第三批便捷服务——RSS 阅读、开发邮件捕获、待办清单、多协议文件传输 */
+        out.add(new Tpl(
+                "freshrss",
+                "FreshRSS RSS 阅读器",
+                "8107",
+                "/opt/freshrss",
+                "自建 RSS 订阅阅读器：把常看的博客、新闻、镜像源订阅链接放进来，网页按时间线阅读；"
+                        + "免数据库（SQLite），装完自动建好 admin 随机强密码（详情页可看可复制），支持标签、收藏与 API",
+                proxyFirst("https://github.com/FreshRSS/FreshRSS/archive/refs/tags/1.31.0.zip"),
+                "/opt/freshrss/freshrss.zip",
+                "mkdir -p /opt/freshrss && cd /opt/freshrss"
+                        + " && unzip -qo freshrss.zip"
+                        + " && cp -a FreshRSS-1.31.0/. ."
+                        + " && rm -rf FreshRSS-1.31.0 tests docs Docker .devcontainer .github"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd"
+                        + " && mkdir -p data"
+                        + " && if [ ! -s data/applied_migrations.txt ]; then"
+                        + " ./cli/prepare.php"
+                        + " && ./cli/do-install.php --default-user admin --environment production"
+                        + " --base-url http://__LAN_IP__:8107/p --language zh-CN --title 'AgentOS RSS'"
+                        + " --api-enabled --disable-update --db-type sqlite --db-base freshrss --db-prefix freshrss_"
+                        + " && P=$(cat .admin-pwd)"
+                        + " && export FR_PWD=\"$P\""
+                        + " && ./cli/create-user.php --user admin --password \"$FR_PWD\" --language zh-CN"
+                        + " --email admin@example.com --no-default-feeds"
+                        + " && unset FR_PWD; fi"
+                        + " && test -s data/config.php"
+                        + " && test -s data/users/admin/config.php"
+                        + " && echo FRESHRSS-OK",
+                "unzip php8.2-cli php8.2-sqlite3 php8.2-xml php8.2-mbstring php8.2-curl php8.2-gd php8.2-zip php8.2-intl",
+                startCmd("/opt/freshrss",
+                        "php -S 0.0.0.0:8107 -t /opt/freshrss", "8107"),
+                "/opt/freshrss/data/config.php",
+                ""));
+
+        out.add(new Tpl(
+                "mailpit",
+                "Mailpit 邮件测试",
+                "8108",
+                "/opt/mailpit",
+                "开发联调用的邮件捕获箱：业务代码把 SMTP 指向本机 1025 端口，发出的测试邮件不会真寄出；"
+                        + "网页 8108 实时查看邮件内容、附件与原始源码，注册/找回密码流程调试不用再连真实邮箱",
+                proxyFirst("https://github.com/axllent/mailpit/releases/download/v1.35.1/mailpit-linux-arm64.tar.gz"),
+                "/opt/mailpit/mailpit-linux-arm64.tar.gz",
+                "mkdir -p /opt/mailpit && cd /opt/mailpit"
+                        + " && tar xzf mailpit-linux-arm64.tar.gz"
+                        + " && chmod +x mailpit"
+                        + " && ./mailpit version >/dev/null"
+                        + " && printf '%s\\n'"
+                        + " '#!/bin/sh'"
+                        + " 'export PATH=" + SVC_PATH + "'"
+                        + " 'cd /opt/mailpit'"
+                        + " 'exec ./mailpit --listen 0.0.0.0:8108 --smtp 0.0.0.0:1025 --database /opt/mailpit/mailpit.db --max 500'"
+                        + " > serve.sh"
+                        + " && chmod +x serve.sh"
+                        + " && sh -n serve.sh"
+                        + " && echo MAILPIT-OK",
+                "",
+                startCmd("/opt/mailpit", "./serve.sh", "8108"),
+                "/opt/mailpit/serve.sh",
+                ""));
+
+        out.add(new Tpl(
+                "vikunja",
+                "Vikunja 待办清单",
+                "8109",
+                "/opt/vikunja",
+                "开源团队待办与项目管理：列表、看板、截止日期、提醒、标签和子任务都能用，数据全在手机里；"
+                        + "装完自动建好 admin 随机强密码（详情页可看可复制），也支持 CalDAV 接系统日历",
+                proxyFirst("https://github.com/go-vikunja/vikunja/releases/download/v2.9.1/vikunja-v2.9.1-linux-arm64-full.zip"),
+                "/opt/vikunja/vikunja.zip",
+                "mkdir -p /opt/vikunja/files /opt/vikunja/logs && cd /opt/vikunja"
+                        + " && unzip -qo vikunja.zip"
+                        + " && cp -f vikunja-v2.9.1-linux-arm64 vikunja"
+                        + " && chmod +x vikunja"
+                        + " && rm -f vikunja-v2.9.1-linux-arm64 vikunja-v2.9.1-linux-arm64.sha256 LICENSE config.yml.sample"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd"
+                        + " && ./vikunja version >/dev/null"
+                        + " && if [ ! -s config.yml ]; then"
+                        + " SK=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \\n')"
+                        + " && printf '%s\\n'"
+                        + " 'service:'"
+                        + " \"  secret: \\\"$SK\\\"\""
+                        + " \"  interface: \\\"0.0.0.0:8109\\\"\""
+                        + " \"  publicurl: \\\"http://__LAN_IP__:8109/\\\"\""
+                        + " '  rootpath: /opt/vikunja'"
+                        + " '  enableregistration: false'"
+                        + " 'database:'"
+                        + " '  type: sqlite'"
+                        + " '  path: /opt/vikunja/vikunja.db'"
+                        + " 'files:'"
+                        + " '  basepath: /opt/vikunja/files'"
+                        + " 'log:'"
+                        + " '  enabled: true'"
+                        + " '  path: /opt/vikunja/logs'"
+                        + " '  level: INFO'"
+                        + " > config.yml; fi"
+                        + " && if ! ./vikunja --config /opt/vikunja/config.yml user list 2>/dev/null | grep -q 'admin'; then"
+                        + " P=$(cat .admin-pwd)"
+                        + " && ./vikunja --config /opt/vikunja/config.yml user create -u admin -e admin@example.com -p \"$P\""
+                        + " ; fi"
+                        + " && printf '%s\\n'"
+                        + " '#!/bin/sh'"
+                        + " 'export PATH=" + SVC_PATH + "'"
+                        + " 'cd /opt/vikunja'"
+                        + " 'exec ./vikunja --config /opt/vikunja/config.yml web'"
+                        + " > serve.sh"
+                        + " && chmod +x serve.sh"
+                        + " && sh -n serve.sh"
+                        + " && test -s vikunja.db"
+                        + " && echo VIKUNJA-OK",
+                "unzip",
+                startCmd("/opt/vikunja", "./serve.sh", "8109"),
+                "/opt/vikunja/config.yml",
+                ""));
+
+        out.add(new Tpl(
+                "sftpgo",
+                "SFTPGo 文件传输",
+                "8110",
+                "/opt/sftpgo",
+                "多协议文件服务器：电脑用 FileZilla / WinSCP 走 SFTP 2022，或浏览器进 8110 管理台与文件客户端；"
+                        + "支持多用户、目录配额与虚拟目录，装完自动建好 admin 随机强密码（详情页可看可复制），"
+                        + "默认文件根目录是共享文件夹 /root/share",
+                proxyFirst("https://github.com/drakkan/sftpgo/releases/download/v2.8.0/sftpgo_v2.8.0_linux_arm64.tar.xz"),
+                "/opt/sftpgo/sftpgo.tar.xz",
+                "mkdir -p /opt/sftpgo /root/share && cd /opt/sftpgo"
+                        + " && tar xJf sftpgo.tar.xz"
+                        + " && chmod +x sftpgo"
+                        + " && test -x sftpgo"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd"
+                        + " && printf '%s\\n'"
+                        + " '#!/bin/sh'"
+                        + " 'export PATH=" + SVC_PATH + "'"
+                        + " 'cd /opt/sftpgo'"
+                        + " 'P=$(cat .admin-pwd)'"
+                        + " 'export SFTPGO_CONFIG_DIR=/opt/sftpgo'"
+                        + " 'export SFTPGO_DEFAULT_ADMIN_USERNAME=admin'"
+                        + " 'export SFTPGO_DEFAULT_ADMIN_PASSWORD=\"$P\"'"
+                        + " 'export SFTPGO_DATA_PROVIDER__CREATE_DEFAULT_ADMIN=true'"
+                        + " 'export SFTPGO_HTTPD__BINDINGS__0__PORT=8110'"
+                        + " 'export SFTPGO_HTTPD__BINDINGS__0__ADDRESS=0.0.0.0'"
+                        + " 'export SFTPGO_SFTPD__BINDINGS__0__PORT=2022'"
+                        + " 'export SFTPGO_SFTPD__BINDINGS__0__ADDRESS=0.0.0.0'"
+                        + " 'export SFTPGO_DATA_PROVIDER__USERS_BASE_DIR=/root/share'"
+                        + " 'exec ./sftpgo serve'"
+                        + " > serve.sh"
+                        + " && chmod +x serve.sh"
+                        + " && sh -n serve.sh"
+                        + " && echo SFTPGO-OK",
+                "",
+                startCmd("/opt/sftpgo", "./serve.sh", "8110"),
+                "/opt/sftpgo/serve.sh",
                 ""));
 
         return out;
