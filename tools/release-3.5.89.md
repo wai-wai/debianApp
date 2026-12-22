@@ -1,0 +1,30 @@
+# 3.5.89 发布记录（服务商店新增 Beszel / Kanboard / HomeBox 并修复安装重试）
+
+- 版本：`versionCode 381` / `versionName 3.5.89`
+- 构建：`gradlew.bat clean assembleDebug -I artifacts\_build3589.gradle --offline --console=plain`
+- APK：`build-3589/app/outputs/apk/debug/app-debug.apk`，191,091,274 B，sha256 `c92924838f9829877e4313273738e6890cf7b397c1b14ded3cc8fc734d628a83`
+- 分卷：`artifacts/apk-parts-3.5.89/`（60 MiB/卷，共 4 卷）：`apk-manifest.json` 813 B（sha256 `fd3191b83aa27fbb5ad111956178d8181b592a6b881681575f6b577a0fc8c718`）、`apk.part0` 62,914,560 B（`a8b63afcc499625fc97136ff7219078b3376f0f6a4a43da47e368829a0e899a2`）、`apk.part1` 62,914,560 B（`fa1e428f71e7f9f4b07911b531edfac03e7a06c1b64ef3a0bbb971d28f395c17`）、`apk.part2` 62,914,560 B（`a2528fee5837f961b8beacfb8e42e1bbb83aac9eb5384f79bca205c28eee6a49`）、`apk.part3` 2,347,594 B（`2fa30faf9477d8e6aa1129c4617d4a3e4e5d57da2e1fccdbb0921af66c867451`）
+- 五号机：`2020ba9a`（vivo V1921A Android 10，IP 192.168.0.5），clean 构建后安装最终版 3.5.89 / 381 成功（lastUpdateTime `2026-12-23 07:10:44`）
+- 新模板（3 个）：
+  - Beszel 资源监控面板 `:8111`，`/opt/beszel`：v0.21.2 arm64，解包 `beszel` 单二进制，`.admin-pwd` 存 16 位随机 hex 密码；`serve.sh` 导出 `USER_EMAIL=admin@example.com`、`USER_PASSWORD=$(cat .admin-pwd)`、`APP_URL=http://__LAN_IP__:8111`，执行 `./beszel serve --http 0.0.0.0:8111 --dir /opt/beszel/beszel_data`
+  - Kanboard 任务看板 `:8112`，`/opt/kanboard`：v1.2.60 source zip，apt 安装 `unzip php8.2-cli php8.2-sqlite3 php8.2-gd php8.2-mbstring php8.2-xml`；解包后复制到 `/opt/kanboard`，写随机 `.admin-pwd`，`php cli db:migrate` 与 `php cli user:reset-password admin` 重置默认 admin 密码，校验 `data/db.sqlite`；`php -S 0.0.0.0:8112 -t /opt/kanboard` 启动
+  - HomeBox 家庭物品管理 `:8113`，`/opt/homebox`：v0.10.3 arm64，随机 `.admin-pwd`；首次启动临时在 `127.0.0.1:18113` 注册 `admin@example.com` 管理员后关闭临时实例并写 `.initialized`；持久 `serve.sh` 导出 `HBOX_OPTIONS_ALLOW_REGISTRATION=false`，`./homebox --web-host 0.0.0.0 --web-port 8113 --storage-data /opt/homebox/data --storage-sqlite-url 'file:/opt/homebox/data/homebox.db?_pragma=busy_timeout(999)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)'`
+- 安全与展示映射：`MainActivity.java` 增加 `storeIcon`（`Icons.GAUGE` / `Icons.GRID` / `Icons.BOX`）、`authMarkerOf`（三个 `/opt/*/.admin-pwd`）、`tplKeyOfDir` / `authNameOf`、`svcAuthCard` 凭据卡（Beszel / HomeBox 为 `admin@example.com`，Kanboard 为 `admin`，密码读取 `.admin-pwd`）与 `caddyPortalMeta` 入口卡；3 个模板仅提供 HTTP 局域网入口，未接入 HTTPS 反代
+- 构建修复（安装占槽误报）：
+  - 根因：`nativeExecAny` 固定使用 3 号槽，App 刚启动时 AutoStart 也用 3 号槽执行拉起已有服务的长命令；槽被占后 `nativeExecAnyExternal` 2 秒返回「[繁忙]」，但 `guestRun()` 丢弃原生返回值，只读取空的 `tpl-step.out`，导致 `runAfterToLog()` 误判「after 日志 60 秒都没建立（sh 解析阶段失败）」。本地 `sh -n` 已验证模板 after 脚本本身语法正常
+  - 修复：`MainActivity.guestRun()` 改为接收 native 返回字符串，若包含「繁忙」或输出文件为空则返回该字符串；`runAfterToLog()` 改为监听后台线程是否结束，若返回「繁忙」则重置线程并自动重试（最多等 15 分钟），非繁忙错误立即返回失败
+- 五号机真机验证：
+  - Beszel：详情显示端口 8111 运行中、pid 29541、内存约 29.7 MB；`/api/health` 返回 `{"message":"API is healthy.","code":200,"data":{}}`；`POST /api/collections/users/auth-with-password` 使用 `admin@example.com` + 详情页密码返回 200 且 `role:"admin"`
+  - Kanboard：详情显示端口 8112 运行中、pid 31083、内存约 30.0 MB；`GET /` 302 到登录页且含 `csrf_token`；POST `/?controller=AuthController&action=check`（字段 `username` / `password`）返回 302 到 `DashboardController&action=show`，随后 Dashboard 200 标题 `Dashboard for admin`
+  - HomeBox：详情显示端口 8113 运行中、pid 32266、内存约 40.9 MB；`/api/v1/status` 返回 `allowRegistration:false`、`health:true`；`POST /api/v1/users/login` 返回 200 且含 token
+  - 最终版重装后再次通过 ADB forward 复核：Beszel `/api/health` 200、Kanboard 登录页 200、HomeBox `/api/v1/status` 200 且 `allowRegistration:false`；AutoStart 拉起已装服务后商店显示 `37 个模板 · 6 类 · 已装 33 · 在跑 33`
+- 排障与测试范围：
+  - 3 个新模板首次安装时 Beszel 触发占槽误报，重试后成功；Kanboard 约 apt 45 秒 + after 15 秒后成功；HomeBox 安装成功
+  - 修复后的自动重试路径已编入最终 APK 并完成重装复核，但未在最终构建上再次专门触发一次新模板安装来观察重试；3 个模板的完整安装验证在修复前构建上完成，最终构建复核了持久化服务与端口
+  - 3.5.89 仅验证五号机；二号机 `KBUSQGGE998HH6R4`、Letv 等其余手机晚上统一回归
+- 真机截图（Top 1085px 裁剪，避开凭据卡明文密码）：`artifacts/3.5.89/store-37.png`、`artifacts/3.5.89/beszel-running.png`、`artifacts/3.5.89/kanboard-running.png`、`artifacts/3.5.89/homebox-running.png`；均已确认不含 `.admin-pwd` 内容
+- Gitee Release：`v3.5.89 服务商店新增 Beszel / Kanboard / HomeBox 并修复安装重试`，ID `1497586`，tag `v3.5.89` 指向 `0d78991`
+- 新附件：`apk-manifest.json` 4294209（813 B）、`apk.part0` 4294210（62,914,560 B）、`apk.part1` 4294211（62,914,560 B）、`apk.part2` 4294213（62,914,560 B）、`apk.part3` 4294214（2,347,594 B）
+- 配额与清理旧附件：首次上传 part0 返回「验证失败：文件大小已超出仓库附件配额：1 GB」；删除 v3.5.87 的 4 个旧附件（manifest 4293172 / part0 4293194 / part1 4293195 / part2 4293196）后上传成功；仓库保留最近两版 v3.5.88 与 v3.5.89
+- 匿名下载校验：`https://gitee.com/smalleryuan/debian-app/releases/download/v3.5.89/` 下 5 个附件均 200，大小与 sha256 与 manifest 完全一致；4 卷合并 191,091,274 B、sha256 `c92924838f9829877e4313273738e6890cf7b397c1b14ded3cc8fc734d628a83`，与 clean 构建 APK 一致
+- 文档与状态：`README.md` 进度表 P205、`#### 3.5.89` 小节与 4 张截图、`tools/roadmap-remaining.md` 第 59 行、`dist/app-update.json` 更新为 3.5.89 / 381；临时本地下载校验文件与本地 CORS 静态服务待清理

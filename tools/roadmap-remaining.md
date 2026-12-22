@@ -67,6 +67,8 @@
 
 | 58 | 3.5.88 | 服务商店新增 FreshRSS / Mailpit / Vikunja / SFTPGo 并恢复 dufs | 新增 FreshRSS RSS 阅读器（:8107，SQLite，官方 1.31.0，admin 随机强密码）、Mailpit 邮件测试（:8108，SMTP 1025，v1.35.1）、Vikunja 待办清单（:8109，SQLite，v2.9.1，admin 随机强密码）、SFTPGo 文件传输（:8110，SFTP 2022，v2.8.0，默认共享根 `/root/share`）并恢复 dufs 文件服务（:5050，升级 v0.48.0，admin 随机口令）；五号机 5 个模板逐一安装 HTTP 200，登录 / API / SFTP / dufs 认证与健康检查通过，商店 `34 个模板 · 6 类 · 已装 30 · 在跑 30`。**已完成** |
 
+| 59 | 3.5.89 | 服务商店新增 Beszel / Kanboard / HomeBox 并修复安装占槽重试 | 新增 Beszel 资源监控面板（:8111，v0.21.2，admin@example.com 随机强密码）、Kanboard 任务看板（:8112，v1.2.60，PHP + SQLite，admin 随机强密码）、HomeBox 家庭物品管理（:8113，v0.10.3，SQLite，admin@example.com 随机强密码、关闭后续注册）；修复 App 刚启动自启线程占用执行槽时 after 脚本被误报「60 秒日志没建立」：`guestRun()` 识别「[繁忙]」返回，`runAfterToLog()` 自动重置线程等待重试（最多 15 分钟）；五号机 3 个模板逐一安装并复核健康检查 / 管理员登录通过，商店 `37 个模板 · 6 类 · 已装 33 · 在跑 33`。**已完成** |
+
 ## 后续候选（未开始）
 
 当前路线图候选已全部完成，下一版本候选待规划。

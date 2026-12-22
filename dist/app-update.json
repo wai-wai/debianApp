@@ -1,7 +1,7 @@
 {
-  "versionName": "3.5.88",
-  "versionCode": 380,
-  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.88",
-  "notes": "## 3.5.88 · 服务商店新增 FreshRSS / Mailpit / Vikunja / SFTPGo 并恢复 dufs\n\n- 服务商店新增 4 个模板并恢复 dufs（共 34 个模板 / 6 类）：FreshRSS RSS 阅读器（:8107，SQLite，admin 随机强密码）、Mailpit 邮件测试（:8108，SMTP 1025）、Vikunja 待办清单（:8109，SQLite，admin 随机强密码）、SFTPGo 文件传输（:8110，SFTP 2022，默认共享根 /root/share）、dufs 文件服务（:5050，升级 v0.48.0，admin 随机口令）。\n- 五号机真机逐一安装验证 5 个服务均 HTTP 200，登录 / API / SFTP / dufs 认证与健康检查通过；服务商店显示 34 个模板 · 6 类 · 已装 30 · 在跑 30。\n- APK 分四卷（apk.part0 + apk.part1 + apk.part2 + apk.part3，合并即可），sha256 见 apk-manifest.json。versionCode 380。",
-  "publishedAt": "2026-12-23 04:05:00"
+  "versionName": "3.5.89",
+  "versionCode": 381,
+  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.89",
+  "notes": "## 3.5.89 · 服务商店新增 Beszel / Kanboard / HomeBox 并修复安装重试\n\n- 服务商店新增 3 个模板（共 37 个模板 / 6 类）：Beszel 资源监控面板（:8111，v0.21.2，CPU / 内存 / 磁盘 / 网络曲线，admin@example.com 随机强密码）、Kanboard 任务看板（:8112，v1.2.60，PHP + SQLite，admin 随机强密码）、HomeBox 家庭物品管理（:8113，v0.10.3，SQLite，admin@example.com 随机强密码并关闭后续注册）。\n- 修复 App 刚启动自启线程占用执行槽时模板 after 脚本被误报「60 秒日志没建立」：现在识别「[繁忙]」自动等待并重试，最多等待 15 分钟。\n- 五号机真机逐一安装验证 3 个模板，健康检查 / 管理员登录通过；服务商店显示 37 个模板 · 6 类 · 已装 33 · 在跑 33。\n- APK 分四卷（apk.part0 + apk.part1 + apk.part2 + apk.part3，合并即可），sha256 见 apk-manifest.json。versionCode 381。",
+  "publishedAt": "2026-12-23 07:21:05"
 }
