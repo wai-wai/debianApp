@@ -1,7 +1,7 @@
 {
-  "versionName": "3.5.84",
-  "versionCode": 376,
-  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.84",
-  "notes": "## 3.5.84 · 播放位置分享链接（复制当前时间链接 / 打开自动定位）\n\n- 视频与音频预览页工具行在时间跳转 / ±30s 旁新增「复制时间链接」按钮，一键复制带当前播放时间的预览链接（t=秒，保留 1 位小数），并自动移除 autoplay 参数。\n- 复制优先使用剪贴板 API，不可用或被拒绝时回退临时文本框复制；成功提示「已复制当前时间链接 · 0:02.5」，失败给出红色提示。\n- 打开带 t 的链接后在加载元数据时自动定位到对应时间并提示「已定位到分享时间 0:02.5」，优先级高于本地续播记录；定位后清理地址栏中的 t 参数，避免刷新重复覆盖。\n- t 支持秒数、mm:ss 与 h:mm:ss；非法或负数忽略并回退原有续播；超过总时长夹取到结尾；视频与音频页均可用。\n- 五号机 3.5.84 / 376 真机验证通过；45 项接口/HTML 断言与 Edge 真实浏览器 56 项断言全通过。\n- APK 分三卷（apk.part0 + apk.part1 + apk.part2，合并即可），sha256 见 apk-manifest.json。versionCode 376。",
-  "publishedAt": "2026-12-22 22:44:53"
+  "versionName": "3.5.85",
+  "versionCode": 377,
+  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.85",
+  "notes": "## 3.5.85 · 最近播放历史单条删除\n\n- 视频与音频预览页底部「最近播放」每条记录右侧新增「×」删除按钮，点击或键盘 Enter / 空格可单独删除一条记录，不跳转预览页、不触发播放器快捷键。\n- 删除非当前项后立即可见并同步写入本地存储；计数与空状态实时更新。\n- 删除当前正在播放文件的记录后，本次页面会话内不再自动写回（timeupdate / 暂停不会重新添加），直到重新打开页面；刷新后可正常重新记录。\n- 清空历史仍保留；五号机 3.5.85 / 377 真机验证通过，45 项接口/HTML 断言与 Edge 真实浏览器 54 项断言全通过。\n- APK 分三卷（apk.part0 + apk.part1 + apk.part2，合并即可），sha256 见 apk-manifest.json。versionCode 377。",
+  "publishedAt": "2026-12-22 22:58:34"
 }
