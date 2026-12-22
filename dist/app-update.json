@@ -1,7 +1,7 @@
 {
-  "versionName": "3.5.87",
-  "versionCode": 379,
-  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.87",
-  "notes": "## 3.5.87 · 服务商店新增 4 个便捷模板\n\n- 服务商店新增 4 个模板（共 30 个模板 / 6 类）：DokuWiki 知识库（:8103，admin 随机强密码，访客只读登录可编辑，HTTPS 8468）、Glance 导航面板（:8104，时钟/日历/内网服务书签）、PicoShare 快传文件（:8105，随机管理口令，HTTPS 8469）、LibreSpeed 局域网测速（:8106，下载/上传/延迟）。\n- 修复模板 after 脚本日志文件已建立但暂未输出时被误判为 60 秒超时的问题；DokuWiki / PicoShare 登录安全卡明确外层 Basic Auth 使用统一门户管理员账号。\n- 五号机真机逐一安装验证 4 个新模板均为 HTTP 200，25 个已登记服务全部运行；二号机升级安装并启动正常。\n- APK 分三卷（apk.part0 + apk.part1 + apk.part2，合并即可），sha256 见 apk-manifest.json。versionCode 379。",
-  "publishedAt": "2026-12-23 02:10:06"
+  "versionName": "3.5.88",
+  "versionCode": 380,
+  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.88",
+  "notes": "## 3.5.88 · 服务商店新增 FreshRSS / Mailpit / Vikunja / SFTPGo 并恢复 dufs\n\n- 服务商店新增 4 个模板并恢复 dufs（共 34 个模板 / 6 类）：FreshRSS RSS 阅读器（:8107，SQLite，admin 随机强密码）、Mailpit 邮件测试（:8108，SMTP 1025）、Vikunja 待办清单（:8109，SQLite，admin 随机强密码）、SFTPGo 文件传输（:8110，SFTP 2022，默认共享根 /root/share）、dufs 文件服务（:5050，升级 v0.48.0，admin 随机口令）。\n- 五号机真机逐一安装验证 5 个服务均 HTTP 200，登录 / API / SFTP / dufs 认证与健康检查通过；服务商店显示 34 个模板 · 6 类 · 已装 30 · 在跑 30。\n- APK 分四卷（apk.part0 + apk.part1 + apk.part2 + apk.part3，合并即可），sha256 见 apk-manifest.json。versionCode 380。",
+  "publishedAt": "2026-12-23 04:05:00"
 }

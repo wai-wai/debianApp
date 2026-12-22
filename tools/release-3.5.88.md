@@ -1,0 +1,32 @@
+# 3.5.88 发布记录（服务商店新增 FreshRSS / Mailpit / Vikunja / SFTPGo 并恢复 dufs）
+
+- 版本：`versionCode 380` / `versionName 3.5.88`
+- 构建：`gradlew.bat clean assembleDebug -I artifacts\_build3588.gradle --offline --console=plain`
+- APK：`build-3588/app/outputs/apk/debug/app-debug.apk`，191,091,270 B，sha256 `901d32d9fa82a1510274020b3011140700f753c28ab4ada5efbcc133383d1920`
+- 分卷：`artifacts/apk-parts-3.5.88/`（因浏览器附件上传单卷上限 64 MiB，分卷大小由 80 MiB 调整为 60 MiB，共 4 卷）：`apk-manifest.json` 813 B（sha256 `76ee586c31ec1cf4abc186e7c49917c011f8b135d1d8d54b86fc15080b3a412a`）、`apk.part0` 62,914,560 B（`5414ee8b390ce51e895e88cd24986a45fb57b64653cc1731659526d958065e54`）、`apk.part1` 62,914,560 B（`fa1e428f71e7f9f4b07911b531edfac03e7a06c1b64ef3a0bbb971d28f395c17`）、`apk.part2` 62,914,560 B（`a2528fee5837f961b8beacfb8e42e1bbb83aac9eb5384f79bca205c28eee6a49`）、`apk.part3` 2,347,590 B（`fe522b7360f933a5c509f76c5abb8045be498cb2381726fbf16467199d5cdfc3`）
+- 五号机：`2020ba9a`（vivo V1921A Android 10，IP 192.168.0.5），clean 构建后安装最终版 3.5.88 / 380 成功（lastUpdateTime `2026-12-23 03:50:01`）
+- 新模板（5 个）：
+  - FreshRSS RSS 阅读器 `:8107`，`/opt/freshrss`：官方 1.31.0 zip，SQLite 免数据库，中文界面，自动生成 admin 随机强密码存 `.admin-pwd`，安装 `base-url` 修正为 `http://__LAN_IP__:8107/p`
+  - Mailpit 邮件测试 `:8108`（SMTP 1025），`/opt/mailpit`：v1.35.1 arm64 二进制，网页查看捕获邮件、附件与源码，不真正外发
+  - Vikunja 待办清单 `:8109`，`/opt/vikunja`：v2.9.1 arm64 full zip，SQLite + `config.yml`，`./vikunja version` 校验，`user create` 创建 admin 随机强密码，`web` 启动
+  - SFTPGo 文件传输 `:8110`（SFTP 2022），`/opt/sftpgo`：v2.8.0 arm64 tar.xz，Web 管理台 + SFTP，环境变量覆盖端口，默认共享根 `/root/share`，自动建 admin 随机强密码（`.admin-pwd`）
+  - dufs 文件服务 `:5050`（WebDAV），`/opt/dufs`：恢复上架并升级 v0.48.0 官方 aarch64 musl，`admin` 随机 10 位口令（`.dufs-pwd`），`--allow-all --auth admin:$PWDV@/:rw -b 0.0.0.0 -p 5050 /root`，HTTP Basic 认证
+- 构建修复：
+  - SFTPGo 模板验证命令由 `./sftpgo version`（实际报 `unknown command "version"`）改为 `test -x sftpgo`
+  - 分卷脚本 `_split.py` 分卷大小由 80 MiB 改为 60 MiB（62,914,560 B），避免超过浏览器 `tab.upload` 的 64 MiB 上限
+- 五号机真机验证：
+  - FreshRSS：`http://192.168.0.5:8107/p/i/` 返回 200，`<title>登录 · AgentOS RSS</title>`，curl 使用 admin 密码 POST 登录返回 200（根路径 301 到 `/p/i/`）
+  - Mailpit：`:8108` 返回 200，`<title>Mailpit</title>`，`/api/v1/messages` 返回 `total=0`，SMTP 1025 TCP 可连
+  - Vikunja：`:8109` 返回 200，`<title>Vikunja</title>`，`POST /api/v1/login` 返回 200 且含 token
+  - SFTPGo：`:8110` 返回 200，`/web/admin/login` 页面 29,939 B，admin 表单 POST 登录最终到 `/web/admin/users` 200；SFTP 2022 TCP 可连；详情显示运行中、端口 8110、pid 3288、内存 58.7 MB
+  - dufs：`:5050` 无认证 401、带 admin 认证 200、`/__dufs__/health` 200；详情显示运行中、已跑 7 分钟、pid 31656、内存 1.9 MB，页面已无「守夜连试」警告文本
+  - 服务商店显示 `34 个模板 · 6 类 · 已装 30 · 在跑 30`
+- 排障记录：
+  - 此前 SFTPGo 安装把五号机 rootfs 中 `xz-utils` 置为 `install ok half-configured`，导致后续 apt 报错并连带 Vikunja 安装失败；在五号机设备侧将 `files/rootfs/var/lib/dpkg/info/xz-utils.postinst` 替换为 `#!/bin/sh\nexit 0\n` 后 Vikunja 重试安装成功。该修复仅在五号机设备侧，未写入源码；FreshRSS / Mailpit 不依赖 apt 的 xz 配置，SFTPGo 模板 apt 列表已清空，新设备默认不会触发 xz-utils 安装。Vikunja 模板 apt 仍为 `unzip`
+  - SFTPGo 在重新安装 APK 后首次安装曾出现「after 日志 60 秒都没建立」，点「再试一次」即成功；dufs 此前也出现过同类首次失败重试成功，最终均运行正常
+- 真机截图（Top 1085px 裁剪，避开凭据卡明文密码）：`artifacts/3.5.88/store-34.png`、`artifacts/3.5.88/freshrss-running.png`、`artifacts/3.5.88/mailpit-running.png`、`artifacts/3.5.88/vikunja-running.png`、`artifacts/3.5.88/sftpgo-running.png`、`artifacts/3.5.88/dufs-running.png`；均已确认不含 `.admin-pwd` 内容
+- Gitee Release：`v3.5.88 服务商店新增 4 个模板并恢复 dufs`，ID `1497424`，tag `v3.5.88` 指向 `7201a65`
+- 新附件：`apk-manifest.json` 4293730（813 B）、`apk.part0` 4293731（62,914,560 B）、`apk.part1` 4293739（62,914,560 B）、`apk.part2` 4293747（62,914,560 B）、`apk.part3` 4293746（2,347,590 B）；清除了未绑定的孤立旧 manifest 4293724
+- 清理旧附件：删除 v3.5.86 的 4 个旧附件（manifest 4292385 / part0 4292388 / part1 4292389 / part2 4292390）；保留最近两版 v3.5.87 与 v3.5.88
+- 匿名下载校验：5 个附件均 200，大小与 sha256 与 manifest 完全一致；4 卷合并 191,091,270 B、sha256 `901d32d9fa82a1510274020b3011140700f753c28ab4ada5efbcc133383d1920`，与 clean 构建 APK 一致
+- 文档与状态：`README.md` 进度表、`#### 3.5.88` 小节与截图、`tools/roadmap-remaining.md` 第 58 行、`dist/app-update.json` 更新为 3.5.88 / 380；匿名下载临时文件与临时本地服务已清理

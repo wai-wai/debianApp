@@ -16,6 +16,7 @@
 | P171 共享文件夹大文件分片上传（`3.5.55`） | ✅ 完成 | 目录页上传卡片新增「分片上传大文件」：`POST /files/upload-chunk` 逐片上传（每片 4 MB、单文件最大 1 GB、最多 512 片），offset 严格对齐、会话参数一致性与超限/末片大小校验，重名自动编号 `base-i.ext`，失败或取消自动清理临时分片；`POST /files/upload-abort` 主动取消且幂等；页面显示进度条与百分比、网络异常自动重试最多 2 次并从头重传；隐藏临时目录 `.agentos-uploads` 不出现在列表、不可浏览/下载/删除/预览；五号机真机与电脑端 72 项断言全部通过。 |
 | P202 服务商店分类筛选、推荐标记与新模板（`3.5.86`） | ✅ 完成 | 服务商店恢复用途分类筛选（文件同步 / 影音下载 / 开发网站 / 网络安全 / 备忘提醒 / 监控运维，chips 带该类数量，可与状态筛选、搜索叠加并联动计数）；推荐模板带「★ 推荐」前缀且搜索可直接匹配推荐词，分类空态与搜索空态分别提示；新增 4 个便捷模板：Adminer 数据库管理（`8099`，内置影视站 MariaDB / SQLite 可视化管理）、IT-Tools 在线工具箱（`8100`，离线开发小工具）、PrivateBin 密文剪贴板（`8102`，浏览器端加密临时传文本，避开多机管理端口 `8098`）、phpSysInfo 系统状态（`8101`，CPU / 内存 / 磁盘 / 网络状态页）；五号机 `2020ba9a` 安装 3.5.86 / 378 后 4 个新模板逐一安装并 HTTP 200，`/api/status` 21 个已登记服务全部运行。 |
 | P203 服务商店新增 4 个便捷模板（`3.5.87`） | ✅ 完成 | 服务商店扩展到 30 个模板 / 6 类：新增 DokuWiki 知识库（:8103，admin 随机口令 + HTTPS 8468）、Glance 导航面板（:8104，默认内网书签）、PicoShare 快传文件（:8105，管理口令 + HTTPS 8469）、LibreSpeed 局域网测速（:8106，PHP 后端并发测速）；修复 after 脚本日志已建立但暂未输出被误判超时问题；五号机 4 项逐一真机安装 HTTP 200，DokuWiki 登录 / PicoShare 口令认证通过，25 个服务全部运行；二号机升级启动正常。**已完成** |
+| P204 服务商店新增 FreshRSS / Mailpit / Vikunja / SFTPGo 并恢复 dufs（`3.5.88`） | ✅ 完成 | 服务商店扩展到 34 个模板 / 6 类：新增 FreshRSS RSS 阅读器（:8107，官方 1.31.0，SQLite，admin 随机强密码）、Mailpit 邮件测试（:8108，SMTP 1025，v1.35.1）、Vikunja 待办清单（:8109，v2.9.1，SQLite，admin 随机强密码）、SFTPGo 文件传输（:8110，SFTP 2022，v2.8.0，默认共享根 `/root/share`）并恢复 dufs 文件服务（:5050，升级 v0.48.0，admin 随机口令）；五号机 `2020ba9a` 逐一安装验证 5 个服务 HTTP 200、登录 / API / SFTP / dufs 认证与健康检查通过；商店显示 `34 个模板 · 6 类 · 已装 30 · 在跑 30`。**已完成** |
 | P201 最近播放历史单条删除（`3.5.85`） | ✅ 完成 | 视频 / 音频预览页底部「最近播放」卡片每条记录右侧新增「×」删除按钮 `.hist-del`（`type="button"`、`title` / `aria-label`「删除这条记录」、`data-rel`），点击或键盘 Enter / 空格通过事件委托调用 `removeHistory(rel)`，阻止跳转与冒泡；过滤 `localStorage['agentos.play.history']` 并重写、重绘列表，条数与空状态 `historyEmpty` 实时更新，非当前项删除不影响播放状态与其他历史项；删除当前页记录时置 `historySuppress=true`，本次会话内 `touchHistory()` 跳过写回，timeupdate / 暂停不重新出现，重新打开页面后可重新记录；播放器 keydown 对 `.hist-del` 提前返回，避免空格触发播放/暂停；清空历史保留；五号机真机 45 项接口/HTML 断言与 Edge 真实浏览器 54 项断言全通过。 |
 | P200 播放位置分享链接（复制当前时间链接 / 打开自动定位）（`3.5.84`） | ✅ 完成 | 视频 / 音频预览页工具行在 `#seekBox` 新增 `#shareBtn`「复制时间链接」（title「复制带当前播放时间的链接」），基于当前地址写入 `t`（保留 1 位小数）并移除 `autoplay`；`copyShareLink()` 优先 `navigator.clipboard.writeText`，不可用或被拒绝时回退临时 textarea + `document.execCommand('copy')`，成功提示「已复制当前时间链接 · 0:02.5」（`fmtShare` 保留 1 位小数），失败红色提示；加载时解析 `t`（秒 / mm:ss / h:mm:ss），`onMeta()` 优先于本地续播定位到 `[0, duration]` 并显示「已定位到分享时间 0:02.5」与提示条，`sharedDone` 防重复触发，`history.replaceState` 清理地址栏 `t`；非法/负数忽略并回退续播，超过总时长夹取到结尾；五号机真机 45 项接口/HTML 断言与 Edge 真实浏览器 56 项断言全通过。 |
 | P199 播放列表手动排序（上移 / 下移并记忆顺序）（`3.5.83`） | ✅ 完成 | 预览页同目录播放列表排序下拉新增「手动排序」`manual`：排序选择持久化并在刷新/切集后保持，列表容器切到 `pl-list manual` 时每项显示 ↑/↓ 控件（`.pl-mv` 的 `pl-up`/`pl-down`，`role=button`、`tabindex=0`、`aria-label` 上移/下移）；顺序按父目录保存在 `localStorage['agentos.play.plorder:<目录>']`，`saveManualOrder()` / `movePl()` 与 `applyPlSort()` 负责保存、交换相邻项与恢复，未记录的新项排后；点击与键盘 Enter/空格可移动且不触发跳转或播放器快捷键（`.pl-mv` 焦点时播放器快捷键提前返回），重排后同步重建 `#navBox` 上一个/下一个并刷新头部 `#plCurPos`「当前第 N / 总数 个」，同时作用于顺序播放下一项、列表循环与 `[` `]` 导航；五号机真机 28 项接口/HTML 断言与 Edge 真实浏览器 53 项断言全通过。 |
@@ -7941,6 +7942,28 @@ rootfs.tar.gz 148MB 超 Gitee 单附件 100MB 上限，改「分卷 + manifest�
 ![3.5.82 视频页时间跳转：输入 2 点击跳转后跳到 0:02，显示「已跳转到 0:02」，画面显示 English Subtitle 3.5.82](artifacts/3.5.82/seek-jump-video.png)
 
 ![3.5.82 播放器快捷键面板：有字幕视频共 18 项，新增 PgUp / PgDn 快进 / 快退 30 秒](artifacts/3.5.82/seek-keys-panel.png)
+
+#### 3.5.88 服务商店新增 FreshRSS / Mailpit / Vikunja / SFTPGo 并恢复 dufs
+
+1. **3.5.88-A 新模板与安全映射**：`Templates.java` 新增 FreshRSS RSS 阅读器（`:8107`，`/opt/freshrss`，官方 1.31.0 zip，SQLite 免数据库，中文界面，自动生成 admin 随机强密码存 `.admin-pwd`，安装 `base-url` 修正为 `http://__LAN_IP__:8107/p`）、Mailpit 邮件测试（`:8108`，SMTP 1025，`/opt/mailpit`，v1.35.1 arm64 二进制）、Vikunja 待办清单（`:8109`，`/opt/vikunja`，v2.9.1 arm64 full zip，SQLite + `config.yml`，`./vikunja version` 校验、`user create` 建 admin 随机强密码、`web` 启动）、SFTPGo 文件传输（`:8110`，SFTP 2022，`/opt/sftpgo`，v2.8.0 arm64 tar.xz，环境变量覆盖端口，默认共享根 `/root/share`，自动建 admin 随机强密码）并恢复 dufs 文件服务（`:5050`，`/opt/dufs`，升级 v0.48.0 官方 aarch64 musl，`admin` 随机 10 位口令存 `.dufs-pwd`，`--allow-all --auth admin:$PWDV@/:rw -b 0.0.0.0 -p 5050 /root`，HTTP Basic 认证）；`MainActivity.java` 接入图标、认证标记、模板 key / 名称与凭据卡映射。
+2. **3.5.88-B 构建与分卷修复**：SFTPGo 验证命令 `./sftpgo version` 实际报 `unknown command "version"`，改为 `test -x sftpgo`；分卷脚本 `_split.py` 分卷大小由 80 MiB 改为 60 MiB（62,914,560 B），共 4 卷，原因是浏览器 `tab.upload` 有 64 MiB 上限，80 MiB 分卷无法上传。clean 构建 APK 191,091,270 B（sha256 `901d32d9fa82a1510274020b3011140700f753c28ab4ada5efbcc133383d1920`）。
+3. **3.5.88-C 五号机真机验证**：`2020ba9a`（vivo V1921A Android 10，IP 192.168.0.5）安装最终版 3.5.88 / 380 成功（lastUpdateTime `2026-12-23 03:50:01`）。5 个模板逐一安装并 HTTP 200：FreshRSS `http://192.168.0.5:8107/p/i/` 返回 `<title>登录 · AgentOS RSS</title>`，admin 密码 POST 登录 200（根路径 301 到 `/p/i/`）；Mailpit `:8108` 返回 `<title>Mailpit</title>`，`/api/v1/messages` 返回 `total=0`，SMTP 1025 TCP 可连；Vikunja `:8109` 返回 `<title>Vikunja</title>`，`POST /api/v1/login` 200 且含 token；SFTPGo `:8110` 返回 200，`/web/admin/login` 页面 29,939 B，admin 表单 POST 登录到 `/web/admin/users` 200，SFTP 2022 TCP 可连，详情显示运行中、端口 8110、pid 3288、内存 58.7 MB；dufs `:5050` 无认证 401、带 admin 认证 200、`/__dufs__/health` 200，详情显示运行中、已跑 7 分钟、pid 31656、内存 1.9 MB，无「守夜连试」警告。服务商店显示 `34 个模板 · 6 类 · 已装 30 · 在跑 30`，6 张截图均避开凭据卡明文密码。
+4. **3.5.88-D 排障记录**：此前 SFTPGo 安装把五号机 rootfs 中 `xz-utils` 置为 `install ok half-configured`，导致后续 apt 报错并连带 Vikunja 安装失败；在设备侧把 `files/rootfs/var/lib/dpkg/info/xz-utils.postinst` 替换为 `#!/bin/sh\nexit 0\n` 后 Vikunja 重试安装成功。该修复仅在五号机设备侧，未写入源码；FreshRSS / Mailpit 不依赖 apt 的 xz 配置，SFTPGo 模板 apt 列表已清空，新设备默认不会触发 xz-utils 安装，Vikunja 模板 apt 仍为 `unzip`。SFTPGo 在重新安装 APK 后首次安装曾出现「after 日志 60 秒都没建立」，点「再试一次」即成功（dufs 此前也有同类首次失败重试成功现象），最终均运行正常。
+5. **3.5.88-E 发版**：Gitee Release `v3.5.88 服务商店新增 4 个模板并恢复 dufs`（ID `1497424`，tag `v3.5.88` 指向 `7201a65`）上传 `apk-manifest.json`（4293730，813 B）/ `apk.part0`（4293731，62,914,560 B）/ `apk.part1`（4293739，62,914,560 B）/ `apk.part2`（4293747，62,914,560 B）/ `apk.part3`（4293746，2,347,590 B）；删除 v3.5.86 的 4 个旧附件（4292385 / 4292388 / 4292389 / 4292390）并清理孤立旧 manifest 4293724，保留 v3.5.87 与 v3.5.88。匿名下载校验 5 个附件均 200，大小与 sha256 与 manifest 一致，四卷合并 191,091,270 B、sha256 `901d32d9fa82a1510274020b3011140700f753c28ab4ada5efbcc133383d1920` 与 clean 构建 APK 一致；`dist/app-update.json` 更新为 3.5.88 / 380；路线图第 58 项标记已完成。
+
+**版本**：`versionCode 380` / `3.5.88`，APK 191,091,270 B（sha256 `901d32d9fa82a1510274020b3011140700f753c28ab4ada5efbcc133383d1920`，五号机已装最终版 + 分卷上传的同一份；二号机等其余手机后续统一回归）。
+
+![3.5.88 服务商店 34 个模板 · 6 类 · 已装 30 · 在跑 30](artifacts/3.5.88/store-34.png)
+
+![3.5.88 FreshRSS RSS 阅读器服务详情：端口 8107 运行中](artifacts/3.5.88/freshrss-running.png)
+
+![3.5.88 Mailpit 邮件测试服务详情：端口 8108 运行中](artifacts/3.5.88/mailpit-running.png)
+
+![3.5.88 Vikunja 待办清单服务详情：端口 8109 运行中](artifacts/3.5.88/vikunja-running.png)
+
+![3.5.88 SFTPGo 文件传输服务详情：端口 8110 运行中](artifacts/3.5.88/sftpgo-running.png)
+
+![3.5.88 dufs 文件服务详情：端口 5050 运行中](artifacts/3.5.88/dufs-running.png)
 
 #### 3.5.87 服务商店新增 4 个便捷模板
 
