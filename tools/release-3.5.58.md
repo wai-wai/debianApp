@@ -1,0 +1,22 @@
+# 3.5.58 共享文件夹音视频同目录播放列表与自动连播 · 发版记录
+
+- **版本**：`versionCode 350` / `3.5.58`
+- **APK**：`build-3558\app\outputs\apk\debug\app-debug.apk`
+  - 大小：191,042,118 B
+  - sha256：`fe65c2e498671f92ab87dcdb586a0af73b01e3d1ee50cfd2f15f4661de24d86f`
+- **分卷**：`artifacts/apk-parts-3.5.58/`
+  - `apk-manifest.json`：662 B，sha256 `1963369841d57296ac92ddf2206e4ad537e2957f6de42a2b6bff8b0de8c307c1`
+  - `apk.part0`：83,886,080 B，sha256 `3d21b50d69098a9a5fb01a2e777a82e86f27fff0cce10df7d01d888466fe2241`
+  - `apk.part1`：83,886,080 B，sha256 `f69d0003b161e748e3ab9fa4eb4e9893728aaa955c9b5c651d6a608fa4fc67ac`
+  - `apk.part2`：23,269,958 B，sha256 `f3d09c39d5774393288f19249fe54f417c164ecfca6e3c23b3106fb11b54bca9`
+- **构建**：`JAVA_HOME=D:\android\jdk17`、`ANDROID_HOME=D:\android\sdk`，`.\gradlew.bat clean assembleDebug -I artifacts\_build3558.gradle --offline --console=plain`，`BUILD SUCCESSFUL in 26s`（39 tasks）。
+- **五号机真机验证**：`2020ba9a`（vivo V1921A Android 10，IP 192.168.0.5）安装成功（lastUpdateTime 2026-12-22 10:04:18 → 2026-12-22 10:42:00），桌面图标启动后 `/api/status` 返回 `vivo V1921A · Debian 环境 3.5.58 (350)`、`httpsAvailable=true`。
+- **端到端验证（48 项全过）**：`_test58.py` 经 HTTPS 8446 / HTTP 8086 覆盖：状态接口 350；`测试58` 含 2 个 mp4 + 1 个 wav + 文本 + 图片 + 子目录 mp4 时播放列表仅 3 项（文本/图片/子目录排除）；第一集标题/「同目录播放列表」/「共 3 个音视频 · 当前第 1 / 3 个」/3 个列表项/当前项高亮「正在播放」/「上一个」禁用/「下一个」指向 02 且 `autoplay=1`/列表项 02、03 带 `autoplay=1`/自动连播复选框默认勾选/连播脚本关键逻辑均通过；第二集当前 2/3，上一项→01、下一项→03；第三集 wav 为 `<audio>` 音频页当前 3/3、上一项→02、下一项禁用，图标计数 2 视频 + 1 音频；单文件目录「共 1 个 · 当前 1 / 1」上下均禁用；HTTP 8086 预览页含播放列表；`HEAD` 200 空正文；3.5.57 Range 仍返回 206 且 100 B 内容一致；`autoplay=1` 页面 200 且含脚本触发；目录页页脚含播放列表与自动连播说明；清理后根目录恢复 3 项基线（`电脑文件`、`配置示例`、`测试文件 3.5.28.txt`）、无残留。
+- **Edge 真实浏览器验证**：无头 Edge（`--autoplay-policy=no-user-gesture-required`）经 CDP 打开 `演示58/01-第一集.mp4`：`readyState=4`、`duration=3.033333`、当前 1/3、`prev=false`、下一项 `02-第二集.mp4&autoplay=1`、`auto=true`；取消勾选（`localStorage['agentos.play.autoNext']='0'`）后播放到 `ended=true` 仍停留 01；重新勾选（`'1'`）播放到结束后页面自动跳转 `02-第二集.mp4&autoplay=1`，新页 `readyState=4`、`currentTime=1.7506`、`paused=false`（自动播放成功）、当前 2/3、上一项 01、下一项 03；点击播放列表中 `03-提示音.wav` 切到音频页（`AUDIO`、当前 3/3、`nextDisabled=true`）。网络事件确认 01/02/03 三个媒体均返回 `206`、`video/mp4` / `audio/wav`、`Content-Range` 正确。
+- **截图**：`artifacts/3.5.58/media-playlist.png`（1000x1075，第一集预览页含同目录播放列表与自动连播勾选）、`artifacts/3.5.58/media-autoplay-next.png`（1000x1075，自动连播跳到第二集，当前项高亮切到 02 且已自动播放到 0:01）。
+- **Gitee Release**：`v3.5.58`，标题「v3.5.58 共享文件夹音视频同目录播放列表与自动连播」，tag `v3.5.58`（提交 `035e659`）。创建接口返回 200 JSON「创建发行版成功」，Releases 列表显示 `release-v3.5.58` 为最新版，Release tag 页面匿名 HTTP 200。
+  - 附件：`apk-manifest.json`（`4278405`）、`apk.part0`（`4278414`）、`apk.part1`（`4278415`）、`apk.part2`（`4278417`）。
+  - 上传前删除旧版 v3.5.56 的 4 个 APK 附件（`4277426`/`4277440`/`4277444`/`4277446`，均返回 `{"error":0,"msg":"删除附件成功"}`），最终仓库保留最近两版 APK（v3.5.57 / v3.5.58）。
+  - 匿名下载 4 个附件经 Gitee 302 跳转 foruda 后均 HTTP 200，大小与 sha256 与本地一致；v3.5.56 part0 匿名下载已 404，保留的 v3.5.57 manifest 与 part0 匿名下载 200。
+- **文档回填**：README 顶部 P174 + 末尾 3.5.58 小节与两张截图；`tools/roadmap-remaining.md` 第 28 项已完成；`dist/app-update.json` 更新为 3.5.58 / 350；`artifacts/_split.py` 指向 `build-3558` / `apk-parts-3.5.58` / 3.5.58 / 350；`tools/plan-3.5.58-media-playlist.md` 已提交。
+- **设备说明**：本轮仅五号机安装验证，其余在线手机按约定晚上统一回归；frp 调研规划按用户要求暂不执行；荣耀6/Android 6/armv7 不记录、不推进。
