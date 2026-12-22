@@ -1,7 +1,7 @@
 {
-  "versionName": "3.5.76",
-  "versionCode": 368,
-  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.76",
-  "notes": "## 3.5.76 · 播放列表排序（名称 / 大小 / 修改时间，升降序）与播放顺序联动\n\n- 播放列表新增排序下拉：名称升序（默认）/ 名称降序 / 大小从大到小 / 大小从小到大 / 最新在前 / 最早在前，选择写入本地存储并刷新/切集保持。\n- 排序同时作用于「上一个 / 下一个」按钮、键盘 `[` `]`、顺序播放的下一项和列表循环末项回绕，不再是只改显示不改播放顺序。\n- 随机播放仍从除当前项外的全部可跳转项随机选择；名称搜索与类型筛选只影响显示，不改变排序和播放顺序。\n- 五号机 3.5.76/368 真机验证通过；41 项接口/HTML 断言与 Edge 真实浏览器 34 项断言验证通过。\n- APK 分三卷（apk.part0 + apk.part1 + apk.part2，合并即可），sha256 见 apk-manifest.json。versionCode 368。",
-  "publishedAt": "2026-12-22 19:51:24"
+  "versionName": "3.5.77",
+  "versionCode": 369,
+  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.77",
+  "notes": "## 3.5.77 · 视频播放器新增逐帧步进（上一帧 / 下一帧，1/30 秒）\n\n- 视频预览页画面调节栏新增「上一帧」「下一帧」按钮与「当前帧 x.xxs」位置提示；音频页不显示。\n- 播放中按 `,` / `.` 或按钮会先自动暂停，再按 1/30 秒前进/后退并夹取到视频开头/结尾；定位进度后提示同步更新。\n- 快捷键面板视频有字幕 14 项 / 无字幕 13 项，新增 `, / .` 行；音频面板保持 8 项。\n- 五号机 3.5.77/369 真机验证通过；39 项接口/HTML 断言与 Edge 真实浏览器 19 项断言验证通过。\n- APK 分三卷（apk.part0 + apk.part1 + apk.part2，合并即可），sha256 见 apk-manifest.json。versionCode 369。",
+  "publishedAt": "2026-12-22 20:01:13"
 }
