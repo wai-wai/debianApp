@@ -63,6 +63,8 @@
 | 55 | 3.5.85 | 最近播放历史单条删除 | 预览页「最近播放」每条 `.hist-item` 右侧新增 `<button type="button" class="hist-del" data-rel="…" title="删除这条记录" aria-label="删除这条记录">×</button>` 与 `.hist-del` 样式；点击 / 键盘 Enter / 空格通过事件委托调用 `removeHistory(rel)` 并阻止跳转与冒泡，`localStorage['agentos.play.history']` 过滤重写并重绘，计数与空态 `historyEmpty` 实时更新；删除当前页记录时置 `historySuppress=true`，本次会话 `touchHistory()` 跳过写回，timeupdate / 暂停不重新添加；播放器 keydown 对 `.hist-del` 提前返回；清空历史保留；五号机真机 45 项接口/HTML 断言 + Edge 真实浏览器 54 项断言通过。**已完成** |
 | 56 | 3.5.86 | 服务商店分类筛选、推荐标记与新模板 | 用途分类 chips（文件同步 / 影音下载 / 开发网站 / 网络安全 / 备忘提醒 / 监控运维，带数量）与状态、搜索叠加过滤并联动计数，模板副标题显示分类，推荐模板「★ 推荐」且可搜索；新增 Adminer（8099）、IT-Tools（8100）、PrivateBin（8102）、phpSysInfo（8101）4 个模板；真机逐项安装 HTTP 200，21 个已登记服务全部运行。**已完成** |
 
+| 57 | 3.5.87 | 服务商店新增 DokuWiki / Glance / PicoShare / LibreSpeed | 新增 DokuWiki 知识库（:8103，admin 随机口令 + HTTPS 8468）、Glance 导航面板（:8104，默认内网书签）、PicoShare 快传文件（:8105，管理口令 + HTTPS 8469）、LibreSpeed 局域网测速（:8106，PHP 并发后端）；修复 `runAfterToLog` 日志文件已建立但暂未输出导致误判超时；五号机 4 项真机安装 HTTP 200、DokuWiki 登录与 PicoShare 口令认证通过、25 个服务全部运行，二号机升级启动正常。**已完成** |
+
 ## 后续候选（未开始）
 
 当前路线图候选已全部完成，下一版本候选待规划。

@@ -1,0 +1,27 @@
+# 3.5.87 发布记录（服务商店新增 4 个便捷模板）
+
+- 版本：`versionCode 379` / `versionName 3.5.87`
+- 构建：`gradlew.bat clean assembleDebug -I artifacts\_build3587.gradle --offline --console=plain`
+- APK：`build-3587/app/outputs/apk/debug/app-debug.apk`，191,074,886 B，sha256 `ad03f5850746ee320de751570257c1a04f76fdf4566e572f38edf0f22cd06ac3`
+- 分卷：`artifacts/apk-parts-3.5.87/`：`apk-manifest.json` 662 B（sha256 `1456f181d669b9f3b0f1f57baf3a397e5da63944f1bc97c515c5869ec74c1a97`）、`apk.part0` 83,886,080 B（`13f221a4e740562aecd3ed4a4b40150adf3bf0fc8ed34f9f149537d34051beef`）、`apk.part1` 83,886,080 B（`548a0e67fc5a63f1dfd142abc9f7e5dfcb086bf044dd7d4cd79f7bf9ea32cf7a`）、`apk.part2` 23,302,726 B（`e15c759d38454d2a28285cb6dc5e5b680f8879f1f5e6fb75cd518ba2b0c3d1bb`）
+- 五号机：`2020ba9a`（vivo V1921A Android 10，IP 192.168.0.5），clean 构建后安装最终版 3.5.87 / 379 成功（lastUpdateTime `2026-12-23 01:58:59`）
+- 二号机：`KBUSQGGE998HH6R4`（vivo V1986A Android 12，IP 192.168.0.188），由 3.5.84 / 376 升级到 3.5.87 / 379（lastUpdateTime `2026-12-23 02:02:25`），启动首页显示 `arm64 用户态 · v3.5.87`、空闲状态
+- 新模板：
+  - DokuWiki 知识库 `:8103`，`/opt/dokuwiki`：PHP 8.2 + SQLite，免数据库；`dokuwiki-2026-07-14d.zip` 解包，预写 `conf/local.php`、`users.auth.php`（admin + bcrypt 随机口令）、`acl.auth.php`（访客只读、登录可编辑）；`.admin-pwd` 16 位 hex；HTTPS 8468（strip，外层统一 Basic Auth）
+  - Glance 导航面板 `:8104`，`/opt/glance`：解包 `glance-linux-arm64.tar.gz` v0.8.8，默认 `glance.yml` 含时钟、日历、内网服务台 / 统一 HTTPS 门户 / IT-Tools / Memos 四个书签；无登录门、仅内网使用
+  - PicoShare 快传文件 `:8105`，`/opt/picoshare`：解包 `picoshare-v1.5.5-linux-arm64.tar.gz`，建 `data/` 与 `.admin-pwd`（16 位 hex），`PS_SHARED_SECRET_FILE` 启动；HTTPS 8469（strip，外层统一 Basic Auth）
+  - LibreSpeed 局域网测速 `:8106`，`/opt/librespeed`：解包 `librespeed-6.3.3.zip`，校验 `index.html` / `speedtest_worker.js` / `backend`，`PHP_CLI_SERVER_WORKERS=8`；无登录门、仅内网使用
+- 修复：
+  - `runAfterToLog` 日志判定由 `exists && length>0` 改为 `exists`，避免 DokuWiki 解包 / 复制超过 60 秒且暂未输出时被误报「after 日志 60 秒都没建立」，实际脚本随后成功却被打断登记流程
+  - DokuWiki / PicoShare 登录安全卡 HTTPS 提示更正为「外层 Basic Auth 用统一门户管理员账号，进入后再用上面的账号密码」
+- 五号机真机验证：
+  - 服务商店 4 个新模板逐一安装成功，HTTP 均 200：DokuWiki 登录页 `<title>登录 [AgentOS 知识库]</title>`（9,316 B，admin 密码 POST 登录成功）；Glance `<title>首页</title>`（8,011 B，`glance.yml` 含 4 个内网入口）；PicoShare 登录页 5,952 B，`POST /api/auth`（`sharedSecretKey`）200 + Cookie、`/` 返回 27,036 B `<title>PicoShare - Upload</title>`，错误口令 401；LibreSpeed `<title>LibreSpeed</title>`，`speedtest_worker.js` 28,812 B、`backend/garbage.php?ckSize=1` 返回 1,048,576 B、`backend/empty.php` 200
+  - Caddy `.https-map` 写入 `8468 8103 strip`、`8469 8105 strip`，Caddyfile 生成对应 `basic_auth` + `reverse_proxy` 块；curl 验证 HTTPS 8468 / 8469 正确 Basic Auth 均 200、错误口令 401
+  - 服务商店计数 `30 个模板 · 6 类 · 已装 25 · 在跑 25`，25 个已登记服务全部运行
+- 排障记录：安装后立即点安装可能遇到空日志 `apt 装不上：`（rootfs / exec 槽尚未就绪），点「再试一次」即可推进；LibreSpeed 22 MB 首次下载走慢镜像约 33 KB/s，改用 PC 已验证完整 zip 预置 `/opt/librespeed/librespeed.zip` 后本地校验命中并跳过下载，after 解包与启动正常
+- Gitee Release：`v3.5.87 服务商店新增 4 个便捷模板`，ID `1497286`，created_at `2026-12-23T02:10:06+08:00`
+- 新附件：`apk-manifest.json` 4293172（662 B）、`apk.part0` 4293194（83,886,080 B）、`apk.part1` 4293195（83,886,080 B）、`apk.part2` 4293196（23,302,726 B）
+- 清理旧附件：上传 part 前因仓库附件配额 1 GB 限制，删除 v3.5.85 的 4 个附件（4291210 / 4291212 / 4291219 / 4291220）；保留 v3.5.86 与 v3.5.87
+- 匿名下载校验：四附件大小与 sha256 与 manifest 一致，三卷合并 191,074,886 B、sha256 `ad03f5850746ee320de751570257c1a04f76fdf4566e572f38edf0f22cd06ac3`；v3.5.86 manifest 仍为 200，v3.5.85 默认附件下载 404
+- 截图：`artifacts/3.5.87/store-30.png`、`artifacts/3.5.87/librespeed-running.png`
+- 测试清理：cookie / cookie 解密与上传脚本、匿名校验临时下载已清理；共享目录未做任何写操作

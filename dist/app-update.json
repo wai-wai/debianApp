@@ -1,7 +1,7 @@
 {
-  "versionName": "3.5.86",
-  "versionCode": 378,
-  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.86",
-  "notes": "## 3.5.86 · 服务商店分类推荐与新模板\n\n- 服务商店新增 6 类用途筛选（文件同步 / 影音下载 / 开发网站 / 网络安全 / 备忘提醒 / 监控运维，chips 带数量），可与状态筛选、搜索叠加并联动计数；推荐模板带「★ 推荐」标记，搜索可直接匹配分类名与推荐词。\n- 新增 4 个便捷模板：Adminer 数据库管理（:8099，内置影视站 MariaDB / SQLite 可视化）、IT-Tools 在线工具箱（:8100，离线开发小工具）、PrivateBin 密文剪贴板（:8102，浏览器端加密临时传文本）、phpSysInfo 系统状态（:8101，CPU / 内存 / 磁盘 / 网络总览）。\n- 五号机 3.5.86 / 378 真机逐一安装验证 4 个新模板并访问 HTTP 200，21 个已登记服务全部运行；PrivateBin 避开多机管理端口 8098，IT-Tools 避开统一门户 8090。\n- APK 分三卷（apk.part0 + apk.part1 + apk.part2，合并即可），sha256 见 apk-manifest.json。versionCode 378。",
-  "publishedAt": "2026-12-23 00:28:36"
+  "versionName": "3.5.87",
+  "versionCode": 379,
+  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.87",
+  "notes": "## 3.5.87 · 服务商店新增 4 个便捷模板\n\n- 服务商店新增 4 个模板（共 30 个模板 / 6 类）：DokuWiki 知识库（:8103，admin 随机强密码，访客只读登录可编辑，HTTPS 8468）、Glance 导航面板（:8104，时钟/日历/内网服务书签）、PicoShare 快传文件（:8105，随机管理口令，HTTPS 8469）、LibreSpeed 局域网测速（:8106，下载/上传/延迟）。\n- 修复模板 after 脚本日志文件已建立但暂未输出时被误判为 60 秒超时的问题；DokuWiki / PicoShare 登录安全卡明确外层 Basic Auth 使用统一门户管理员账号。\n- 五号机真机逐一安装验证 4 个新模板均为 HTTP 200，25 个已登记服务全部运行；二号机升级安装并启动正常。\n- APK 分三卷（apk.part0 + apk.part1 + apk.part2，合并即可），sha256 见 apk-manifest.json。versionCode 379。",
+  "publishedAt": "2026-12-23 02:10:06"
 }
