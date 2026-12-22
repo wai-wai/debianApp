@@ -1,7 +1,7 @@
 {
-  "versionName": "3.5.72",
-  "versionCode": 364,
-  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.72",
-  "notes": "## 3.5.72 · 播放器快捷键扩展：上一集 / 下一集（[ / ]）与字幕开关（V）\n\n- 新增 `[` / `]` 快捷键切换上一集 / 下一集（首尾无对应项时不响应，视频与音频页均可用）。\n- 有匹配字幕的视频新增 `V` 快捷键一键显示 / 隐藏字幕；快捷键面板同步新增对应说明行。\n- 五号机 3.5.72/364 真机验证通过；45 项接口/HTML 断言与 Edge 真实浏览器跨集导航、字幕轨切换、无字幕/音频页回归验证通过。\n- APK 分三卷（apk.part0 + apk.part1 + apk.part2，合并即可），sha256 见 apk-manifest.json。versionCode 364。",
-  "publishedAt": "2026-12-22 18:38:53"
+  "versionName": "3.5.73",
+  "versionCode": 365,
+  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.73",
+  "notes": "## 3.5.73 · 播放器播放模式：顺序播放 / 列表循环 / 单曲循环（L 切换）\n\n- 预览页工具行升级为「播放模式」下拉：顺序播放 / 列表循环 / 单曲循环，记忆选择并兼容旧设置迁移。\n- 列表循环在播放列表最后一项播完后自动回到第一项继续播放，单曲循环循环当前项；键盘 `L` 快速循环切换播放模式，快捷键面板同步新增说明。\n- 五号机 3.5.73/365 真机验证通过；29 项接口/HTML 断言与 Edge 真实浏览器 48 项断言验证通过。\n- APK 分三卷（apk.part0 + apk.part1 + apk.part2，合并即可），sha256 见 apk-manifest.json。versionCode 365。",
+  "publishedAt": "2026-12-22 18:58:20"
 }
