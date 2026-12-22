@@ -91,6 +91,11 @@ public final class LanPortal {
     private static final int MAX_UPLOAD = 32 * 1024 * 1024;
     /** 3.5.33：一次批量上传总大小上限（单个文件仍限 32 MB） */
     private static final int MAX_BATCH_UPLOAD = 64 * 1024 * 1024;
+    /** 3.5.55：大文件分片上传（单文件最大 1 GB，每片最大 8 MB，最多 512 片） */
+    private static final int MAX_CHUNK_SIZE = 8 * 1024 * 1024;
+    private static final int MAX_CHUNK_COUNT = 512;
+    private static final long MAX_CHUNK_UPLOAD = 1024L * 1024 * 1024;
+    private static final String UPLOAD_DIR = ".agentos-uploads";
     private static final int MAX_TEXT = 512 * 1024;
     private static final int MAX_FORM = 2 * 1024 * 1024;
     /** 3.5.36：电脑端查看/下载服务日志的尾部大小与页面最多显示行数 */
@@ -548,6 +553,14 @@ public final class LanPortal {
             }
             if ("POST".equals(method) && "/files/upload".equals(path)) {
                 handleUpload(in, out, h, hd, query);
+                return;
+            }
+            if ("POST".equals(method) && "/files/upload-chunk".equals(path)) {
+                handleUploadChunk(in, out, h, hd, query);
+                return;
+            }
+            if ("POST".equals(method) && "/files/upload-abort".equals(path)) {
+                handleUploadAbort(in, out, h, hd);
                 return;
             }
             if ("POST".equals(method) && "/files/mkdir".equals(path)) {
@@ -1316,6 +1329,11 @@ public final class LanPortal {
             sendRedirect(out, "/files/");
             return;
         }
+        String cRel = cleanRel(rel);
+        if (cRel.equals(UPLOAD_DIR) || cRel.startsWith(UPLOAD_DIR + "/")) {
+            sendText(out, 403, "Forbidden", "路径不允许");
+            return;
+        }
         if (isTrashRel(rel)) {
             sendRedirect(out, "/files/trash");
             return;
@@ -1363,7 +1381,11 @@ public final class LanPortal {
         }
         String rel = cleanRel(q.get("path"));
         if (isTrashRel(rel)) {
-            sendText(out, 404, "Not Found", "文件或文件夹不存在");
+            if (rel.equals(UPLOAD_DIR) || rel.startsWith(UPLOAD_DIR + "/")) {
+                sendText(out, 403, "Forbidden", "路径不允许");
+            } else {
+                sendText(out, 404, "Not Found", "文件或文件夹不存在");
+            }
             return;
         }
         java.io.File f = safeResolve(root, rel);
@@ -2868,7 +2890,7 @@ public final class LanPortal {
             if (kids == null) return;
             List<java.io.File> ds = new ArrayList<>();
             for (java.io.File k : kids) {
-                if (k.isDirectory() && !TRASH_DIR.equals(k.getName())) ds.add(k);
+                if (k.isDirectory() && !TRASH_DIR.equals(k.getName()) && !UPLOAD_DIR.equals(k.getName())) ds.add(k);
             }
             Collections.sort(ds, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
             for (java.io.File k : ds) {
@@ -2924,6 +2946,7 @@ public final class LanPortal {
                 .append("td.ck{width:1%;padding-right:2px;text-align:center}td.ck input{width:16px;height:16px;vertical-align:middle}")
                 .append("tr.hdr td{font-size:12px;color:#8791a5;font-weight:600;padding-top:4px;padding-bottom:6px}")
                 .append("button.zip{background:#19934f;padding:8px 12px;font-size:13px}")
+                .append(".chunkbar{height:10px;background:#e8eef9;border-radius:999px;overflow:hidden;max-width:560px}.chunkbar>div{height:100%;width:0;background:#2456d6;transition:width .2s}.chunkup{width:100%;margin-top:10px;padding-top:10px;border-top:1px dashed #d9e2f0}")
                 .append(".bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:8px}")
                 .append(".pills{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.pill{display:inline-block;background:#eef3ff;color:#2456d6;border-radius:999px;padding:6px 11px;font-size:12.5px}.pill.on{background:#2456d6;color:#fff}")
                 .append(".bar input[type=text]{width:170px}.bar button.dir{padding:8px 12px}")
@@ -3008,7 +3031,12 @@ public final class LanPortal {
                 .append("\" enctype=\"multipart/form-data\" style=\"display:flex;gap:10px;flex-wrap:wrap;align-items:center;width:100%\"")
                 .append(" onsubmit=\"var b=this.querySelector('button');if(b){b.disabled=true;b.textContent='上传中…';}return true;\">")
                 .append("<input type=\"file\" id=\"upFile\" name=\"file\" multiple required onchange=\"upInfo()\"> <button type=\"submit\">批量上传到当前目录</button>")
-                .append("<span id=\"pickInfo\" class=\"muted\">可一次选多个文件 · 单文件上限 32 MB · 整批上限 64 MB · 保存在 ").append(esc(where)).append("</span></form></div>");
+                .append("<span id=\"pickInfo\" class=\"muted\">可一次选多个文件 · 单文件上限 32 MB · 整批上限 64 MB · 保存在 ").append(esc(where)).append("</span></form>")
+                .append("<div class=\"chunkup\"><form id=\"chunkForm\" onsubmit=\"return submitChunked(event)\" style=\"display:flex;gap:10px;flex-wrap:wrap;align-items:center\">")
+                .append("<input type=\"hidden\" id=\"chunkDir\" value=\"").append(attr(cleanRel)).append("\">")
+                .append("<input type=\"file\" id=\"chunkFile\" aria-label=\"选择大文件\" required> <button class=\"zip\" id=\"chunkBtn\" type=\"submit\">分片上传大文件</button>")
+                .append("<span class=\"muted\">单文件最大 1 GB · 每片 4 MB · 逐片上传并显示进度 · 保存在 ").append(esc(where)).append("</span></form>")
+                .append("<div id=\"chunkProgWrap\" style=\"display:none;margin-top:8px\"><div class=\"chunkbar\"><div id=\"chunkBar\"></div></div><div id=\"chunkMsg\" class=\"muted\" style=\"margin-top:6px\"></div></div></div></div>");
         sb.append("<div class=\"card\"><div class=\"muted\" style=\"margin-bottom:8px\">当前目录：").append(esc(where)).append("</div>");
         // 3.5.43：当前目录名称搜索 + 按名称 / 大小 / 修改时间排序
         sb.append("<div class=\"bar\"><form class=\"inline\" method=\"get\" action=\"").append(attr(base)).append("\">")
@@ -3039,7 +3067,7 @@ public final class LanPortal {
         java.io.File[] kids = dir.listFiles();
         List<java.io.File> all = new ArrayList<>();
         if (kids != null) for (java.io.File k : kids) {
-            if (TRASH_DIR.equals(k.getName())) continue;
+            if (TRASH_DIR.equals(k.getName()) || UPLOAD_DIR.equals(k.getName())) continue;
             all.add(k);
         }
         int totalCount = all.size();
@@ -3184,7 +3212,7 @@ public final class LanPortal {
                 .append("<button class=\"dir\" type=\"submit\">新建文本文件</button></form>")
                 .append("<a class=\"mini\" href=\"/files/trash\">🗑 回收站（").append(trashN).append("）</a>")
                 .append("<span class=\"muted\">删除会先移入回收站，可恢复或永久删除</span></div></div>")
-                .append("<div class=\"muted\" style=\"margin-top:14px\">支持按名称搜索当前目录、按名称 / 大小 / 修改时间升序或降序排序；删除的文件 / 文件夹会先移入回收站，可随时恢复或永久删除；可新建文本文件（未写后缀自动补 .txt）并直接进入在线编辑；支持一次选择多个文件批量上传；可勾选多个文件 / 文件夹后点「打包下载选中项（ZIP）」一次下载，也可点「批量移入回收站」一次移入回收站（可恢复），或勾选后选择目标目录点「移动到…」跨目录整理文件 / 文件夹，或点「复制到…」在目标目录生成副本（两种操作的目标同名冲突都会整批拒绝、不会覆盖，复制失败自动回滚）；也可填写前缀/后缀后点「批量重命名」给选中项统一加前缀或后缀（后缀加在完整文件名末尾，同名冲突整批拒绝）；.zip 文件行内会显示「内容」与「解压」，「内容」可先在线查看压缩包条目清单与安全检查结果（只读元信息、不解压），「解压」可解压到当前目录下的同名文件夹（防越界路径、同名冲突 409 不覆盖、失败自动回滚，上限 2000 个条目 / 512 MB），也可勾选多个 .zip 文件后点「批量解压选中项」一次解压到各自同名文件夹（任一项失败整批回滚，最多 50 个）；也可勾选多个文件 / 文件夹、填写压缩包名后点「打包为 ZIP」在当前目录直接生成 ZIP 文件（默认名称 打包.zip，未写后缀自动补 .zip，同名冲突 409 不覆盖，上限 512 MB / 5000 个条目）；也可点单行「下载」/「打包 ZIP」或「打包下载当前目录」整体压缩（单次上限 512 MB / 5000 个条目，最多选 200 项）；图片（png / jpg / jpeg / gif / webp / bmp）会显示缩略图并可点「预览」看大图；上传/下载/编辑/管理都需要手机 App 里显示的账号 agentos 与随机密码；文本文件可在线编辑，保存直接覆盖原文件。</div>")
+                .append("<div class=\"muted\" style=\"margin-top:14px\">上传区支持普通批量上传（单文件 32 MB / 整批 64 MB）与「分片上传大文件」（每片 4 MB、单文件最大 1 GB，显示进度，网络异常自动重试）；按名称 / 大小 / 修改时间升序或降序排序；删除的文件 / 文件夹会先移入回收站，可随时恢复或永久删除；可新建文本文件（未写后缀自动补 .txt）并直接进入在线编辑；支持一次选择多个文件批量上传；可勾选多个文件 / 文件夹后点「打包下载选中项（ZIP）」一次下载，也可点「批量移入回收站」一次移入回收站（可恢复），或勾选后选择目标目录点「移动到…」跨目录整理文件 / 文件夹，或点「复制到…」在目标目录生成副本（两种操作的目标同名冲突都会整批拒绝、不会覆盖，复制失败自动回滚）；也可填写前缀/后缀后点「批量重命名」给选中项统一加前缀或后缀（后缀加在完整文件名末尾，同名冲突整批拒绝）；.zip 文件行内会显示「内容」与「解压」，「内容」可先在线查看压缩包条目清单与安全检查结果（只读元信息、不解压），「解压」可解压到当前目录下的同名文件夹（防越界路径、同名冲突 409 不覆盖、失败自动回滚，上限 2000 个条目 / 512 MB），也可勾选多个 .zip 文件后点「批量解压选中项」一次解压到各自同名文件夹（任一项失败整批回滚，最多 50 个）；也可勾选多个文件 / 文件夹、填写压缩包名后点「打包为 ZIP」在当前目录直接生成 ZIP 文件（默认名称 打包.zip，未写后缀自动补 .zip，同名冲突 409 不覆盖，上限 512 MB / 5000 个条目）；也可点单行「下载」/「打包 ZIP」或「打包下载当前目录」整体压缩（单次上限 512 MB / 5000 个条目，最多选 200 项）；图片（png / jpg / jpeg / gif / webp / bmp）会显示缩略图并可点「预览」看大图；上传/下载/编辑/管理都需要手机 App 里显示的账号 agentos 与随机密码；文本文件可在线编辑，保存直接覆盖原文件。</div>")
                 .append("<iframe name=\"zipFrame\" style=\"display:none\"></iframe>")
                 .append("<script>function upInfo(){var i=document.getElementById('upFile');var f=i&&i.files?i.files:[];var s=0;for(var k=0;k<f.length;k++)s+=f[k].size;var el=document.getElementById('pickInfo');if(!el)return;if(!f.length){el.textContent='可一次选多个文件 · 单文件上限 32 MB · 整批上限 64 MB';return;}el.textContent='已选 '+f.length+' 个文件 · '+(s>=1048576?(s/1048576).toFixed(1)+' MB':(s/1024).toFixed(0)+' KB');}")
                 .append("function toggleAll(c){var a=document.querySelectorAll('input[name=ck]');for(var i=0;i<a.length;i++)a[i].checked=c.checked;}")
@@ -3192,6 +3220,13 @@ public final class LanPortal {
                 .append("function submitZip(){var a=document.querySelectorAll('input[name=ck]:checked');if(!a.length){alert('请先勾选要打包下载的文件或文件夹');return false;}var vals=[];for(var i=0;i<a.length;i++)vals.push(a[i].value);document.getElementById('zipItems').value=vals.join('\\n');var b=document.getElementById('zipBtn');if(b){b.disabled=true;b.textContent='正在打包…';setTimeout(function(){b.disabled=false;b.textContent='打包下载选中项（ZIP）';},3000);}return true;}")
                 .append("function submitBatchDelete(){var a=document.querySelectorAll('input[name=ck]:checked');if(!a.length){alert('请先勾选要移入回收站的文件或文件夹');return false;}if(!confirm('确定将选中的 '+a.length+' 项移入回收站？文件夹会连同里面内容一起移入，可恢复。'))return false;var vals=[];for(var i=0;i<a.length;i++)vals.push(a[i].value);document.getElementById('delItems').value=vals.join('\\n');var b=document.getElementById('delBtn');if(b){b.disabled=true;b.textContent='正在移入回收站…';setTimeout(function(){b.disabled=false;b.textContent='批量移入回收站';},3000);}return true;}")
                 .append("function submitTransfer(e){var a=document.querySelectorAll('input[name=ck]:checked');if(!a.length){alert('请先勾选要移动或复制的文件或文件夹');return false;}var s=document.getElementById('moveDest');if(!s||!s.value){alert('请选择目标目录');return false;}var isCopy=e&&e.submitter&&e.submitter.id==='copyBtn';var verb=isCopy?'复制':'移动';var vals=[];for(var i=0;i<a.length;i++)vals.push(a[i].value);if(!confirm('确定将选中的 '+a.length+' 项'+verb+'到「'+s.options[s.selectedIndex].text+'」？'))return false;document.getElementById('moveItems').value=vals.join('\\n');var b=e&&e.submitter?e.submitter:document.getElementById('moveBtn');if(b){var orig=b.textContent;b.disabled=true;b.textContent=isCopy?'正在复制…':'正在移动…';setTimeout(function(){b.disabled=false;b.textContent=orig;},3000);}return true;}function submitRenameBatch(){var a=document.querySelectorAll('input[name=ck]:checked');if(!a.length){alert('请先勾选要重命名的文件或文件夹');return false;}var p=document.getElementById('renamePrefix');var s=document.getElementById('renameSuffix');var pv=p?p.value.trim():'';var sv=s?s.value.trim():'';if(!pv&&!sv){alert('请填写要添加的前缀或后缀');return false;}var vals=[];for(var i=0;i<a.length;i++)vals.push(a[i].value);var desc='';if(pv)desc+='前缀「'+pv+'」';if(sv)desc+=(desc?'、':'')+'后缀「'+sv+'」';if(!confirm('确定给选中的 '+a.length+' 项添加'+desc+'？后缀会加在完整文件名末尾。'))return false;document.getElementById('renameItems').value=vals.join('\\n');var b=document.getElementById('renameBatchBtn');if(b){b.disabled=true;b.textContent='正在重命名…';setTimeout(function(){b.disabled=false;b.textContent='批量重命名';},3000);}return true;}function submitUnzipBatch(){var a=document.querySelectorAll('input[name=ck]:checked');if(!a.length){alert('请先勾选要解压的 .zip 压缩包');return false;}var vals=[];for(var i=0;i<a.length;i++)vals.push(a[i].value);if(!confirm('确定解压选中的 '+a.length+' 项到各自同名文件夹？（每一项都必须是当前目录的 .zip 文件，任一项失败整批回滚）'))return false;document.getElementById('unzipItems').value=vals.join('\\n');var b=document.getElementById('unzipBatchBtn');if(b){b.disabled=true;b.textContent='正在批量解压…';setTimeout(function(){b.disabled=false;b.textContent='批量解压选中项';},3000);}return true;}function submitZipCreate(){var a=document.querySelectorAll('input[name=ck]:checked');if(!a.length){alert('请先勾选要打包为 ZIP 的文件或文件夹');return false;}var ni=document.getElementById('zipCreateName');var nv=ni?ni.value.trim():'';if(!nv)nv='打包.zip';var vals=[];for(var i=0;i<a.length;i++)vals.push(a[i].value);if(!confirm('确定将选中的 '+a.length+' 项打包为 ZIP「'+nv+'」并保存在当前目录？'))return false;document.getElementById('zcItems').value=vals.join('\\n');var b=document.getElementById('zipCreateBtn');if(b){b.disabled=true;b.textContent='正在打包…';setTimeout(function(){b.disabled=false;b.textContent='打包为 ZIP';},3000);}return true;}</script>")
+                .append("<script>function submitChunked(e){e.preventDefault();var inp=document.getElementById('chunkFile');if(!inp||!inp.files||!inp.files.length){alert('请选择要分片上传的大文件');return false;}var f=inp.files[0];if(f.size<=0){alert('不能上传空文件');return false;}if(f.size>1073741824){alert('单文件最大支持 1 GB');return false;}var dirEl=document.getElementById('chunkDir');var dir=dirEl?dirEl.value:'';var btn=document.getElementById('chunkBtn');var wrap=document.getElementById('chunkProgWrap');var bar=document.getElementById('chunkBar');var msg=document.getElementById('chunkMsg');var CH=4*1024*1024;var total=Math.ceil(f.size/CH);var attempts=0;btn.disabled=true;btn.textContent='上传中…';wrap.style.display='block';bar.style.width='0%';")
+                .append("function sizeText(n){return n>=1048576?(n/1048576).toFixed(1)+' MB':Math.ceil(n/1024)+' KB';}")
+                .append("function newId(){var s=(Date.now().toString(36)+Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2)).toLowerCase().replace(/[^a-z0-9]/g,'');while(s.length<12)s+='0';return s.slice(0,32);}")
+                .append("function fail(t){msg.textContent='上传失败：'+t;btn.disabled=false;btn.textContent='分片上传大文件';}")
+                .append("function progress(idx,loaded){var done=Math.min(f.size,idx*CH+loaded);var pct=Math.max(0,Math.min(100,Math.round(done*100/f.size)));bar.style.width=pct+'%';msg.textContent='正在上传 '+f.name+'（'+sizeText(f.size)+'）· '+pct+'% · 分片 '+(idx+1)+' / '+total;}")
+                .append("function abort(id,cb){try{var x=new XMLHttpRequest();x.open('POST','/files/upload-abort');x.setRequestHeader('Content-Type','application/x-www-form-urlencoded');x.onload=x.onerror=x.ontimeout=function(){cb();};x.send('upload='+encodeURIComponent(id));}catch(err){cb();}}")
+                .append("function run(){var uid=newId();var idx=0;function restart(reason){if(attempts>=2){fail(reason);return;}attempts++;msg.textContent='分片中断，正在重试（'+(reason||'网络异常')+'）…';abort(uid,function(){run();});}function send(){if(idx>=total){bar.style.width='100%';msg.textContent='✓ 上传完成：'+f.name+'，正在刷新目录…';setTimeout(function(){location.href=location.pathname+'?up=1';},500);return;}var start=idx*CH;var end=Math.min(f.size,start+CH);var blob=f.slice(start,end);progress(idx,0);var x=new XMLHttpRequest();x.open('POST','/files/upload-chunk?dir='+encodeURIComponent(dir)+'&upload='+uid+'&index='+idx+'&total='+total+'&offset='+start+'&totalSize='+f.size+'&name='+encodeURIComponent(f.name));x.setRequestHeader('Content-Type','application/octet-stream');x.upload.onprogress=function(ev){if(ev.lengthComputable)progress(idx,ev.loaded);};x.onload=function(){var j=null;try{j=JSON.parse(x.responseText);}catch(err){}if(x.status===200&&j&&j.ok){idx++;if(idx>=total){bar.style.width='100%';msg.textContent='✓ 上传完成：'+(j.name?j.name:f.name)+'，正在刷新目录…';setTimeout(function(){location.href=location.pathname+'?up=1';},500);return;}send();}else{var em=j&&j.error?j.error:('HTTP '+x.status);if(x.status===400||x.status===403||x.status===404||x.status===411||x.status===413){fail(em);}else{restart(em);}}};x.onerror=function(){restart('网络异常');};x.ontimeout=function(){restart('请求超时');};x.send(blob);}send();}run();return false;}</script>")
                 .append("</div></body></html>");
         return sb.toString();
     }
@@ -3417,7 +3452,8 @@ public final class LanPortal {
 
     private static boolean isTrashRel(String rel) {
         String c = cleanRel(rel);
-        return c.equals(TRASH_DIR) || c.startsWith(TRASH_DIR + "/");
+        return c.equals(TRASH_DIR) || c.startsWith(TRASH_DIR + "/")
+                || c.equals(UPLOAD_DIR) || c.startsWith(UPLOAD_DIR + "/");
     }
 
     private static java.io.File trashRoot(java.io.File shareRoot) {
@@ -4143,6 +4179,252 @@ public final class LanPortal {
     }
 
     /** 3.5.33：多文件 multipart 批量上传；单文件限 32 MB，整批限 64 MB，重名自动加序号 */
+    /** 3.5.55：大文件分片上传，单片最大 8 MB，单文件最大 1 GB（最多 512 片），校验偏移/会话后顺序追加，末片落盘自动编号 */
+    private static void handleUploadChunk(InputStream in, OutputStream out, Host h,
+                                          Map<String, String> hd, String query) throws IOException {
+        long contentLen;
+        try {
+            contentLen = Long.parseLong(hd.getOrDefault("content-length", "-1"));
+        } catch (Throwable e) {
+            contentLen = -1;
+        }
+        if (contentLen <= 0) {
+            sendJsonError(out, 411, "Length Required", "缺少 Content-Length");
+            return;
+        }
+        if (contentLen > MAX_CHUNK_SIZE) {
+            // 先按上限排空请求体，避免服务端提前响应关闭连接触发客户端 RST
+            if (contentLen <= 16L * 1024 * 1024) {
+                byte[] junk = new byte[65536];
+                long left = contentLen;
+                while (left > 0) {
+                    int n = in.read(junk, 0, (int) Math.min(junk.length, left));
+                    if (n < 0) break;
+                    left -= n;
+                }
+            }
+            sendJsonError(out, 413, "Payload Too Large", "单个分片最大 8 MB");
+            return;
+        }
+        byte[] chunk = new byte[(int) contentLen];
+        int got = 0;
+        while (got < chunk.length) {
+            int n = in.read(chunk, got, chunk.length - got);
+            if (n < 0) break;
+            got += n;
+        }
+        if (got != chunk.length) {
+            sendJsonError(out, 400, "Bad Request", "分片上传中断");
+            return;
+        }
+        java.io.File root = shareRoot(h);
+        if (root == null) {
+            sendJsonError(out, 500, "Internal Error", "共享目录不可用");
+            return;
+        }
+        Map<String, String> q = parseUrlEncoded(query);
+        String dirRel = cleanRel(q.get("dir"));
+        if (isTrashRel(dirRel)) {
+            sendJsonError(out, 403, "Forbidden", "上传目录不允许");
+            return;
+        }
+        java.io.File targetDir = safeResolve(root, dirRel);
+        if (targetDir == null) {
+            sendJsonError(out, 403, "Forbidden", "上传目录不允许");
+            return;
+        }
+        if (!targetDir.isDirectory()) {
+            sendJsonError(out, 404, "Not Found", "上传目录不存在");
+            return;
+        }
+        String uid = q.get("upload") == null ? "" : q.get("upload").trim();
+        if (!uid.matches("[a-z0-9]{12,48}")) {
+            sendJsonError(out, 400, "Bad Request", "上传标识不合法");
+            return;
+        }
+        String rawName = q.get("name");
+        if (rawName == null || rawName.trim().isEmpty()) {
+            sendJsonError(out, 400, "Bad Request", "文件名不能为空");
+            return;
+        }
+        String cleanName = sanitizeName(rawName);
+        long totalL = parseLongParam(q.get("total"));
+        long indexL = parseLongParam(q.get("index"));
+        long offsetL = parseLongParam(q.get("offset"));
+        long totalSizeL = parseLongParam(q.get("totalSize"));
+        if (totalL < 1 || totalL > MAX_CHUNK_COUNT) {
+            sendJsonError(out, 400, "Bad Request", "分片总数不合法（1-" + MAX_CHUNK_COUNT + "）");
+            return;
+        }
+        if (totalSizeL <= 0) {
+            sendJsonError(out, 400, "Bad Request", "文件总大小不合法");
+            return;
+        }
+        if (totalSizeL > MAX_CHUNK_UPLOAD) {
+            sendJsonError(out, 413, "Payload Too Large", "单文件最大支持 1 GB");
+            return;
+        }
+        if (indexL < 0 || indexL >= totalL) {
+            sendJsonError(out, 400, "Bad Request", "分片序号不合法");
+            return;
+        }
+        if (offsetL < 0) {
+            sendJsonError(out, 400, "Bad Request", "分片偏移量不合法");
+            return;
+        }
+        int total = (int) totalL;
+        int index = (int) indexL;
+        long offset = offsetL;
+        long totalSize = totalSizeL;
+        java.io.File upRoot = new java.io.File(root, UPLOAD_DIR);
+        if (!upRoot.isDirectory() && !upRoot.mkdirs()) {
+            sendJsonError(out, 500, "Internal Error", "无法创建分片临时目录");
+            return;
+        }
+        java.io.File part = new java.io.File(upRoot, uid + ".part");
+        java.io.File meta = new java.io.File(upRoot, uid + ".meta");
+        if (index == 0) {
+            pruneStaleUploads(upRoot);
+            if (offset != 0) {
+                sendJsonError(out, 400, "Bad Request", "首片偏移量必须为 0");
+                return;
+            }
+            if (part.exists() || meta.exists()) {
+                sendJsonError(out, 409, "Conflict", "上传会话已存在，请重试");
+                return;
+            }
+            try {
+                String encodedDir = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(dirRel.getBytes(StandardCharsets.UTF_8));
+                String metaText = encodedDir + "\n" + cleanName + "\n" + total + "\n" + totalSize + "\n";
+                try (java.io.FileOutputStream mo = new java.io.FileOutputStream(meta)) {
+                    mo.write(metaText.getBytes(StandardCharsets.UTF_8));
+                }
+                if (!part.createNewFile()) throw new IOException("create part failed");
+            } catch (Throwable t) {
+                part.delete(); meta.delete();
+                sendJsonError(out, 500, "Internal Error", "无法创建上传会话");
+                return;
+            }
+        } else {
+            if (!meta.isFile() || !part.isFile()) {
+                sendJsonError(out, 409, "Conflict", "上传会话不存在或已结束，请重试");
+                return;
+            }
+            String metaDir = null;
+            String[] lines;
+            try {
+                lines = new String(java.nio.file.Files.readAllBytes(meta.toPath()), StandardCharsets.UTF_8).split("\n", -1);
+                if (lines.length >= 4) metaDir = new String(java.util.Base64.getUrlDecoder().decode(lines[0]), StandardCharsets.UTF_8);
+            } catch (Throwable t) {
+                deleteUploadSession(part, meta);
+                sendJsonError(out, 409, "Conflict", "上传会话已损坏，请重试");
+                return;
+            }
+            boolean same = lines != null && lines.length >= 4 && dirRel.equals(metaDir) && cleanName.equals(lines[1])
+                    && String.valueOf(total).equals(lines[2]) && String.valueOf(totalSize).equals(lines[3]);
+            if (!same) {
+                sendJsonError(out, 409, "Conflict", "上传会话参数不一致，请重试");
+                return;
+            }
+            if (offset != part.length()) {
+                sendJsonError(out, 409, "Conflict", "分片偏移不一致，请重试");
+                return;
+            }
+        }
+        try (java.io.FileOutputStream fo = new java.io.FileOutputStream(part, true)) {
+            fo.write(chunk);
+        } catch (Throwable t) {
+            if (index == 0) deleteUploadSession(part, meta);
+            sendJsonError(out, 500, "Internal Error", "保存分片失败，请重试");
+            return;
+        }
+        long nowLen = part.length();
+        if (nowLen > totalSize) {
+            deleteUploadSession(part, meta);
+            sendJsonError(out, 400, "Bad Request", "分片大小超过声明的文件总大小，上传已取消");
+            return;
+        }
+        if (index < total - 1) {
+            sendJson(out, 200, "OK", "{\"ok\":true,\"received\":" + nowLen + ",\"next\":" + (index + 1) + "}");
+            return;
+        }
+        if (nowLen != totalSize) {
+            deleteUploadSession(part, meta);
+            sendJsonError(out, 400, "Bad Request", "分片大小与总大小不一致，上传已取消");
+            return;
+        }
+        java.io.File td = safeResolve(root, dirRel);
+        if (td == null || !td.isDirectory()) {
+            deleteUploadSession(part, meta);
+            sendJsonError(out, 404, "Not Found", "上传目录不存在");
+            return;
+        }
+        java.io.File dst = new java.io.File(td, cleanName);
+        if (dst.exists()) {
+            String base = cleanName;
+            String ext = "";
+            int dot = cleanName.lastIndexOf('.');
+            if (dot > 0) { base = cleanName.substring(0, dot); ext = cleanName.substring(dot); }
+            for (int i = 1; i < 1000; i++) {
+                dst = new java.io.File(td, base + "-" + i + ext);
+                if (!dst.exists()) break;
+            }
+        }
+        if (!part.renameTo(dst)) {
+            deleteUploadSession(part, meta);
+            sendJsonError(out, 500, "Internal Error", "保存文件失败，请重试");
+            return;
+        }
+        dst.setReadable(true, false);
+        meta.delete();
+        sendJson(out, 200, "OK", "{\"ok\":true,\"name\":\"" + jsonEsc(dst.getName()) + "\",\"size\":" + dst.length() + "}");
+    }
+
+    /** 3.5.55：取消分片上传并清理临时分片/元数据（幂等） */
+    private static void handleUploadAbort(InputStream in, OutputStream out, Host h, Map<String, String> hd) throws IOException {
+        java.io.File root = shareRoot(h);
+        if (root == null) {
+            sendJsonError(out, 500, "Internal Error", "共享目录不可用");
+            return;
+        }
+        Map<String, String> form = readForm(in, hd, 64 * 1024);
+        String uid = form.get("upload") == null ? "" : form.get("upload").trim();
+        if (!uid.matches("[a-z0-9]{12,48}")) {
+            sendJsonError(out, 400, "Bad Request", "上传标识不合法");
+            return;
+        }
+        java.io.File upRoot = new java.io.File(root, UPLOAD_DIR);
+        java.io.File part = new java.io.File(upRoot, uid + ".part");
+        java.io.File meta = new java.io.File(upRoot, uid + ".meta");
+        boolean removed = part.delete() | meta.delete();
+        sendJson(out, 200, "OK", "{\"ok\":true,\"removed\":" + removed + "}");
+    }
+
+    private static void pruneStaleUploads(java.io.File upRoot) {
+        try {
+            java.io.File[] kids = upRoot.listFiles();
+            if (kids == null) return;
+            long cutoff = System.currentTimeMillis() - 24L * 3600 * 1000;
+            for (java.io.File k : kids) {
+                if (k.isFile() && k.lastModified() > 0 && k.lastModified() < cutoff) k.delete();
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static void deleteUploadSession(java.io.File part, java.io.File meta) {
+        try { part.delete(); } catch (Throwable ignored) {}
+        try { meta.delete(); } catch (Throwable ignored) {}
+    }
+
+    private static long parseLongParam(String s) {
+        try {
+            if (s == null || s.trim().isEmpty()) return -1;
+            return Long.parseLong(s.trim());
+        } catch (Throwable e) {
+            return -1;
+        }
+    }
+
     private static void handleUpload(InputStream in, OutputStream out, Host h, Map<String, String> hd, String query) throws IOException {
         long len;
         try {
@@ -4155,7 +4437,7 @@ public final class LanPortal {
             return;
         }
         if (len > MAX_BATCH_UPLOAD) {
-            sendText(out, 413, "Payload Too Large", "一次批量上传总大小最大 64 MB，单个文件最大 32 MB；更大的文件请用 FileBrowser 等模板");
+            sendText(out, 413, "Payload Too Large", "一次批量上传总大小最大 64 MB，单个文件最大 32 MB；更大的文件请使用上传区的「分片上传大文件」（单文件最大 1 GB）");
             return;
         }
         String ct = hd.getOrDefault("content-type", "");
@@ -4324,6 +4606,33 @@ public final class LanPortal {
         String html = "<!doctype html><meta charset=\"utf-8\"><body style=\"font-family:system-ui;padding:28px;background:#f5f6f8\">"
                 + "<h2>" + esc(status) + "</h2><p>" + esc(msg) + "</p><p><a href=\"/\">返回内网服务台</a></p></body>";
         send(out, code, status, "text/html; charset=utf-8", html.getBytes(StandardCharsets.UTF_8), "");
+    }
+
+    private static void sendJson(OutputStream out, int code, String status, String json) throws IOException {
+        send(out, code, status, "application/json; charset=utf-8", json.getBytes(StandardCharsets.UTF_8), "");
+    }
+
+    private static void sendJsonError(OutputStream out, int code, String status, String msg) throws IOException {
+        sendJson(out, code, status, "{\"ok\":false,\"error\":\"" + jsonEsc(msg) + "\"}");
+    }
+
+    private static String jsonEsc(String s) {
+        if (s == null) return "";
+        StringBuilder b = new StringBuilder(s.length() + 8);
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '"': b.append("\\\""); break;
+                case '\\': b.append("\\\\"); break;
+                case '\n': b.append("\\n"); break;
+                case '\r': b.append("\\r"); break;
+                case '\t': b.append("\\t"); break;
+                default:
+                    if (c < 0x20) b.append(String.format("\\u%04x", (int) c));
+                    else b.append(c);
+            }
+        }
+        return b.toString();
     }
 
     private static void sendRedirect(OutputStream out, String location) throws IOException {
