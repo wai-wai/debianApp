@@ -1,7 +1,7 @@
 {
-  "versionName": "3.5.61",
-  "versionCode": 353,
-  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.61",
-  "notes": "## 3.5.61 · 共享文件夹视频字幕同步增强：字号四档与时间轴偏移\n\n- 视频预览页有匹配字幕时新增字幕调节栏：字幕字号四档（小 16px / 中 19px / 大 24px / 特大 30px，全局记忆）与时间轴偏移（-0.5s / +0.5s 步进、±30s 上限、一键归零、按视频记忆）。\n- 偏移同步调整每条字幕 cue 的起止时间（起点不早于 0、时长至少 0.05s），刷新、切换多语言字幕与重新打开后自动恢复并重新应用；无字幕视频与音频页不显示调节栏。\n- 五号机 3.5.61/353 真机验证通过；30 项接口/HTML/脚本断言与 Edge 真实浏览器字号、正负偏移、归零、刷新持久化与切英文字幕验证全过。\n- APK 分三卷（apk.part0 + apk.part1 + apk.part2，合并即可），sha256 见 apk-manifest.json。versionCode 353。",
-  "publishedAt": "2026-12-22 12:31:20"
+  "versionName": "3.5.62",
+  "versionCode": 354,
+  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.62",
+  "notes": "## 3.5.62 · 共享文件夹视频 ASS / SSA 外挂字幕兼容并在线转 WebVTT\n\n- 字幕自动匹配与 /files/subtitle 扩展支持 .ass / .ssa：在线解析 [Events] 的 Dialogue 对白转为 WebVTT，兼容 UTF-8 / UTF-16 BOM 与 GBK 编码、自定义 Format 列顺序与旧版 SSA 格式。\n- 自动去除 {\\...} 样式覆盖标签与绘图事件，\\N 转换行、\\h 转空格，保留文本逗号并做 HTML 转义，跳过注释与无效时间。\n- 同名多字幕排序 VTT > SRT > ASS/SSA；播放页仍可切换多语言字幕并复用字号四档与时间轴偏移。\n- 五号机 3.5.62/354 真机验证通过；30 项接口/HTML 断言与 Edge 真实浏览器 ASS 中文显示、多行文本、切换 en SRT 验证全过。\n- APK 分三卷（apk.part0 + apk.part1 + apk.part2，合并即可），sha256 见 apk-manifest.json。versionCode 354。",
+  "publishedAt": "2026-12-22 13:00:49"
 }

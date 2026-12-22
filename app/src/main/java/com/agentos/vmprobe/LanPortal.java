@@ -3221,7 +3221,7 @@ public final class LanPortal {
                 .append("<button class=\"dir\" type=\"submit\">新建文本文件</button></form>")
                 .append("<a class=\"mini\" href=\"/files/trash\">🗑 回收站（").append(trashN).append("）</a>")
                 .append("<span class=\"muted\">删除会先移入回收站，可恢复或永久删除</span></div></div>")
-                .append("<div class=\"muted\" style=\"margin-top:14px\">上传区支持普通批量上传（单文件 32 MB / 整批 64 MB）与「分片上传大文件」（每片 4 MB、单文件最大 1 GB，显示进度，网络异常自动重试）；按名称 / 大小 / 修改时间升序或降序排序；删除的文件 / 文件夹会先移入回收站，可随时恢复或永久删除；可新建文本文件（未写后缀自动补 .txt）并直接进入在线编辑；支持一次选择多个文件批量上传；可勾选多个文件 / 文件夹后点「打包下载选中项（ZIP）」一次下载，也可点「批量移入回收站」一次移入回收站（可恢复），或勾选后选择目标目录点「移动到…」跨目录整理文件 / 文件夹，或点「复制到…」在目标目录生成副本（两种操作的目标同名冲突都会整批拒绝、不会覆盖，复制失败自动回滚）；也可填写前缀/后缀后点「批量重命名」给选中项统一加前缀或后缀（后缀加在完整文件名末尾，同名冲突整批拒绝）；.zip 文件行内会显示「内容」与「解压」，「内容」可先在线查看压缩包条目清单与安全检查结果（只读元信息、不解压），「解压」可解压到当前目录下的同名文件夹（防越界路径、同名冲突 409 不覆盖、失败自动回滚，上限 2000 个条目 / 512 MB），也可勾选多个 .zip 文件后点「批量解压选中项」一次解压到各自同名文件夹（任一项失败整批回滚，最多 50 个）；也可勾选多个文件 / 文件夹、填写压缩包名后点「打包为 ZIP」在当前目录直接生成 ZIP 文件（默认名称 打包.zip，未写后缀自动补 .zip，同名冲突 409 不覆盖，上限 512 MB / 5000 个条目）；也可点单行「下载」/「打包 ZIP」或「打包下载当前目录」整体压缩（单次上限 512 MB / 5000 个条目，最多选 200 项）；图片（png / jpg / jpeg / gif / webp / bmp）会显示缩略图并可点「预览」看大图，音视频（mp4 / m4v / webm / ogv / mp3 / m4a / wav / ogg / flac / aac）可点「播放」在线预览并拖动进度；下载与音视频播放支持 HTTP Range 断点续传 / 分段加载（206 Partial Content），音视频预览页会列出同目录音视频（最多 100 项），可点「上一个 / 下一个」或在播放列表切换，勾选「播完自动播放下一个」后当前视频播完会自动连播下一项；播放器支持 0.5×–2× 倍速（记住选择）、按文件记忆播放进度并在下次打开时续播并显示「已从上次播放位置 … 继续」、单个循环与从头播放；视频预览会自动匹配同目录同名 .srt / .vtt 字幕（也支持「视频名.语言.srt」多字幕），SRT 在线转为 WebVTT，可在播放器下方切换或勾选关闭「显示字幕」，并可调字幕字号（小/中/大/特大）与时间轴偏移（±0.5 秒步进、最长 ±30 秒、一键归零，按当前视频记忆）；上传/下载/编辑/管理都需要手机 App 里显示的账号 agentos 与随机密码；文本文件可在线编辑，保存直接覆盖原文件。</div>")
+                .append("<div class=\"muted\" style=\"margin-top:14px\">上传区支持普通批量上传（单文件 32 MB / 整批 64 MB）与「分片上传大文件」（每片 4 MB、单文件最大 1 GB，显示进度，网络异常自动重试）；按名称 / 大小 / 修改时间升序或降序排序；删除的文件 / 文件夹会先移入回收站，可随时恢复或永久删除；可新建文本文件（未写后缀自动补 .txt）并直接进入在线编辑；支持一次选择多个文件批量上传；可勾选多个文件 / 文件夹后点「打包下载选中项（ZIP）」一次下载，也可点「批量移入回收站」一次移入回收站（可恢复），或勾选后选择目标目录点「移动到…」跨目录整理文件 / 文件夹，或点「复制到…」在目标目录生成副本（两种操作的目标同名冲突都会整批拒绝、不会覆盖，复制失败自动回滚）；也可填写前缀/后缀后点「批量重命名」给选中项统一加前缀或后缀（后缀加在完整文件名末尾，同名冲突整批拒绝）；.zip 文件行内会显示「内容」与「解压」，「内容」可先在线查看压缩包条目清单与安全检查结果（只读元信息、不解压），「解压」可解压到当前目录下的同名文件夹（防越界路径、同名冲突 409 不覆盖、失败自动回滚，上限 2000 个条目 / 512 MB），也可勾选多个 .zip 文件后点「批量解压选中项」一次解压到各自同名文件夹（任一项失败整批回滚，最多 50 个）；也可勾选多个文件 / 文件夹、填写压缩包名后点「打包为 ZIP」在当前目录直接生成 ZIP 文件（默认名称 打包.zip，未写后缀自动补 .zip，同名冲突 409 不覆盖，上限 512 MB / 5000 个条目）；也可点单行「下载」/「打包 ZIP」或「打包下载当前目录」整体压缩（单次上限 512 MB / 5000 个条目，最多选 200 项）；图片（png / jpg / jpeg / gif / webp / bmp）会显示缩略图并可点「预览」看大图，音视频（mp4 / m4v / webm / ogv / mp3 / m4a / wav / ogg / flac / aac）可点「播放」在线预览并拖动进度；下载与音视频播放支持 HTTP Range 断点续传 / 分段加载（206 Partial Content），音视频预览页会列出同目录音视频（最多 100 项），可点「上一个 / 下一个」或在播放列表切换，勾选「播完自动播放下一个」后当前视频播完会自动连播下一项；播放器支持 0.5×–2× 倍速（记住选择）、按文件记忆播放进度并在下次打开时续播并显示「已从上次播放位置 … 继续」、单个循环与从头播放；视频预览会自动匹配同目录同名 .srt / .vtt / .ass / .ssa 字幕（也支持「视频名.语言.srt」多字幕），在线转为 WebVTT，可在播放器下方切换或勾选关闭「显示字幕」，并可调字幕字号（小/中/大/特大）与时间轴偏移（±0.5 秒步进、最长 ±30 秒、一键归零，按当前视频记忆）；上传/下载/编辑/管理都需要手机 App 里显示的账号 agentos 与随机密码；文本文件可在线编辑，保存直接覆盖原文件。</div>")
                 .append("<iframe name=\"zipFrame\" style=\"display:none\"></iframe>")
                 .append("<script>function upInfo(){var i=document.getElementById('upFile');var f=i&&i.files?i.files:[];var s=0;for(var k=0;k<f.length;k++)s+=f[k].size;var el=document.getElementById('pickInfo');if(!el)return;if(!f.length){el.textContent='可一次选多个文件 · 单文件上限 32 MB · 整批上限 64 MB';return;}el.textContent='已选 '+f.length+' 个文件 · '+(s>=1048576?(s/1048576).toFixed(1)+' MB':(s/1024).toFixed(0)+' KB');}")
                 .append("function toggleAll(c){var a=document.querySelectorAll('input[name=ck]');for(var i=0;i<a.length;i++)a[i].checked=c.checked;}")
@@ -4130,10 +4130,10 @@ public final class LanPortal {
         return m != null ? m : mediaMime(name);
     }
 
-    /** 3.5.60：同目录字幕（.srt / .vtt），用于视频 <track> 自动匹配 */
+    /** 3.5.62：同目录字幕（.srt / .vtt / .ass / .ssa），用于视频 <track> 自动匹配 */
     private static boolean isSubtitleFile(String name) {
         String s = name == null ? "" : name.toLowerCase(Locale.ROOT);
-        return s.endsWith(".srt") || s.endsWith(".vtt");
+        return s.endsWith(".srt") || s.endsWith(".vtt") || s.endsWith(".ass") || s.endsWith(".ssa");
     }
 
     private static String stripExt(String name) {
@@ -4165,7 +4165,7 @@ public final class LanPortal {
             return;
         }
         if (!isSubtitleFile(f.getName())) {
-            sendText(out, 415, "Unsupported Media Type", "只支持 .srt / .vtt 字幕");
+            sendText(out, 415, "Unsupported Media Type", "只支持 .srt / .vtt / .ass / .ssa 字幕");
             return;
         }
         if (f.length() > 5L * 1024 * 1024) {
@@ -4183,7 +4183,7 @@ public final class LanPortal {
         }
         String vtt = subtitleToVtt(decodeSubtitle(raw, got));
         if (vtt == null) {
-            sendText(out, 400, "Bad Request", "字幕内容为空或无法解析（支持 SRT / WebVTT）");
+            sendText(out, 400, "Bad Request", "字幕内容为空或无法解析（支持 SRT / WebVTT / ASS / SSA）");
             return;
         }
         byte[] body = vtt.getBytes(StandardCharsets.UTF_8);
@@ -4247,6 +4247,7 @@ public final class LanPortal {
             return out.length() > 7 ? out : null;
         }
         if (content.trim().isEmpty()) return null;
+        if (Pattern.compile("(?im)^\\s*(\\[events\\]\\s*$|dialogue\\s*:)").matcher(content).find()) return assToVtt(content);
         String[] lines = content.split("\n", -1);
         List<String> cues = new ArrayList<>();
         int i = 0;
@@ -4290,7 +4291,94 @@ public final class LanPortal {
         return sb.toString();
     }
 
-    /** 3.5.60：按视频文件名匹配同目录字幕：同名 .srt/.vtt 或 同名前缀.语言.srt/.vtt；vtt 与完全同名优先 */
+    /** 3.5.62：ASS / SSA [Events] 的 Dialogue 行转 WebVTT；格式优先取 Format 字段顺序，兼容自定义列与文本内逗号 */
+    private static String assToVtt(String content) {
+        boolean inEvents = false;
+        List<String> fmts = null;
+        List<String> cues = new ArrayList<>();
+        String[] lines = content.split("\n", -1);
+        for (String rawLine : lines) {
+            String line = rawLine == null ? "" : rawLine.trim();
+            if (line.startsWith("[") && line.endsWith("]")) {
+                inEvents = line.equalsIgnoreCase("[Events]");
+                continue;
+            }
+            if (!inEvents || line.isEmpty() || line.startsWith(";")) continue;
+            if (line.regionMatches(true, 0, "Format:", 0, 7)) {
+                fmts = new ArrayList<>();
+                for (String f : line.substring(7).split(",")) fmts.add(f.trim().toLowerCase(Locale.ROOT));
+                continue;
+            }
+            if (!line.regionMatches(true, 0, "Dialogue:", 0, 9)) continue;
+            if (fmts == null) fmts = java.util.Arrays.asList("layer", "start", "end", "style", "name", "marginl", "marginr", "marginv", "effect", "text");
+            int si = fmts.indexOf("start"), ei = fmts.indexOf("end"), ti = fmts.indexOf("text");
+            if (si < 0 || ei < 0 || ti < 0) continue;
+            String[] fields = splitAssFields(line.substring(9).trim(), fmts.size());
+            if (fields.length <= Math.max(si, Math.max(ei, ti))) continue;
+            String st = assTime(fields[si]), en = assTime(fields[ei]);
+            if (st == null || en == null) continue;
+            String text = assText(fields[ti]);
+            if (text.isEmpty()) continue;
+            StringBuilder cue = new StringBuilder();
+            cue.append(st).append(" --> ").append(en).append(" line:80%");
+            for (String tl : text.split("\n", -1)) cue.append("\n").append(tl);
+            cues.add(cue.toString());
+        }
+        if (cues.isEmpty()) return null;
+        StringBuilder sb = new StringBuilder("WEBVTT\n\n");
+        for (int c = 0; c < cues.size(); c++) {
+            if (c > 0) sb.append("\n\n");
+            sb.append(cues.get(c));
+        }
+        sb.append("\n");
+        return sb.toString();
+    }
+
+    /** 按逗号拆分 ASS 事件字段，最多拆成 n 个字段（Text 为最后一个字段，保留其中逗号） */
+    private static String[] splitAssFields(String s, int n) {
+        List<String> out = new ArrayList<>();
+        int start = 0;
+        for (int k = 0; k < n - 1; k++) {
+            int idx = s.indexOf(',', start);
+            if (idx < 0) break;
+            out.add(s.substring(start, idx));
+            start = idx + 1;
+        }
+        if (start <= s.length() && out.size() < n) out.add(s.substring(start));
+        while (out.size() < n) out.add("");
+        return out.toArray(new String[0]);
+    }
+
+    /** ASS 时间 H:MM:SS.cc（或毫秒）转 WebVTT 的 HH:MM:SS.mmm */
+    private static String assTime(String t) {
+        if (t == null) return null;
+        Matcher m = Pattern.compile("^(\\d{1,3}):(\\d{1,2}):(\\d{1,2})[.,](\\d{1,3})$").matcher(t.trim());
+        if (!m.matches()) return null;
+        try {
+            int h = Integer.parseInt(m.group(1)), mi = Integer.parseInt(m.group(2)), se = Integer.parseInt(m.group(3));
+            if (mi > 59 || se > 59) return null;
+            String frac = m.group(4);
+            if (frac.length() == 1) frac = frac + "00";
+            else if (frac.length() == 2) frac = frac + "0";
+            return String.format(Locale.ROOT, "%02d:%02d:%02d.%s", h, mi, se, frac);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /** 清理 ASS 文本：丢弃绘图事件，去 {\...} 样式覆盖标签，\N/\n 转换行、\h 转空格，HTML 转义后供 WebVTT cue 显示 */
+    private static String assText(String raw) {
+        if (raw == null) return "";
+        if (Pattern.compile("\\{[^}]*\\\\p[1-9]").matcher(raw).find()) return "";
+        String s = raw.replaceAll("\\{[^}]*\\}", "");
+        s = s.replace("\\N", "\n").replace("\\n", "\n").replace("\\h", " ");
+        s = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+        s = s.trim();
+        while (s.contains("\n\n\n")) s = s.replace("\n\n\n", "\n\n");
+        return s;
+    }
+
+    /** 3.5.62：按视频文件名匹配同目录字幕：同名 .srt/.vtt/.ass/.ssa 或 同名前缀.语言.*；vtt 与完全同名优先 */
     private static List<java.io.File> matchedSubtitles(java.io.File video) {
         List<java.io.File> res = new ArrayList<>();
         java.io.File parent = video.getParentFile();
@@ -4308,13 +4396,19 @@ public final class LanPortal {
                 String sa = stripExt(a.getName()).toLowerCase(Locale.ROOT), sb = stripExt(b.getName()).toLowerCase(Locale.ROOT);
                 boolean ea = sa.equals(base), eb = sb.equals(base);
                 if (ea != eb) return ea ? -1 : 1;
-                boolean va = a.getName().toLowerCase(Locale.ROOT).endsWith(".vtt");
-                boolean vb = b.getName().toLowerCase(Locale.ROOT).endsWith(".vtt");
-                if (va != vb) return va ? -1 : 1;
+                int ra = subtitleRank(a.getName().toLowerCase(Locale.ROOT)), rb = subtitleRank(b.getName().toLowerCase(Locale.ROOT));
+                if (ra != rb) return ra - rb;
                 return a.getName().compareToIgnoreCase(b.getName());
             }
         });
         return res;
+    }
+
+    /** 3.5.62：同名字幕优先级 VTT < SRT < ASS/SSA */
+    private static int subtitleRank(String lowerName) {
+        if (lowerName.endsWith(".vtt")) return 0;
+        if (lowerName.endsWith(".srt")) return 1;
+        return 2;
     }
 
     private static String subtitleLabel(String videoName, java.io.File sub, List<String> used) {
@@ -4324,7 +4418,8 @@ public final class LanPortal {
         String label = suffix.isEmpty() ? "字幕" : "字幕 · " + suffix;
         if (used.contains(label)) {
             String n = sub.getName().toLowerCase(Locale.ROOT);
-            label = label + " (" + (n.endsWith(".vtt") ? "vtt" : "srt") + ")";
+            String ext = n.substring(n.lastIndexOf('.') + 1);
+            label = label + " (" + ext + ")";
         }
         used.add(label);
         return label;
@@ -4493,9 +4588,9 @@ public final class LanPortal {
                 if (i > 0) sb.append("、");
                 sb.append(esc(subs.get(i).getName()));
             }
-            sb.append("（.srt 自动转为 WebVTT；默认显示首条，可切换或取消勾选关闭；字号与时间轴偏移会按当前视频记在本机浏览器）</div>");
+            sb.append("（.srt / .vtt 自动转为 WebVTT，.ass / .ssa 在线提取对白转 WebVTT；默认显示首条，可切换或取消勾选关闭；字号与时间轴偏移会按当前视频记在本机浏览器）</div>");
         }
-        sb.append("<div class=\"hint\">浏览器内直接播放，支持拖动进度（HTTP Range 分段加载）；播完默认自动切到同目录下一个音视频，可取消勾选关闭；支持 0.5×–2× 倍速、按文件记忆播放进度并续播、单个循环与从头播放；视频会自动匹配同目录同名 .srt / .vtt 字幕（SRT 在线转为 WebVTT，可切换或关闭字幕，并支持字幕字号四档与 ±0.5 秒时间轴偏移调节）；切换与连播不经过第三方服务。</div></div>");
+        sb.append("<div class=\"hint\">浏览器内直接播放，支持拖动进度（HTTP Range 分段加载）；播完默认自动切到同目录下一个音视频，可取消勾选关闭；支持 0.5×–2× 倍速、按文件记忆播放进度并续播、单个循环与从头播放；视频会自动匹配同目录同名 .srt / .vtt / .ass / .ssa 字幕（在线转为 WebVTT，可切换或关闭字幕，并支持字幕字号四档与 ±0.5 秒时间轴偏移调节）；切换与连播不经过第三方服务。</div></div>");
         sb.append("<div class=\"card playlist\"><div class=\"pl-head\"><b>同目录播放列表</b><span class=\"muted\">共 ").append(total)
                 .append(" 个音视频 · 当前第 ").append(curIdx >= 0 ? (curIdx + 1) : 1).append(" / ").append(total >= 1 ? total : 1).append(" 个</span></div>");
         for (int i = from; i < to; i++) {
