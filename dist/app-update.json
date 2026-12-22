@@ -1,7 +1,7 @@
 {
-  "versionName": "3.5.60",
-  "versionCode": 352,
-  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.60",
-  "notes": "## 3.5.60 · 共享文件夹视频同目录字幕自动匹配、SRT 转 WebVTT 与在线切换\n\n- 视频预览页自动匹配同目录字幕：`视频名.srt` / `视频名.vtt` 以及 `视频名.语言.srt/vtt`，完全同名与 VTT 优先，默认开启首条。\n- 新增只读 `/files/subtitle` 字幕接口：SRT 在线转换为 WebVTT，兼容 UTF-8 / UTF-16 BOM / GBK 编码，保留 align 等设置并默认加 `line:80%` 避开控制条；VTT 原样保留。\n- 视频播放页工具行新增「字幕」下拉与「显示字幕」开关，可切换多语言字幕或关闭；`video::cue` 黑底白字加粗提升可读性；音频不匹配字幕，字幕文件不进入播放列表。\n- 五号机 3.5.60/352 真机验证通过；49 项接口/HTML/脚本断言与 Edge 真实浏览器双轨加载、中文字幕显示、关闭、重开切换英文字幕验证全过。\n- APK 分三卷（apk.part0 + apk.part1 + apk.part2，合并即可），sha256 见 apk-manifest.json。versionCode 352。",
-  "publishedAt": "2026-12-22 11:55:07"
+  "versionName": "3.5.61",
+  "versionCode": 353,
+  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.61",
+  "notes": "## 3.5.61 · 共享文件夹视频字幕同步增强：字号四档与时间轴偏移\n\n- 视频预览页有匹配字幕时新增字幕调节栏：字幕字号四档（小 16px / 中 19px / 大 24px / 特大 30px，全局记忆）与时间轴偏移（-0.5s / +0.5s 步进、±30s 上限、一键归零、按视频记忆）。\n- 偏移同步调整每条字幕 cue 的起止时间（起点不早于 0、时长至少 0.05s），刷新、切换多语言字幕与重新打开后自动恢复并重新应用；无字幕视频与音频页不显示调节栏。\n- 五号机 3.5.61/353 真机验证通过；30 项接口/HTML/脚本断言与 Edge 真实浏览器字号、正负偏移、归零、刷新持久化与切英文字幕验证全过。\n- APK 分三卷（apk.part0 + apk.part1 + apk.part2，合并即可），sha256 见 apk-manifest.json。versionCode 353。",
+  "publishedAt": "2026-12-22 12:29:22"
 }
