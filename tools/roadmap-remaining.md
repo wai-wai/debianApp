@@ -73,6 +73,7 @@
 
 | 61 | 3.5.91 | 片库 UI 导入与服务商店新增 Cloudreve / Gokapi / LinkStack | 苹果CMS 服务详情新增「片库恢复」卡片：在线一键下载并导入全量清洗版片库（113,933 部，剔除伦理片，保留后台随机密码）与本地 `.sql / .sql.gz` 导入；新增 Cloudreve 云盘（:8117，v4，SQLite）、Gokapi 文件分享（:8118，v2.2.4，修复 Android 10 `/proc/stat` 权限拒绝导致 CPU 采样 panic）、LinkStack 链接页（:8119，v4.8.8，PHP 8.2 + Laravel + SQLite，`router.php` 拦截 `.env`）；五号机 `2020ba9a` clean 3.5.91 / 383 真机验证在线全量片库导入成功（`vod_count 113933`、`eth_left 0`）、3 个新模板入口 / 登录 / 安全校验与 clean 重装后运行通过，商店 `43 个模板 · 6 类 · 已装 39 · 在跑 37`。**已完成** |
 | 62 | 3.5.92 | 片库自动扫描 Download 与导入修复 | 苹果CMS 片库恢复卡片自动扫描 `Download`（含子目录）列出 `.sql / .sql.gz` 并点击确认导入；新增 `READ_EXTERNAL_STORAGE` 权限申请与拒绝提示；修复 `mac_admin` 表 crashed 导致导不进去：先探测/备份、`REPAIR TABLE` 重试、失败时按 `.admin-pwd` 恢复后台账号；修复本地文件 `file://` / content URI 读取与 `OpenableColumns.SIZE` 容错；五号机 `2020ba9a` clean 3.5.92 / 384 真机验证自动发现 Download 文件并导入成功（`vod_count 113933`、`eth_left 0`、`VOD-IMPORT-OK`、站点 200、后台密码未变）。**已完成** |
+| 63 | 3.5.93 | 分类页与全部片库分页滚动加载 | 修复影视站分类页/「全部片库」加载错误：新增轻量分页接口 `/vod-list.php` 避免 11 万条片库 `OR` 条件全表扫描与每页 COUNT；分类页与全部片库改用 `maccms-vod-list.html` 骨架首屏、每批 24 条滚动加载、显示「已加载 N / 共 M 部」、失败保留内容可重试；后台自动补 `mac_vod` 三个索引并按槽位重试自愈；V1986A（Android 12，118,817 条片库）升级 3.5.93 / 385 验证接口 0.04~0.33 秒、全部片库 24→48 条滚动加载、电影分类 39,292 部、卡片可进详情；五号机离线待回归。**已完成** |
 
 ## 后续候选（未开始）
 

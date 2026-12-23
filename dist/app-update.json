@@ -3,5 +3,5 @@
   "versionCode": 385,
   "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.93",
   "notes": "## 3.5.93 · 分类页与全部片库分页滚动加载\n\n- 修复影视站「全部片库」提示加载错误：原分类/全部片库页面走苹果CMS列表接口，11 万条片库上 OR 条件吃不到索引且每页都 COUNT 全表，真机单次请求约 11 秒导致超时。\n- 新增轻量分页接口 /vod-list.php：顶级分类只查 type_id_1、子分类只查 type_id，按 vod_time 倒序每批取 24 条，只返回封面卡片需要的字段；总数缓存 5 分钟，后续页不再 COUNT。\n- 分类页（电影/电视剧/综艺/动漫）与「全部片库」改为分页滚动加载：首屏先显示骨架卡片，每批 24 条，滑到靠近底部自动加载下一批，数量显示「已加载 N / 共 M 部」，失败保留已加载内容并可点击重试，不会整页报错。\n- 后台自动补 mac_vod (vod_status,type_id_1,vod_time)、(vod_status,type_id,vod_time)、(vod_status,vod_time) 三个索引，只补缺失项并只执行一次；启动槽繁忙时自动重试 / 借用空闲槽。\n- 在线手机 V1986A（Android 12，118,817 条片库）升级验证：分类/全部片库接口 0.04~0.33 秒，全部片库由 24 条滚动加载到 48 条，电影分类显示 39,292 部，点击卡片可进入详情；五号机当前离线，待上线后回归。\n- APK 分四卷（apk.part0 + apk.part1 + apk.part2 + apk.part3，合并即可），sha256 见 apk-manifest.json。versionCode 385。",
-  "publishedAt": "2026-12-23 13:28:36"
+  "publishedAt": "2026-12-23 13:32:44"
 }
