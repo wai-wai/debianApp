@@ -1,7 +1,7 @@
 {
-  "versionName": "3.5.91",
-  "versionCode": 383,
-  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.91",
-  "notes": "## 3.5.91 · 片库 UI 导入与服务商店新增 Cloudreve / Gokapi / LinkStack\n\n- 苹果CMS（:8091）服务详情新增「片库恢复」卡片：一键下载并导入全量清洗版片库（113,933 部，已剔除伦理片，保留当前后台账号密码）；也可从本地 .sql / .sql.gz 导入（自动识别 gzip，保留 mac_admin）。导入脚本校验源文件 / 压缩包与 mac_vod 表，重建 maccms10 库并清运行缓存，输出 vod_count / eth_left / VOD-IMPORT-OK。\n- 服务商店新增 3 个模板（共 43 个模板 / 6 类）：Cloudreve 云盘（:8117，v4，WebDAV + 网页文件管理，SQLite，admin@cloudreve.org 随机强密码）、Gokapi 文件分享（:8118，v2.2.4，带过期 / 次数 / 密码的一次性分享，admin 随机强密码；修复 Android 10 /proc/stat 权限拒绝导致 gopsutil CPU 采样空切片 panic）、LinkStack 链接页（:8119，v4.8.8，PHP 8.2 + Laravel + SQLite，admin@example.com 随机强密码，router.php 拦截 .env）。\n- 五号机真机验证：全量片库 UI 在线导入成功（vod_count 113933、eth_left 0、站点 8091 HTTP 200、后台密码未变）；Cloudreve / Gokapi / LinkStack 逐一安装运行、管理员登录或入口与安全校验通过；clean 重装后商店显示 43 个模板 · 6 类 · 已装 39 · 在跑 37。\n- APK 分四卷（apk.part0 + apk.part1 + apk.part2 + apk.part3，合并即可），sha256 见 apk-manifest.json。versionCode 383。",
-  "publishedAt": "2026-12-23 11:53:32"
+  "versionName": "3.5.92",
+  "versionCode": 384,
+  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.92",
+  "notes": "## 3.5.92 · 片库自动扫描 Download 与导入修复\n\n- 苹果CMS（:8091）服务详情「片库恢复」卡片新增自动扫描 Download（含子目录，最多列出最新 30 个 .sql / .sql.gz）并显示文件列表，点文件名确认即可导入；首次进入自动申请 READ_EXTERNAL_STORAGE 权限，拒绝后有提示并可点「重新扫描 Download」重试；保留「其他目录」系统文件选择器入口，不按 MIME 过滤并支持 file:// / content URI 读取。\n- 修复片库导入：先探测并备份 mac_admin，表异常时执行 REPAIR TABLE 重试，仍不可读则不中止导入，导入后按 /opt/maccms10/.admin-pwd 与 /opt/set-admin-pwd.sh 恢复后台账号；导入 SQL 失败时返回错误并清理临时文件与 maccms10_keep 表。\n- 五号机真机验证：Download 自动发现 maccms10-clean.sql.gz（44.4 MB），点击确认导入成功（vod_count 113933、eth_left 0、VOD-IMPORT-OK），站点 8091 HTTP 200，后台密码未变。\n- APK 分四卷（apk.part0 + apk.part1 + apk.part2 + apk.part3，合并即可），sha256 见 apk-manifest.json。versionCode 384。",
+  "publishedAt": "2026-12-23 12:53:06"
 }

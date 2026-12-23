@@ -72,6 +72,7 @@
 | 60 | 3.5.90 | 服务商店新增 Baikal / Shaarli / Statping-NG | 新增 Baikal 日历通讯录同步（:8114，v0.13.1，PHP + SQLite，admin 随机强密码，Digest DAV）、Shaarli 书签收藏（:8115，v0.17.0，PHP 文件存储，admin 随机强密码）、Statping-NG 状态监控（:8116，v0.93.0，单二进制 + SQLite，admin 随机强密码）；修复 Shaarli 在 `php -S 0.0.0.0` 下 Cookie domain 为 `0.0.0.0` 导致的登录 403（改空 domain 并 `php -l` 校验），修复 Statping 在 proot 下目录权限判断不通过退回 Setup 模式（`chmod 0777` + 预写 `config.yml`）；Baikal 凭据卡说明修正为 Web 管理后台账号、DAV 用户需后台新建；五号机 3 个模板逐一安装 / 重装复核运行、登录与健康检查通过，商店 `40 个模板 · 6 类 · 已装 36 · 在跑 36`。**已完成** |
 
 | 61 | 3.5.91 | 片库 UI 导入与服务商店新增 Cloudreve / Gokapi / LinkStack | 苹果CMS 服务详情新增「片库恢复」卡片：在线一键下载并导入全量清洗版片库（113,933 部，剔除伦理片，保留后台随机密码）与本地 `.sql / .sql.gz` 导入；新增 Cloudreve 云盘（:8117，v4，SQLite）、Gokapi 文件分享（:8118，v2.2.4，修复 Android 10 `/proc/stat` 权限拒绝导致 CPU 采样 panic）、LinkStack 链接页（:8119，v4.8.8，PHP 8.2 + Laravel + SQLite，`router.php` 拦截 `.env`）；五号机 `2020ba9a` clean 3.5.91 / 383 真机验证在线全量片库导入成功（`vod_count 113933`、`eth_left 0`）、3 个新模板入口 / 登录 / 安全校验与 clean 重装后运行通过，商店 `43 个模板 · 6 类 · 已装 39 · 在跑 37`。**已完成** |
+| 62 | 3.5.92 | 片库自动扫描 Download 与导入修复 | 苹果CMS 片库恢复卡片自动扫描 `Download`（含子目录）列出 `.sql / .sql.gz` 并点击确认导入；新增 `READ_EXTERNAL_STORAGE` 权限申请与拒绝提示；修复 `mac_admin` 表 crashed 导致导不进去：先探测/备份、`REPAIR TABLE` 重试、失败时按 `.admin-pwd` 恢复后台账号；修复本地文件 `file://` / content URI 读取与 `OpenableColumns.SIZE` 容错；五号机 `2020ba9a` clean 3.5.92 / 384 真机验证自动发现 Download 文件并导入成功（`vod_count 113933`、`eth_left 0`、`VOD-IMPORT-OK`、站点 200、后台密码未变）。**已完成** |
 
 ## 后续候选（未开始）
 
