@@ -163,6 +163,9 @@ final class Templates {
                 case "microbin": return 7;
                 case "miniserve": return 2;
                 case "rssbridge": return 3;
+                case "tiddlywiki": return 20;
+                case "nodered": return 30;
+                case "goatcounter": return 13;
                 default: return 0;
             }
         }
@@ -1078,6 +1081,7 @@ final class Templates {
             case "grocy":
             case "linkace":
             case "rssbridge":
+            case "tiddlywiki":
                 return "备忘提醒";
             case "restic":
             case "gatus":
@@ -1088,6 +1092,8 @@ final class Templates {
             case "librespeed":
             case "beszel":
             case "statping":
+            case "nodered":
+            case "goatcounter":
                 return "监控运维";
             default:
                 return "其他";
@@ -1127,6 +1133,9 @@ final class Templates {
             case "netdata":
             case "microbin":
             case "rssbridge":
+            case "tiddlywiki":
+            case "nodered":
+            case "goatcounter":
                 return true;
             default:
                 return false;
@@ -3254,6 +3263,120 @@ final class Templates {
                 "unzip php8.2-cli php8.2-sqlite3 php8.2-mbstring php8.2-intl php8.2-gd php8.2-zip php8.2-curl php8.2-xml php8.2-bcmath curl",
                 startCmd("/opt/rssbridge", "php -S 0.0.0.0:8125 -t /opt/rssbridge /opt/rssbridge/router.php", "8125"),
                 "/opt/rssbridge/config.ini.php",
+                ""));
+
+        out.add(new Tpl(
+                "tiddlywiki",
+                "TiddlyWiki 个人维基",
+                "8126",
+                "/opt/tiddlywiki",
+                "个人维基笔记：Node 单文件运行，支持双向链接、标签与图文条目，HTTP Basic 随机强密码（账号 admin）",
+                new String[]{
+                        "https://registry.npmmirror.com/tiddlywiki/-/tiddlywiki-5.3.8.tgz",
+                        "https://registry.npmjs.org/tiddlywiki/-/tiddlywiki-5.3.8.tgz"
+                },
+                "/opt/tiddlywiki/tiddlywiki.tgz",
+                "mkdir -p /opt/tiddlywiki && cd /opt/tiddlywiki"
+                        + " && if [ ! -f package/tiddlywiki.js ]; then tar xzf tiddlywiki.tgz; fi"
+                        + " && test -f package/tiddlywiki.js"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd"
+                        + " && if [ ! -f wiki/tiddlywiki.info ]; then node package/tiddlywiki.js wiki --init server; fi"
+                        + " && printf '%s\\n'"
+                        + " '#!/bin/sh'"
+                        + " 'export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'"
+                        + " 'P=$(cat /opt/tiddlywiki/.admin-pwd)'"
+                        + " 'exec node /opt/tiddlywiki/package/tiddlywiki.js /opt/tiddlywiki/wiki --listen host=0.0.0.0 port=8126 username=admin password=\"$P\"'"
+                        + " > start.sh"
+                        + " && chmod +x start.sh"
+                        + " && sh -n start.sh"
+                        + " && echo TIDDLYWIKI-OK",
+                "nodejs",
+                startCmd("/opt/tiddlywiki", "sh start.sh", "8126"),
+                "/opt/tiddlywiki/start.sh",
+                ""));
+
+        out.add(new Tpl(
+                "nodered",
+                "Node-RED 自动化流程",
+                "8127",
+                "/opt/nodered",
+                "可视化拖拽自动化：把定时、HTTP、文件与通知节点连成流程，网页编辑器带随机强密码（账号 admin）",
+                new String[]{
+                        "https://registry.npmmirror.com/npm/-/npm-10.9.2.tgz",
+                        "https://registry.npmjs.org/npm/-/npm-10.9.2.tgz"
+                },
+                "/opt/nodered/npm.tgz",
+                "mkdir -p /opt/nodered && cd /opt/nodered"
+                        + " && if [ ! -f npm/package/bin/npm-cli.js ]; then mkdir -p npm && tar xzf npm.tgz -C npm; fi"
+                        + " && test -f npm/package/bin/npm-cli.js"
+                        + " && if [ ! -f node_modules/node-red/red.js ]; then"
+                        + " npm_config_cache=/opt/nodered/.npm node npm/package/bin/npm-cli.js install --omit=dev --no-audit --no-fund --registry=https://registry.npmmirror.com node-red@4.1.20"
+                        + " ; fi"
+                        + " && rm -rf /opt/nodered/.npm"
+                        + " && test -f node_modules/node-red/red.js"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd"
+                        + " && P=$(cat .admin-pwd)"
+                        + " && HASH=$(NODE_PATH=/opt/nodered/node_modules node -e 'try{var b=require(\"bcryptjs\")}catch(e){var b=require(\"/opt/nodered/node_modules/node-red/node_modules/bcryptjs\")}process.stdout.write(b.hashSync(process.argv[1],8))' \"$P\")"
+                        + " && test -n \"$HASH\""
+                        + " && printf '%s\\n'"
+                        + " 'module.exports = {'"
+                        + " '    uiPort: 8127,'"
+                        + " '    uiHost: \"0.0.0.0\",'"
+                        + " '    flowFile: \"flows.json\",'"
+                        + " '    credentialSecret: false,'"
+                        + " '    userDir: \"/opt/nodered\",'"
+                        + " '    adminAuth: {'"
+                        + " '        type: \"credentials\",'"
+                        + " '        users: [{ username: \"admin\", password: \"__HASH__\", permissions: \"*\" }]'"
+                        + " '    },'"
+                        + " '    editorTheme: { projects: { enabled: false } },'"
+                        + " '    logging: { console: { level: \"info\", metrics: false, audit: false } }'"
+                        + " '};'"
+                        + " > settings.js"
+                        + " && sed -i \"s|__HASH__|$HASH|\" settings.js"
+                        + " && node -e 'require(\"/opt/nodered/settings.js\")'"
+                        + " && printf '%s\\n'"
+                        + " '#!/bin/sh'"
+                        + " 'export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'"
+                        + " 'exec node /opt/nodered/node_modules/node-red/red.js --userDir /opt/nodered --settings /opt/nodered/settings.js'"
+                        + " > start.sh"
+                        + " && chmod +x start.sh"
+                        + " && sh -n start.sh"
+                        + " && echo NODERED-OK",
+                "nodejs",
+                startCmd("/opt/nodered", "sh start.sh", "8127"),
+                "/opt/nodered/settings.js",
+                ""));
+
+        out.add(new Tpl(
+                "goatcounter",
+                "GoatCounter 网站统计",
+                "8128",
+                "/opt/goatcounter",
+                "轻量网站访问统计：单二进制 + SQLite，不采集 Cookie 与个人画像，自带管理后台（登录邮箱 admin@goatcounter.local）",
+                proxyFirst("https://github.com/arp242/goatcounter/releases/download/v2.7.0/goatcounter-v2.7.0-linux-arm64.gz"),
+                "/opt/goatcounter/goatcounter.gz",
+                "mkdir -p /opt/goatcounter && cd /opt/goatcounter"
+                        + " && if [ ! -x goatcounter ]; then gzip -dc goatcounter.gz > goatcounter && chmod +x goatcounter; fi"
+                        + " && ./goatcounter version"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd"
+                        + " && P=$(cat .admin-pwd)"
+                        + " && if [ ! -s db.sqlite3 ]; then ./goatcounter db create site -createdb -db \"sqlite+/opt/goatcounter/db.sqlite3\" -vhost=\"__LAN_IP__\" -user.email=\"admin@goatcounter.local\" -user.password=\"$P\"; fi"
+                        + " && printf '%s\\n'"
+                        + " '#!/bin/sh'"
+                        + " 'export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'"
+                        + " 'cd /opt/goatcounter'"
+                        + " 'exec /opt/goatcounter/goatcounter serve -listen :8128 -tls http -public-port 8128 -db \"sqlite+/opt/goatcounter/db.sqlite3\" -automigrate'"
+                        + " > start.sh"
+                        + " && chmod +x start.sh"
+                        + " && sh -n start.sh"
+                        + " && echo GOATCOUNTER-OK",
+                "",
+                startCmd("/opt/goatcounter", "sh start.sh", "8128"),
+                "/opt/goatcounter/start.sh",
                 ""));
 
         return out;

@@ -12935,6 +12935,9 @@ public class MainActivity extends Activity {
             case "microbin": return Icons.FILE;
             case "miniserve": return Icons.FILE;
             case "rssbridge": return Icons.PLUG;
+            case "tiddlywiki": return Icons.FILE;
+            case "nodered": return Icons.BRANCH;
+            case "goatcounter": return Icons.GAUGE;
             default: return Icons.PLUG;
         }
     }
@@ -20076,6 +20079,9 @@ public class MainActivity extends Activity {
             case "microbin": return "/opt/microbin/.admin-pwd";
             case "miniserve": return "/opt/miniserve/.admin-pwd";
             case "rssbridge": return "/opt/rssbridge/.admin-pwd";
+            case "tiddlywiki": return "/opt/tiddlywiki/.admin-pwd";
+            case "nodered": return "/opt/nodered/.admin-pwd";
+            case "goatcounter": return "/opt/goatcounter/.admin-pwd";
             default: return "";
         }
     }
@@ -20139,6 +20145,9 @@ public class MainActivity extends Activity {
         if (dir.contains("microbin")) return "microbin";
         if (dir.contains("miniserve")) return "miniserve";
         if (dir.contains("rssbridge")) return "rssbridge";
+        if (dir.contains("tiddlywiki")) return "tiddlywiki";
+        if (dir.contains("nodered")) return "nodered";
+        if (dir.contains("goatcounter")) return "goatcounter";
         return "";
     }
 
@@ -20187,6 +20196,9 @@ public class MainActivity extends Activity {
             case "microbin": return "MicroBin 临时分享";
             case "miniserve": return "Miniserve 局域网文件分享";
             case "rssbridge": return "RSS-Bridge 信息源生成";
+            case "tiddlywiki": return "TiddlyWiki 个人维基";
+            case "nodered": return "Node-RED 自动化流程";
+            case "goatcounter": return "GoatCounter 网站统计";
             default: return key;
         }
     }
@@ -20880,6 +20892,19 @@ public class MainActivity extends Activity {
             case "rssbridge":
                 title = "RSS-Bridge 信息源生成";
                 note = "网页 HTTP Basic 认证账号密码（HTTP 入口；账号 admin，给 FreshRSS 订阅时填同一账号密码）";
+                break;
+            case "tiddlywiki":
+                title = "TiddlyWiki 个人维基";
+                note = "网页 HTTP Basic 登录账号密码（HTTP 入口；账号 admin，登录后即可新建与编辑笔记）";
+                break;
+            case "nodered":
+                title = "Node-RED 自动化流程";
+                note = "网页登录账号密码（HTTP 入口；账号 admin，首次打开为 Node-RED 登录页，登录后进入流程编辑器）";
+                break;
+            case "goatcounter":
+                title = "GoatCounter 网站统计";
+                note = "网页后台登录邮箱与密码（HTTP 入口；登录邮箱 admin@goatcounter.local，装时已创建管理员）";
+                acct = "邮箱  admin@goatcounter.local　密码  ";
                 break;
             default: return null;
         }
@@ -23361,6 +23386,9 @@ public class MainActivity extends Activity {
             case "microbin": return new String[]{"文件与网盘", "◇", "临时文本/文件/短链接分享，可设过期与阅后即焚", "", ""};
             case "miniserve": return new String[]{"文件与网盘", "▤", "局域网临时文件分享，上传下载与在线 ZIP", "", ""};
             case "rssbridge": return new String[]{"效率", "◈", "把没有 RSS 的网站生成 RSS 源，配合 FreshRSS", "", ""};
+            case "tiddlywiki": return new String[]{"效率", "✎", "个人维基笔记，双向链接与标签整理", "", ""};
+            case "nodered": return new String[]{"运维", "⇄", "拖拽式自动化流程，把定时、HTTP 与通知连起来", "", ""};
+            case "goatcounter": return new String[]{"运维", "◉", "轻量网站访问统计，不用 Cookie 与个人画像", "", ""};
             default: {
                 String d = t.note == null ? "" : t.note;
                 int cut = d.indexOf('：');
