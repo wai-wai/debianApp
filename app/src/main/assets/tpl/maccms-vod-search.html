@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- AGENTOS-VOD-SEARCH v1 -->
+<!-- AGENTOS-VOD-SEARCH v2 -->
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -42,6 +42,16 @@ a{text-decoration:none;color:inherit}
 .empty{padding:48px 12px;text-align:center;color:#8b95a6;font-size:14px}
 .empty b{display:block;font-size:34px;margin-bottom:10px;color:#cbd5e1}
 .empty small{display:block;margin-top:8px;font-size:12px;color:#a0aabb}
+.discover{margin:4px 0 16px;background:#fff;border:1px solid #e5e9f0;border-radius:14px;padding:12px 12px 11px;box-shadow:0 2px 8px rgba(15,23,42,.04)}
+.disc-block + .disc-block{margin-top:12px;padding-top:12px;border-top:1px solid #eef1f5}
+.discover.no-hist .disc-block + .disc-block{margin-top:0;padding-top:0;border-top:0}
+.disc-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:9px;font-size:13px;font-weight:700;color:#334155}
+.disc-head .disc-sub{font-size:11px;font-weight:400;color:#9aa4b2}
+.link-btn{border:0;background:transparent;color:#7b8494;font-size:12px;font-family:inherit;padding:2px 4px;cursor:pointer}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{display:inline-flex;align-items:center;justify-content:center;padding:7px 13px;border-radius:999px;background:#f1f4f8;color:#475569;font-size:13px;line-height:18px;font-weight:600;border:0;font-family:inherit;cursor:pointer}
+.chip.hot{background:#ecfdf3;color:#15803d}
+.chip:active{opacity:.72}
 @media(min-width:721px){.grid{grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:18px 14px}.top{padding:16px 22px 12px}.wrap{padding:16px 22px 40px}}
 </style>
 {/literal}
@@ -61,6 +71,16 @@ a{text-decoration:none;color:inherit}
   </div>
 </header>
 <main class="wrap">
+  <section class="discover" id="discover" style="display:none">
+    <div class="disc-block" id="histBlock" style="display:none">
+      <div class="disc-head"><span>最近搜索</span><button type="button" class="link-btn" id="histClear">清空</button></div>
+      <div class="chips" id="histChips"></div>
+    </div>
+    <div class="disc-block">
+      <div class="disc-head"><span>热门搜索</span><span class="disc-sub">点一下直接搜</span></div>
+      <div class="chips" id="hotChips"></div>
+    </div>
+  </section>
   <div class="grid" id="grid"></div>
   <div class="empty" id="emptyBox" style="display:none"><b>∅</b><span id="emptyText">没有找到相关影片</span><small id="emptyTip">试试更短的片名关键词，或输入年份 / 演员</small></div>
   <div class="bottom" id="bottom"></div>
@@ -78,6 +98,15 @@ a{text-decoration:none;color:inherit}
   var emptyBox = document.getElementById('emptyBox');
   var emptyText = document.getElementById('emptyText');
   var sentinel = document.getElementById('sentinel');
+  var discover = document.getElementById('discover');
+  var histBlock = document.getElementById('histBlock');
+  var histChips = document.getElementById('histChips');
+  var hotChips = document.getElementById('hotChips');
+  var histClear = document.getElementById('histClear');
+  var wdInput = document.getElementById('wdInput');
+  var HOT_WORDS = ['2025', '2024', '电影', '电视剧', '短剧', '纪录片', '喜剧', '爱情', '动画', '冒险', '犯罪', '科幻'];
+  var HIST_KEY = 'agentos.vod.search.history';
+  var HIST_MAX = 10;
   var offset = 0, loaded = 0, loading = false, done = false, seq = 0, started = false, retryTimer = null;
   function esc(s) {
     return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -100,12 +129,82 @@ a{text-decoration:none;color:inherit}
       '<p class="name">' + esc(name) + '</p>' +
       (sub ? '<p class="sub">' + esc(sub) + '</p>' : '') + '</a>';
   }
+  function readHistory() {
+    try {
+      var a = JSON.parse(localStorage.getItem(HIST_KEY) || '[]');
+      if (!a || !a.length) return [];
+      var out = [];
+      for (var i = 0; i < a.length && out.length < HIST_MAX; i++) {
+        var q = String(a[i] == null ? '' : a[i]).trim();
+        if (q.length >= 2 && out.indexOf(q) < 0) out.push(q);
+      }
+      return out;
+    } catch (e) { return []; }
+  }
+  function writeHistory(a) {
+    try { localStorage.setItem(HIST_KEY, JSON.stringify(a.slice(0, HIST_MAX))); } catch (e) {}
+  }
+  function renderDiscover(show) {
+    var hist = readHistory();
+    discover.className = hist.length ? 'discover' : 'discover no-hist';
+    histBlock.style.display = hist.length ? '' : 'none';
+    var hh = [];
+    for (var i = 0; i < hist.length; i++) hh.push('<button type="button" class="chip" data-q="' + esc(hist[i]) + '">' + esc(hist[i]) + '</button>');
+    histChips.innerHTML = hh.join('');
+    var hw = [];
+    for (var k = 0; k < HOT_WORDS.length; k++) hw.push('<button type="button" class="chip hot" data-q="' + esc(HOT_WORDS[k]) + '">' + esc(HOT_WORDS[k]) + '</button>');
+    hotChips.innerHTML = hw.join('');
+    discover.style.display = show ? '' : 'none';
+  }
+  function rememberSearch(q) {
+    q = String(q == null ? '' : q).trim();
+    if (q.length < 2) return;
+    var a = readHistory();
+    var out = [q];
+    for (var i = 0; i < a.length && out.length < HIST_MAX; i++) {
+      if (a[i] !== q) out.push(a[i]);
+    }
+    writeHistory(out);
+    renderDiscover(discover.style.display !== 'none');
+  }
+  function goSearch(q) {
+    q = String(q == null ? '' : q).trim();
+    if (!q) return;
+    rememberSearch(q);
+    location.href = '/index.php/vod/search.html?wd=' + encodeURIComponent(q);
+  }
+  if (discover) {
+    discover.addEventListener('click', function (ev) {
+      var t = ev.target;
+      while (t && t !== discover) {
+        if (t.tagName === 'BUTTON' && t.id === 'histClear') {
+          try { localStorage.removeItem(HIST_KEY); } catch (e) {}
+          renderDiscover(true);
+          return;
+        }
+        if (t.tagName === 'BUTTON' && t.getAttribute('data-q')) {
+          goSearch(t.getAttribute('data-q'));
+          return;
+        }
+        t = t.parentNode;
+      }
+    });
+  }
+  var searchForm = document.querySelector('.searchbar');
+  if (searchForm) {
+    searchForm.addEventListener('submit', function () {
+      var v = wdInput ? wdInput.value : '';
+      if (String(v || '').trim().length >= 2) rememberSearch(v);
+    });
+  }
   function updateBadge() {
-    if (WD) badge.textContent = loaded > 0 ? ('已加载 ' + loaded + ' 部') : '搜索中';
+    if (WD) badge.textContent = loaded > 0 ? ('已加载 ' + loaded + ' 部') : (done ? '未找到' : '搜索中');
     else badge.textContent = '输入关键词';
   }
   function showBottom(mode, msg) {
-    if (mode === 'loading') {
+    if (mode === 'none') {
+      bottom.innerHTML = '';
+    } else if (mode === 'loading') {
       bottom.innerHTML = '<p><span class="spin"></span>' + esc(msg || '正在搜索…') + '</p>';
     } else if (mode === 'building') {
       bottom.innerHTML = '<p><span class="spin"></span>' + esc(msg || '搜索索引准备中，稍后自动继续…') + '</p>';
@@ -114,7 +213,7 @@ a{text-decoration:none;color:inherit}
       var rb = document.getElementById('retryBtn');
       if (rb) rb.onclick = function () { if (!loading && !done) loadMore(); };
     } else if (mode === 'done') {
-      bottom.innerHTML = '<p>' + (loaded ? ('已加载全部 ' + loaded + ' 部') : '没有更多了') + '</p>';
+      bottom.innerHTML = loaded ? '<p>已加载全部 ' + loaded + ' 部</p>' : '';
     } else {
       bottom.innerHTML = '<button id="moreBtn">加载更多</button>';
       var mb = document.getElementById('moreBtn');
@@ -165,7 +264,8 @@ a{text-decoration:none;color:inherit}
           emptyBox.style.display = '';
           emptyText.textContent = j.msg || '请至少输入 2 个字或字符';
           emptyTip.textContent = '例如：流浪地球、2024、电影名';
-          showBottom('', '');
+          renderDiscover(true);
+          showBottom('none');
           return;
         }
         if (!j || j.code !== 1 || !j.info) throw new Error((j && j.msg) || '接口返回异常');
@@ -182,8 +282,10 @@ a{text-decoration:none;color:inherit}
         hint.textContent = j.info && j.info.terms ? ('搜索“' + WD + '”') : ('搜索“' + WD + '”');
         updateBadge();
         emptyBox.style.display = (loaded === 0 && done) ? '' : 'none';
+        renderDiscover(loaded === 0 && done);
         if (loaded === 0 && done) {
           emptyText.textContent = '没有找到与“' + WD + '”相关的影片';
+          emptyTip.textContent = '试试下面的热门关键词，或更短的片名';
         }
         showBottom(done ? 'done' : 'idle');
         maybeFill();
@@ -202,12 +304,13 @@ a{text-decoration:none;color:inherit}
     if (!WD) {
       hint.textContent = '输入片名、演员或年份开始搜索';
       badge.textContent = '输入关键词';
-      emptyBox.style.display = '';
-      emptyText.textContent = '输入关键词搜索影片';
-      emptyTip.textContent = '至少输入 2 个字，例如：流浪地球、2024、电影名';
-      showBottom('', '');
+      emptyBox.style.display = 'none';
+      renderDiscover(true);
+      showBottom('none');
       return;
     }
+    renderDiscover(false);
+    if (WD.length >= 2) rememberSearch(WD);
     grid.innerHTML = skeleton(8);
     hint.textContent = '搜索“' + WD + '”';
     if ('IntersectionObserver' in window) {

@@ -16667,12 +16667,13 @@ public class MainActivity extends Activity {
             if (!searchIdx.isFile() || searchIdx.length() < 1000 || (searchIdxWant > 0 && searchIdx.length() != searchIdxWant)) {
                 copyAsset("tpl/maccms-vod-search-index.php", searchIdx);
             }
+            /* 3.5.95：搜索页增加最近搜索/热门搜索与无结果引导，并修复无查询时误显示加载更多 */
             String searchTpl = readAssetText("tpl/maccms-vod-search.html");
-            if (searchTpl != null && searchTpl.contains("AGENTOS-VOD-SEARCH v1")) {
+            if (searchTpl != null && searchTpl.contains("AGENTOS-VOD-SEARCH v2")) {
                 File searchF = new File(dir, "template/default/html/vod/search.html");
                 if (searchF.getParentFile() != null && searchF.getParentFile().isDirectory()) {
                     if (writeTextIfChanged(searchF, searchTpl)) {
-                        appendLog("搜索页已切换为倒排索引分页加载");
+                        appendLog("搜索页已更新为历史与热门搜索");
                         File temp = new File(dir, "runtime/temp");
                         File[] ts = temp.listFiles();
                         if (ts != null) for (File x : ts) {
