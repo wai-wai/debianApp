@@ -212,6 +212,8 @@ public class MainActivity extends Activity {
     private View pageMore;
     /* 3.4.81：启动自动检查更新——开关 / 上次检查时间 / 跳过的版本记在 appupd 里 */
     private static final String UPD_PREF = "appupd";
+    /** 3.5.96：应用内更新断点续传——同一时间只允许一个下载线程 */
+    private static volatile boolean updDownloading = false;
     private TextView updCardSub, updAutoSub;
 
     /* ===== 3.5.2 多机协同：局域网互相绑定 + 一管多分发部署 ===== */
@@ -26538,15 +26540,25 @@ public class MainActivity extends Activity {
                 vs, body.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         body.append("\n\n");
         body.append(fmtUpdateNotes(note));
+        String updTag = updTagOf(fi.url);
+        File updReady = updReadyApk(updTag);
+        long updSaved = updSavedBytes(updTag);
+        String updResumeTip = updReady != null
+                ? "\n\n检测到上次已下载好的更新包，点「立即安装」会校验后直接打开系统安装器。"
+                : (updSaved > 0
+                ? "\n\n检测到上次已下载 " + updMb(updSaved) + " MB，点「继续更新」会跳过已完成的分卷接着下。"
+                : "");
         if (auto) {
-            body.append("\n\n点「立即更新」App 会自己从 Gitee 下载新版（约 152 MB，建议连 WiFi），校验通过后打开系统安装器；不想现在装就点「稍后」，不想再看到这个版本就点「跳过此版本」（等有更新的版本再提醒）。");
+            body.append("\n\n点「立即更新」App 会自己从 Gitee 下载新版（约 191 MB，建议连 WiFi），支持断点续传：下载中断、切后台或重新打开 App 后会保留已完成分卷并接着下，校验通过后打开系统安装器；不想现在装就点「稍后」，不想再看到这个版本就点「跳过此版本」（等有更新的版本再提醒）。");
         } else {
-            body.append("\n\n点「立即更新」App 会自己从 Gitee 下载新版（约 152 MB，建议连 WiFi），校验通过后打开系统安装器；不想现在装就点「稍后」，也可以复制下载页链接去手动下载。");
+            body.append("\n\n点「立即更新」App 会自己从 Gitee 下载新版（约 191 MB，建议连 WiFi），支持断点续传：下载中断、切后台或重新打开 App 后会保留已完成分卷并接着下，校验通过后打开系统安装器；不想现在装就点「稍后」，也可以复制下载页链接去手动下载。");
         }
+        body.append(updResumeTip);
         AlertDialog.Builder b = new AlertDialog.Builder(this)
                 .setTitle("发现新版本 " + fi.name)
                 .setMessage(body)
-                .setPositiveButton("立即更新", (d, w) -> startInAppUpdate(fi.name, fi.url));
+                .setPositiveButton(updReady != null ? "立即安装" : (updSaved > 0 ? "继续更新" : "立即更新"),
+                        (d, w) -> startInAppUpdate(fi.name, fi.url));
         if (auto) {
             b.setNeutralButton("跳过此版本", (d, w) -> {
                 getSharedPreferences(UPD_PREF, MODE_PRIVATE).edit()
@@ -26595,7 +26607,48 @@ public class MainActivity extends Activity {
     private static class UpdCancelled extends Exception {
     }
 
-    /** 3.4.80：应用内更新——检查「允许安装未知应用」→ 下载分卷 → 校验 → 合并 → 调起系统安装器 */
+/** 3.5.96：从版本页地址取 tag，例如 .../releases/tag/v3.5.96 -> v3.5.96 */
+    private static String updTagOf(String pageUrl) {
+        if (pageUrl == null) return "";
+        int p = pageUrl.lastIndexOf('/');
+        return (p >= 0 ? pageUrl.substring(p + 1) : pageUrl).trim();
+    }
+
+    /** 3.5.96：每个版本的下载目录（分卷、已合并 APK 都放这里，重启后还能续传） */
+    private File updTagDir(String tag) {
+        return new File(new File(getFilesDir(), "update"), tag);
+    }
+
+    /** 3.5.96：当前版本已保留的分卷字节数（不含已合并 APK） */
+    private long updSavedBytes(String tag) {
+        if (tag == null || tag.isEmpty()) return 0L;
+        File dir = updTagDir(tag);
+        File[] fs = dir.listFiles();
+        if (fs == null) return 0L;
+        long sum = 0L;
+        for (File f : fs) {
+            if (f.isFile() && !f.getName().endsWith(".apk")) sum += f.length();
+        }
+        return sum;
+    }
+
+    /** 3.5.96：已经合并好的更新包文件（存在即返回，真正校验在下载线程里做） */
+    private File updReadyApk(String tag) {
+        if (tag == null || tag.isEmpty()) return null;
+        File f = new File(updTagDir(tag), "agentos-update-" + tag + ".apk");
+        return f.exists() && f.length() > 0 ? f : null;
+    }
+
+    private static void updDeleteTree(File f) {
+        if (f == null || !f.exists()) return;
+        if (f.isDirectory()) {
+            File[] cs = f.listFiles();
+            if (cs != null) for (File c : cs) updDeleteTree(c);
+        }
+        f.delete();
+    }
+
+    /** 3.4.80/3.5.96：应用内更新——检查「允许安装未知应用」→ 断点续传分卷 → 校验 → 合并 → 调起系统安装器 */
     private void startInAppUpdate(final String verName, final String pageUrl) {
         if (android.os.Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
             new AlertDialog.Builder(this)
@@ -26613,18 +26666,23 @@ public class MainActivity extends Activity {
                     .show();
             return;
         }
-        final String tag = pageUrl == null ? "" : pageUrl.substring(pageUrl.lastIndexOf('/') + 1).trim();
+        final String tag = updTagOf(pageUrl);
         if (tag.isEmpty()) {
             updFailDialog("下载地址里读不出版本号（" + pageUrl + "），去下载页手动下吧。", verName, pageUrl);
             return;
         }
+        if (updDownloading) {
+            toast("更新正在下载中，请稍候…");
+            return;
+        }
+        final long savedAtStart = updSavedBytes(tag);
         final LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(18), dp(10), dp(18), 0);
         final TextView status = new TextView(this);
         status.setTextColor(DIM);
         status.setTextSize(12f);
-        status.setText("正在读取更新清单…");
+        status.setText(savedAtStart > 0 ? "检测到已下载 " + updMb(savedAtStart) + " MB，正在读取更新清单…" : "正在读取更新清单…");
         box.addView(status);
         final ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         bar.setMax(100);
@@ -26638,28 +26696,77 @@ public class MainActivity extends Activity {
         final AlertDialog dlg = new AlertDialog.Builder(this)
                 .setTitle("正在下载更新 v" + verName)
                 .setView(box)
-                .setNegativeButton("取消", (d, w) -> {
+                .setNegativeButton("暂停", (d, w) -> {
                     cancel[0] = true;
-                    status.setText("正在取消…");
+                    status.setText("正在暂停，已下载进度会保留…");
                 })
                 .setCancelable(false)
                 .create();
         dlg.show();
+        updDownloading = true;
         new Thread(() -> {
+            android.os.PowerManager.WakeLock wl = null;
             String err = null;
             File outApk = null;
             try {
+                /* 3.5.96：下载期间持有 PARTIAL_WAKE_LOCK，避免黑屏/息屏后 CPU 休眠把下载拖断 */
+                android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
+                if (pm != null) {
+                    wl = pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "agentos:update-download");
+                    wl.setReferenceCounted(false);
+                    wl.acquire(30 * 60 * 1000L);
+                }
                 final String base = "https://gitee.com/smalleryuan/debian-app/releases/download/" + tag + "/";
                 org.json.JSONObject man = new org.json.JSONObject(updFetchText(base + "apk-manifest.json"));
                 org.json.JSONArray parts = man.optJSONArray("parts");
                 final long total = man.optLong("size", 0);
                 final String sha = man.optString("sha256", "");
                 if (parts == null || parts.length() == 0) throw new IllegalStateException("更新清单里没有分卷");
-                File dir = new File(getFilesDir(), "update");
+                File updRoot = new File(getFilesDir(), "update");
+                File dir = new File(updRoot, tag);
                 if (!dir.exists() && !dir.mkdirs()) throw new IllegalStateException("建不了下载目录");
-                File[] old = dir.listFiles();
-                if (old != null) for (File f : old) f.delete();
-                final long[] done = {0};
+                /* 3.5.96：只清其他版本或旧布局的残留，当前 tag 目录保留用于断点续传 */
+                File[] rootOld = updRoot.listFiles();
+                if (rootOld != null) for (File f : rootOld) {
+                    if (f.getAbsoluteFile().equals(dir.getAbsoluteFile())) continue;
+                    updDeleteTree(f);
+                }
+                File finalApk = new File(dir, "agentos-update-" + tag + ".apk");
+                if (finalApk.exists()) {
+                    boolean ok = (total <= 0 || finalApk.length() == total)
+                            && (sha == null || sha.isEmpty() || sha.equalsIgnoreCase(updSha256(finalApk)));
+                    if (ok) {
+                        final File okFile = finalApk;
+                        ui.post(() -> {
+                            if (status.getParent() != null) status.setText("发现已下载好的更新包，正在打开系统安装器…");
+                            if (bar != null) bar.setProgress(100);
+                            toast("更新包已就绪，正在打开安装器…");
+                            updLaunchInstaller(okFile, verName, pageUrl);
+                            safeDismiss(dlg);
+                        });
+                        return;
+                    }
+                    finalApk.delete();
+                }
+                long saved = 0L;
+                for (int i = 0; i < parts.length(); i++) {
+                    org.json.JSONObject p = parts.getJSONObject(i);
+                    File pf = new File(dir, p.getString("name"));
+                    if (pf.exists() && pf.length() > 0) {
+                        saved += pf.length();
+                    }
+                }
+                final long[] done = {saved};
+                if (saved > 0) {
+                    final long fsaved = saved;
+                    final int pct0 = total > 0 ? (int) Math.min(100, saved * 100 / total) : 0;
+                    ui.post(() -> {
+                        if (bar != null) bar.setProgress(pct0);
+                        if (status != null && status.getParent() != null) {
+                            status.setText("检测到已下载 " + updMb(fsaved) + " MB，正在从断点继续…");
+                        }
+                    });
+                }
                 java.util.List<File> files = new java.util.ArrayList<>();
                 for (int i = 0; i < parts.length(); i++) {
                     if (cancel[0]) throw new UpdCancelled();
@@ -26668,17 +26775,14 @@ public class MainActivity extends Activity {
                     long psize = p.getLong("size");
                     String psha = p.optString("sha256", "");
                     File pf = new File(dir, pn);
-                    updDownload(base + pn, pf, psize, done, total, pn, cancel, bar, status);
-                    if (psha != null && !psha.isEmpty() && !psha.equalsIgnoreCase(updSha256(pf))) {
-                        throw new IllegalStateException(pn + " 校验没对上（文件可能下坏了）");
-                    }
+                    updDownload(base + pn, pf, psize, psha, done, total, pn, cancel, bar, status);
                     files.add(pf);
                 }
                 if (cancel[0]) throw new UpdCancelled();
                 ui.post(() -> {
                     if (status.getParent() != null) status.setText("下载完成，正在合并并校验整包…");
                 });
-                outApk = new File(dir, "agentos-update-" + tag + ".apk");
+                outApk = finalApk;
                 java.io.FileOutputStream os = new java.io.FileOutputStream(outApk);
                 for (File f : files) {
                     java.io.FileInputStream in = new java.io.FileInputStream(f);
@@ -26686,7 +26790,6 @@ public class MainActivity extends Activity {
                     int n;
                     while ((n = in.read(b)) > 0) os.write(b, 0, n);
                     in.close();
-                    f.delete();
                 }
                 os.close();
                 if (total > 0 && outApk.length() != total) {
@@ -26695,6 +26798,7 @@ public class MainActivity extends Activity {
                 if (sha != null && !sha.isEmpty() && !sha.equalsIgnoreCase(updSha256(outApk))) {
                     throw new IllegalStateException("整包校验没对上（sha256 不一致）");
                 }
+                for (File f : files) f.delete();
                 final File okFile = outApk;
                 ui.post(() -> {
                     if (status.getParent() != null) status.setText("校验通过 ✓ 正在打开系统安装器…");
@@ -26705,18 +26809,20 @@ public class MainActivity extends Activity {
                 });
                 return;
             } catch (UpdCancelled ce) {
-                if (outApk != null) outApk.delete();
-                File dir = new File(getFilesDir(), "update");
-                File[] old = dir.listFiles();
-                if (old != null) for (File f : old) f.delete();
+                /* 3.5.96：暂停/取消时保留已下载分卷，下次点「继续更新」接着下 */
                 ui.post(() -> {
                     safeDismiss(dlg);
-                    toast("已取消更新下载");
+                    toast("已暂停更新下载，进度已保留，下次点「继续更新」会接着下");
                 });
                 return;
             } catch (Throwable e) {
-                if (outApk != null) outApk.delete();
+                if (outApk != null && outApk.exists()) outApk.delete();
                 err = e.getClass().getSimpleName() + (e.getMessage() == null ? "" : "：" + e.getMessage());
+            } finally {
+                if (wl != null && wl.isHeld()) {
+                    try { wl.release(); } catch (Throwable ignore) { }
+                }
+                updDownloading = false;
             }
             final String ferr = err;
             ui.post(() -> {
@@ -26740,11 +26846,20 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 3.4.80：下载失败弹层——重试 / 打开下载页手动下 / 稍后 */
+/** 3.4.80/3.5.96：下载失败弹层——重试（断点续传）/ 打开下载页手动下 / 稍后 */
     private void updFailDialog(String reason, final String verName, final String pageUrl) {
+        String tag = updTagOf(pageUrl);
+        File ready = updReadyApk(tag);
+        long saved = updSavedBytes(tag);
+        String extra = "";
+        if (ready == null && saved > 0) {
+            extra = "\n\n已下载的 " + updMb(saved) + " MB 分卷已保留，点「重试」会从断点继续，不会从头重下。";
+        } else if (ready != null) {
+            extra = "\n\n已合并好的安装包还在，点「重试」会先校验再直接打开安装器。";
+        }
         new AlertDialog.Builder(this)
                 .setTitle("更新没下成")
-                .setMessage(reason + "\n\n可能是网络断了或 Gitee 慢了；可以重试，或者打开下载页用浏览器手动下。")
+                .setMessage(reason + extra + "\n\n可能是网络断了或 Gitee 慢了；可以重试，或者打开下载页用浏览器手动下。")
                 .setPositiveButton("重试", (d, w) -> startInAppUpdate(verName, pageUrl))
                 .setNeutralButton("打开下载页", (d, w) -> {
                     if (pageUrl == null || pageUrl.isEmpty()) { toast("没有下载地址"); return; }
@@ -26779,48 +26894,106 @@ public class MainActivity extends Activity {
         return sb.toString();
     }
 
-    /** 下载一个分卷到 dst，带总进度回调；整卷大小必须等于 expected */
-    private void updDownload(String url, File dst, long expected, long[] done, long total, String partName,
-                             boolean[] cancel, ProgressBar bar, TextView status) throws Exception {
-        java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
-        c.setConnectTimeout(15000);
-        c.setReadTimeout(20000);
-        c.setInstanceFollowRedirects(true);
-        c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 10) AgentOS-Updater");
-        int code = c.getResponseCode();
-        if (code != 200) {
-            c.disconnect();
-            throw new IllegalStateException("HTTP " + code + "（" + partName + "）");
-        }
-        java.io.InputStream in = c.getInputStream();
-        java.io.FileOutputStream os = new java.io.FileOutputStream(dst);
-        byte[] buf = new byte[65536];
-        long got = 0, lastUi = 0;
-        int n;
-        while ((n = in.read(buf)) > 0) {
-            if (cancel[0]) {
-                in.close(); os.close(); c.disconnect(); dst.delete();
-                throw new UpdCancelled();
+    /** 3.5.96：下载一个分卷到 dst，断点续传（服务器支持 Range 就续传，不支持则整卷保留/只重下当前小分卷）；整卷校验 sha256 */
+    private void updDownload(String url, File dst, long expected, String expectedSha, long[] done, long total,
+                             String partName, boolean[] cancel, ProgressBar bar, TextView status) throws Exception {
+        for (int attempt = 0; attempt < 2; attempt++) {
+            long existing = dst.exists() ? dst.length() : 0L;
+            if (existing > expected) {
+                if (dst.delete()) done[0] = Math.max(0L, done[0] - existing);
+                existing = 0L;
             }
-            os.write(buf, 0, n);
-            got += n;
-            done[0] += n;
-            long now = System.currentTimeMillis();
-            if (now - lastUi > 300) {
-                lastUi = now;
-                final int pct = total > 0 ? (int) Math.min(100, done[0] * 100 / total) : 0;
-                final long fd = done[0];
-                ui.post(() -> {
-                    if (bar != null) bar.setProgress(pct);
-                    if (status != null && status.getParent() != null) {
-                        status.setText("正在下载 " + partName + "… " + pct + "%（"
-                                + updMb(fd) + " / " + updMb(total) + " MB）");
+            if (existing == expected) {
+                if (expectedSha == null || expectedSha.isEmpty()
+                        || expectedSha.equalsIgnoreCase(updSha256(dst))) {
+                    updPostProgress(bar, status, partName, done[0], total);
+                    return;
+                }
+                if (dst.delete()) done[0] = Math.max(0L, done[0] - existing);
+                existing = 0L;
+            }
+            boolean append = existing > 0L;
+            java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(30000);
+            c.setInstanceFollowRedirects(true);
+            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 10) AgentOS-Updater");
+            if (append) c.setRequestProperty("Range", "bytes=" + existing + "-");
+            int code = c.getResponseCode();
+            if (code == 416 && append) {
+                c.disconnect();
+                if (dst.delete()) done[0] = Math.max(0L, done[0] - existing);
+                continue;
+            }
+            if (code == 206 && append) {
+                /* 服务器支持 Range，从断点续传 */
+            } else if (code == 200) {
+                if (append) {
+                    /* Gitee 附件不支持 Range：丢弃当前半截分卷，只重下当前分卷，已完成的其他分卷不受影响 */
+                    if (dst.delete()) done[0] = Math.max(0L, done[0] - existing);
+                    existing = 0L;
+                    append = false;
+                }
+            } else {
+                c.disconnect();
+                throw new IllegalStateException("HTTP " + code + "（" + partName + "）");
+            }
+            java.io.InputStream in = null;
+            java.io.FileOutputStream os = null;
+            long got = existing;
+            try {
+                in = c.getInputStream();
+                os = new java.io.FileOutputStream(dst, append);
+                byte[] buf = new byte[65536];
+                long lastUi = 0;
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    if (cancel[0]) {
+                        try { os.flush(); } catch (Throwable ignore) { }
+                        throw new UpdCancelled();
                     }
-                });
+                    os.write(buf, 0, n);
+                    got += n;
+                    done[0] += n;
+                    long now = System.currentTimeMillis();
+                    if (now - lastUi > 300) {
+                        lastUi = now;
+                        updPostProgress(bar, status, partName, done[0], total);
+                    }
+                }
+                try { os.flush(); } catch (Throwable ignore) { }
+            } finally {
+                try { if (in != null) in.close(); } catch (Throwable ignore) { }
+                try { if (os != null) os.close(); } catch (Throwable ignore) { }
+                c.disconnect();
             }
+            if (got != expected) {
+                if (attempt == 0) continue;
+                throw new IllegalStateException(partName + " 没下全：" + got + " / " + expected
+                        + " 字节（已保留，可点重试续传）");
+            }
+            if (expectedSha != null && !expectedSha.isEmpty()
+                    && !expectedSha.equalsIgnoreCase(updSha256(dst))) {
+                if (dst.delete()) done[0] = Math.max(0L, done[0] - got);
+                if (attempt == 0) continue;
+                throw new IllegalStateException(partName + " 校验没对上（已重下仍失败）");
+            }
+            updPostProgress(bar, status, partName, done[0], total);
+            return;
         }
-        in.close(); os.close(); c.disconnect();
-        if (got != expected) throw new IllegalStateException(partName + " 没下全：" + got + " / " + expected + " 字节");
+    }
+
+    private void updPostProgress(final ProgressBar bar, final TextView status, final String partName,
+                                 final long doneBytes, final long total) {
+        final int pct = total > 0 ? (int) Math.min(100, doneBytes * 100 / total) : 0;
+        final long fd = doneBytes;
+        ui.post(() -> {
+            if (bar != null) bar.setProgress(pct);
+            if (status != null && status.getParent() != null) {
+                status.setText("正在下载 " + partName + "… " + pct + "%（"
+                        + updMb(fd) + " / " + updMb(total) + " MB）");
+            }
+        });
     }
 
     private static String updMb(long b) {

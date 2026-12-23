@@ -2,6 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- 3.5.92：扫描手机存储 Download 目录里的 .sql / .sql.gz 供用户点选导入 -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
