@@ -157,6 +157,9 @@ final class Templates {
                 case "linkstack": return 24;
                 case "silverbullet": return 15;
                 case "grocy": return 30;
+                case "linkace": return 25;
+                case "netdata": return 14;
+                case "glances": return 3;
                 default: return 0;
             }
         }
@@ -1068,11 +1071,14 @@ final class Templates {
             case "linkstack":
             case "silverbullet":
             case "grocy":
+            case "linkace":
                 return "备忘提醒";
             case "restic":
             case "gatus":
             case "phpsysinfo":
             case "glance":
+            case "netdata":
+            case "glances":
             case "librespeed":
             case "beszel":
             case "statping":
@@ -1111,6 +1117,8 @@ final class Templates {
             case "linkstack":
             case "silverbullet":
             case "grocy":
+            case "linkace":
+            case "netdata":
                 return true;
             default:
                 return false;
@@ -2988,6 +2996,150 @@ final class Templates {
                 startCmd("/opt/grocy",
                         "php -S 0.0.0.0:8121 -t /opt/grocy/public /opt/grocy/router.php", "8121"),
                 "/opt/grocy/data/config.php",
+                ""));
+
+        out.add(new Tpl(
+                "linkace",
+                "LinkAce 书签管理",
+                "8122",
+                "/opt/linkace",
+                "带网页归档、标签分类和全文搜索的书签收藏库：PHP + SQLite，装完自带随机管理员密码",
+                proxyFirst("https://github.com/Kovah/LinkAce/releases/download/v2.6.5/linkace-v2.6.5.zip"),
+                "/opt/linkace/linkace.zip",
+                "mkdir -p /opt/linkace && cd /opt/linkace"
+                        + " && unzip -qo linkace.zip"
+                        + " && rm -f linkace.zip"
+                        + " && cp -f .env.sqlite.production .env"
+                        + " && sed -i 's|^APP_URL=.*|APP_URL=http://__LAN_IP__:8122|' .env"
+                        + " && sed -i 's|^DB_DATABASE=.*|DB_DATABASE=/opt/linkace/database/database.sqlite|' .env"
+                        + " && printf '\\nAPP_ENV=production\\nAPP_DEBUG=false\\nLOG_CHANNEL=daily\\n' >> .env"
+                        + " && mkdir -p storage/app/public storage/app/backups storage/app/temp storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs bootstrap/cache database"
+                        + " && chmod -R 0777 storage bootstrap/cache database"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd"
+                        + " && (grep -q '^APP_KEY=base64:' .env || php artisan key:generate --force --no-interaction >/dev/null)"
+                        + " && grep -q '^APP_KEY=base64:' .env"
+                        + " && php artisan migrate --force --no-interaction"
+                        + " && php artisan setup:complete --no-interaction"
+                        + " && (php -r '$db=new PDO(\"sqlite:/opt/linkace/database/database.sqlite\"); exit($db->query(\"select count(*) from users where id>0\")->fetchColumn()>0?0:1);' || php artisan registeruser admin admin@example.com \"$(cat /opt/linkace/.admin-pwd)\" --admin --no-interaction)"
+                        + " && (php artisan storage:link --no-interaction >/dev/null 2>&1 || true)"
+                        + " && (php artisan optimize:clear --no-interaction >/dev/null 2>&1 || true)"
+                        + " && printf '%s\\n'"
+                        + " '<?php'"
+                        + " '$uri = urldecode(parse_url($_SERVER[\"REQUEST_URI\"], PHP_URL_PATH));'"
+                        + " 'if ($uri !== \"/\" && is_file(__DIR__ . \"/public\" . $uri)) { return false; }'"
+                        + " 'require_once __DIR__ . \"/public/index.php\";'"
+                        + " 'return true;'"
+                        + " > router.php"
+                        + " && php -l router.php >/dev/null"
+                        + " && test -s database/database.sqlite"
+                        + " && test -s .env"
+                        + " && echo LINKACE-OK",
+                "unzip php8.2-cli php8.2-sqlite3 php8.2-mbstring php8.2-intl php8.2-gd php8.2-zip php8.2-curl php8.2-xml php8.2-bcmath",
+                startCmd("/opt/linkace",
+                        "php -S 0.0.0.0:8122 -t /opt/linkace/public /opt/linkace/router.php", "8122"),
+                "/opt/linkace/.env",
+                ""));
+
+        out.add(new Tpl(
+                "netdata",
+                "Netdata 实时监控",
+                "19999",
+                "/opt/netdata",
+                "实时监控图表：内存占用、磁盘空间、运行时长等，秒级刷新（Android 权限限制下 CPU/网络/进程图表可能为空；仅内网使用，无内置登录）",
+                new String[]{},
+                "",
+                "mkdir -p /opt/netdata/debs /opt/netdata/etc /opt/netdata/cache /opt/netdata/lib /opt/netdata/log /opt/netdata/run"
+                        + " && cd /opt/netdata/debs"
+                        + " && apt-get -o APT::Sandbox::User=root download netdata-core netdata-web netdata-plugins-bash >/dev/null 2>&1"
+                        + " && rm -rf /opt/netdata/pkg && mkdir -p /opt/netdata/pkg"
+                        + " && for f in *.deb; do dpkg-deb -x \"$f\" /opt/netdata/pkg; done"
+                        + " && cp -a /opt/netdata/pkg/usr/. /usr/"
+                        + " && rm -rf /opt/netdata/pkg"
+                        + " && test -x /usr/sbin/netdata"
+                        + " && test -f /usr/share/netdata/web/index.html"
+                        + " && printf '%s\\n'"
+                        + " '[global]'"
+                        + " '    run as user = root'"
+                        + " '    bind socket to IP = 0.0.0.0'"
+                        + " ''"
+                        + " '[web]'"
+                        + " '    bind to = *'"
+                        + " '    default port = 19999'"
+                        + " ''"
+                        + " '[directories]'"
+                        + " '    config = /opt/netdata/etc'"
+                        + " '    stock config = /usr/lib/netdata/conf.d'"
+                        + " '    cache = /opt/netdata/cache'"
+                        + " '    lib = /opt/netdata/lib'"
+                        + " '    log = /opt/netdata/log'"
+                        + " '    run = /opt/netdata/run'"
+                        + " '    web = /usr/share/netdata/web'"
+                        + " ''"
+                        + " '[logs]'"
+                        + " '    error log = /opt/netdata/log/error.log'"
+                        + " '    debug log = /opt/netdata/log/debug.log'"
+                        + " '    access log = /opt/netdata/log/access.log'"
+                        + " ''"
+                        + " '[plugins]'"
+                        + " '    apps = no'"
+                        + " '    charts.d = no'"
+                        + " '    cups = no'"
+                        + " '    go.d = no'"
+                        + " '    nfacct = no'"
+                        + " '    node.d = no'"
+                        + " '    perf = no'"
+                        + " '    python.d = no'"
+                        + " '    statsd = no'"
+                        + " '    tc = no'"
+                        + " '    idlejitter = no'"
+                        + " > /opt/netdata/netdata.conf"
+                        + " && printf '%s\\n'"
+                        + " '#!/bin/sh'"
+                        + " 'export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'"
+                        + " 'exec /usr/sbin/netdata -D -c /opt/netdata/netdata.conf -p 19999 >/dev/null 2>&1'"
+                        + " > /opt/netdata/start.sh"
+                        + " && chmod +x /opt/netdata/start.sh"
+                        + " && sh -n /opt/netdata/start.sh"
+                        + " && echo NETDATA-OK",
+                "libcap2-bin lsb-base libjson-c5 liblz4-1 libmnl0 libnetfilter-acct1 libssl3 libuv1 fonts-font-awesome fonts-glyphicons-halflings libjs-bootstrap",
+                startCmd("/opt/netdata", "sh start.sh", "19999"),
+                "/opt/netdata/netdata.conf",
+                ""));
+
+        out.add(new Tpl(
+                "glances",
+                "Glances 系统监控",
+                "61208",
+                "/opt/glances",
+                "轻量监控网页：网页登录后查看内存占用等基础指标（Android 权限限制下仅启用可用指标），随机强密码",
+                new String[]{},
+                "",
+                "mkdir -p /opt/glances/debs"
+                        + " && cd /opt/glances/debs"
+                        + " && apt-get -o APT::Sandbox::User=root download glances >/dev/null 2>&1"
+                        + " && rm -rf /opt/glances/pkg && mkdir -p /opt/glances/pkg"
+                        + " && dpkg-deb -x glances_*.deb /opt/glances/pkg"
+                        + " && cp -a /opt/glances/pkg/usr/. /usr/"
+                        + " && rm -rf /opt/glances/pkg"
+                        + " && test -x /usr/bin/glances"
+                        + " && if [ ! -s /opt/glances/.admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > /opt/glances/.admin-pwd; fi"
+                        + " && chmod 600 /opt/glances/.admin-pwd"
+                        + " && mkdir -p /root/.config/glances"
+                        + " && python3 -c \"import hashlib,secrets; p=open('/opt/glances/.admin-pwd').read().strip(); s=secrets.token_hex(8); h=hashlib.sha256((s+hashlib.sha256(p.encode()).hexdigest()).encode()).hexdigest(); open('/root/.config/glances/admin.pwd','w').write(s+chr(36)+h)\""
+                        + " && chmod 600 /root/.config/glances/admin.pwd"
+                        + " && printf '%s\\n'"
+                        + " '#!/bin/sh'"
+                        + " 'export HOME=/root'"
+                        + " 'export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'"
+                        + " 'exec /usr/bin/glances -w -B 0.0.0.0 -p 61208 -u admin --disable-plugin all --enable-plugin mem,fs >/dev/null 2>&1'"
+                        + " > /opt/glances/start.sh"
+                        + " && chmod +x /opt/glances/start.sh"
+                        + " && sh -n /opt/glances/start.sh"
+                        + " && echo GLANCES-OK",
+                "python3-pkg-resources python3-defusedxml python3-packaging python3-psutil python3-ujson python3-bottle",
+                startCmd("/opt/glances", "sh start.sh", "61208"),
+                "/opt/glances/start.sh",
                 ""));
 
         return out;

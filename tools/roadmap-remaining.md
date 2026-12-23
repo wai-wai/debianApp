@@ -82,9 +82,11 @@
 
 | 67 | 3.5.97 | 服务商店新增 SilverBullet 笔记与 Grocy 家庭管家 | 服务商店扩展到 45 个模板 / 6 类：新增 SilverBullet 笔记（:8120，Markdown 轻量知识库，固定经典单空间版 2.11.1 以直接支持 `SB_USER` 单用户登录；v3.0.1 首次启动强制迁移向导需日志 setup code，不适合一键安装）、Grocy 家庭管家（:8121，v4.5.0 兼容 rootfs PHP 8.2，PHP + SQLite，router 免 rewrite，首次迁移写入 `/opt/grocy/.admin-pwd` 随机强密码）；V1986A 真机安装并核实两服务运行、登录接口与错误密码校验通过；五号机离线待回归。**已完成** |
 
+| 68 | 3.5.98 | 服务商店新增 LinkAce 书签 / Netdata 与 Glances 监控 | 服务商店扩展到 48 个模板 / 6 类：新增 LinkAce 书签管理（:8122，v2.6.5，PHP 8.2 + SQLite，`admin@example.com` + 随机强密码，修复预置 `id=0` System 用户导致管理员未创建）、Netdata 实时监控（:19999，deb 解包到临时目录再复制 `/usr`，禁用不可用插件，Android 权限限制下可看内存/磁盘等 112 个可用图表）、Glances 系统监控（:61208，预生成 salted SHA-256 密码文件，Basic 认证，仅启用 `mem,fs` 插件）；修正 `authPwdOf()` 优先读取 `.admin-pwd` 真实密码；V1986A clean 安装 3.5.98 / 390 并逐一验证三个服务运行、LinkAce 登录、Netdata API 200、Glances 401/200；五号机离线待回归。**已完成** |
+
 ## 后续候选（未开始）
 
-3.5.97 已完成，下一版本候选待规划。
+3.5.98 已完成，下一版本候选待规划。
 
 ## 延后 / 不排期
 

@@ -12929,6 +12929,9 @@ public class MainActivity extends Activity {
             case "linkstack": return Icons.GLOBE;
             case "silverbullet": return Icons.FILE;
             case "grocy": return Icons.BOX;
+            case "linkace": return Icons.FILE;
+            case "netdata": return Icons.GAUGE;
+            case "glances": return Icons.GAUGE;
             default: return Icons.PLUG;
         }
     }
@@ -20065,18 +20068,22 @@ public class MainActivity extends Activity {
             case "linkstack": return "/opt/linkstack/.admin-pwd";
             case "silverbullet": return "/opt/silverbullet/.admin-pwd";
             case "grocy": return "/opt/grocy/.admin-pwd";
+            case "linkace": return "/opt/linkace/.admin-pwd";
+            case "glances": return "/opt/glances/.admin-pwd";
             default: return "";
         }
     }
 
     private String authPwdOf(String key) {
-        String p = authPwd(key);
-        if (!p.isEmpty()) return p;
         String mp = authMarkerOf(key);
-        if (mp.isEmpty()) return "";
-        String m = readSmall(fileInRootfs(mp)).trim();
-        if (!m.isEmpty()) setAuthPwd(key, m);
-        return m;
+        if (!mp.isEmpty()) {
+            String m = readSmall(fileInRootfs(mp)).trim();
+            if (!m.isEmpty()) {
+                setAuthPwd(key, m);
+                return m;
+            }
+        }
+        return authPwd(key);
     }
 
     /** 3.4.92：按服务目录识别内置模板 key（安全体检与自动加固共用同一套映射） */
@@ -20120,6 +20127,9 @@ public class MainActivity extends Activity {
         if (dir.contains("linkstack")) return "linkstack";
         if (dir.contains("silverbullet")) return "silverbullet";
         if (dir.contains("grocy")) return "grocy";
+        if (dir.contains("linkace")) return "linkace";
+        if (dir.contains("netdata")) return "netdata";
+        if (dir.contains("glances")) return "glances";
         return "";
     }
 
@@ -20162,6 +20172,9 @@ public class MainActivity extends Activity {
             case "linkstack": return "LinkStack 链接页";
             case "silverbullet": return "SilverBullet 笔记";
             case "grocy": return "Grocy 家庭管家";
+            case "linkace": return "LinkAce 书签管理";
+            case "netdata": return "Netdata 实时监控";
+            case "glances": return "Glances 系统监控";
             default: return key;
         }
     }
@@ -20835,6 +20848,15 @@ public class MainActivity extends Activity {
                 title = "Grocy 家庭管家";
                 note = "网页登录账号密码（HTTP 入口；账号 admin，已将默认口令改为随机强密码）";
                 break;
+            case "linkace":
+                title = "LinkAce 书签管理";
+                note = "网页登录邮箱与密码（HTTP 入口；登录邮箱 admin@example.com，装时已自动创建管理员）";
+                acct = "邮箱  admin@example.com　密码  ";
+                break;
+            case "glances":
+                title = "Glances 系统监控";
+                note = "网页登录账号密码（HTTP 入口；账号 admin，可查看内存占用等可用指标）";
+                break;
             default: return null;
         }
         final String pwd = authPwdOf(key);
@@ -20863,7 +20885,8 @@ public class MainActivity extends Activity {
         tv.setLineSpacing(dp(2), 1f);
         box.addView(tv);
         final String acctCopy = (acct.startsWith("管理令牌") || acct.startsWith("管理口令")) ? pwd
-                : ("shiori".equals(key) ? ("shiori\n" + pwd) : ("admin\n" + pwd));
+                : ("shiori".equals(key) ? ("shiori\n" + pwd)
+                : ("linkace".equals(key) ? ("admin@example.com\n" + pwd) : ("admin\n" + pwd)));
         TextView cp = ghostBtn("复制账号密码", ACCENT, v -> {
             copyText("账号密码", acctCopy);
         });
@@ -23308,6 +23331,9 @@ public class MainActivity extends Activity {
             case "linkstack": return new String[]{"效率", "☍", "个人链接聚合页与轻量主页", "", ""};
             case "silverbullet": return new String[]{"效率", "✎", "Markdown 笔记与轻量知识库", "", ""};
             case "grocy": return new String[]{"生活", "⌂", "家庭库存、购物清单与家务管理", "", ""};
+            case "linkace": return new String[]{"效率", "☆", "书签收藏、网页归档与标签分类", "", ""};
+            case "netdata": return new String[]{"运维", "◉", "实时系统监控图表，CPU / 内存 / 磁盘 / 网络", "", ""};
+            case "glances": return new String[]{"运维", "◈", "轻量实时进程与资源监控面板", "", ""};
             default: {
                 String d = t.note == null ? "" : t.note;
                 int cut = d.indexOf('：');
