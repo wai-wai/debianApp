@@ -86,9 +86,11 @@
 
 | 69 | 3.5.99 | 服务商店新增 MicroBin / Miniserve / RSS-Bridge | 服务商店扩展到 51 个模板 / 6 类：新增 MicroBin 临时分享（:8123，v2.1.0，单二进制 + SQLite，文本/文件/短链分享、过期与阅后即焚，HTTP Basic 与管理员共用 `admin` 随机强密码）、Miniserve 局域网文件分享（:8124，v0.35.0，单二进制，网页上传/下载、在线打包 ZIP、二维码，内置 Basic 认证）、RSS-Bridge 信息源生成（:8125，2026-12-19，PHP 8.2 + Composer，无 RSS 网站生成 RSS 源，`router.php` 增加 HTTP Basic 随机强密码并清理 composer.phar）；V1986A clean 安装 3.5.99 / 391 并逐一验证三个服务运行、匿名 401 / Basic 200、覆盖安装后自启正常；五号机离线待回归。**已完成** |
 
+| 70 | 3.5.100 | 服务商店新增 TiddlyWiki / Node-RED / GoatCounter | 服务商店扩展到 54 个模板 / 6 类：新增 TiddlyWiki 个人维基（:8126，固定兼容 Node 18 的 5.3.8，HTTP Basic `admin` 随机强密码）、Node-RED 自动化流程（:8127，4.1.20，内置 npm 10.9.2 CLI 安装避免 apt 拉 499 包与 xz-utils postinst 失败，Web 登录 `admin` 随机强密码，`/auth/token` 换 token，核心流程编辑器可用）、GoatCounter 网站统计（:8128，v2.7.0 arm64 单二进制 + SQLite，登录邮箱 `admin@goatcounter.local` 随机强密码，`/` 303、登录 303 → 带 Cookie 200）；V1986A clean 安装 3.5.100 / 392 并逐一验证三个服务运行与登录；五号机离线待回归。**已完成** |
+
 ## 后续候选（未开始）
 
-3.5.99 已完成，下一版本候选待规划。
+3.5.100 已完成，下一版本候选待规划。
 
 ## 延后 / 不排期
 

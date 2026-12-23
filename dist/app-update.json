@@ -1,7 +1,7 @@
 {
-  "versionName": "3.5.99",
-  "versionCode": 391,
-  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.99",
-  "notes": "## 3.5.99 · 服务商店新增 MicroBin / Miniserve / RSS-Bridge\n\n- 服务商店扩展到 51 个模板 / 6 类，新增「MicroBin 临时分享」（:8123）、「Miniserve 局域网文件分享」（:8124）与「RSS-Bridge 信息源生成」（:8125）。\n- MicroBin 临时分享：v2.1.0 单二进制 + SQLite，支持文本/文件/短链分享、过期与阅后即焚、二维码；HTTP Basic 与管理员共用 admin + 随机强密码。\n- Miniserve 局域网文件分享：v0.35.0 单二进制，网页上传/下载、在线打包 ZIP、二维码，内置 HTTP Basic 认证。\n- RSS-Bridge 信息源生成：2026-12-19，PHP 8.2 + Composer，把无 RSS 网站生成 RSS 源配合 FreshRSS 使用；router.php 增加 HTTP Basic 认证并清理 composer.phar。\n- 真机验证：V1986A clean 安装 3.5.99 / 391 成功，三个模板逐一安装运行，匿名访问 401 / Basic 认证 200，覆盖安装后自启正常。\n- APK 分 12 卷（apk.part0 ~ apk.part11，合并即可），sha256 见 apk-manifest.json。versionCode 391。",
-  "publishedAt": "2026-12-23 22:20:00"
+  "versionName": "3.5.100",
+  "versionCode": 392,
+  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.100",
+  "notes": "## 3.5.100 · 服务商店新增 TiddlyWiki / Node-RED / GoatCounter\n\n- 服务商店扩展到 54 个模板 / 6 类，新增「TiddlyWiki 个人维基」（:8126）、「Node-RED 自动化流程」（:8127）与「GoatCounter 网站统计」（:8128）。\n- TiddlyWiki 个人维基：固定兼容 Debian 12 Node 18 的 5.3.8，HTTP Basic 登录 admin + 随机强密码，匿名访问 401 / 认证 200。\n- Node-RED 自动化流程：4.1.20，内置 npm 10.9.2 CLI 安装并清理缓存，无需 apt npm；Web 登录 admin + 随机强密码，/auth/token 可换取 access_token，核心流程编辑器可用。\n- GoatCounter 网站统计：v2.7.0 arm64 单二进制 + SQLite，登录邮箱 admin@goatcounter.local + 随机强密码，/ 跳转登录页，登录后带 Cookie 访问首页 200。\n- 真机验证：V1986A clean 安装 3.5.100 / 392 成功，三个模板逐一安装运行并验证登录；23:21 复查 8126 返回 401、8127 返回 200、8128 返回 303。\n- APK 分 12 卷（apk.part0 ~ apk.part11，合并即可），sha256 见 apk-manifest.json。versionCode 392。",
+  "publishedAt": "2026-12-23 23:20:00"
 }
