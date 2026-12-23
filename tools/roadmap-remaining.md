@@ -69,6 +69,8 @@
 
 | 59 | 3.5.89 | 服务商店新增 Beszel / Kanboard / HomeBox 并修复安装占槽重试 | 新增 Beszel 资源监控面板（:8111，v0.21.2，admin@example.com 随机强密码）、Kanboard 任务看板（:8112，v1.2.60，PHP + SQLite，admin 随机强密码）、HomeBox 家庭物品管理（:8113，v0.10.3，SQLite，admin@example.com 随机强密码、关闭后续注册）；修复 App 刚启动自启线程占用执行槽时 after 脚本被误报「60 秒日志没建立」：`guestRun()` 识别「[繁忙]」返回，`runAfterToLog()` 自动重置线程等待重试（最多 15 分钟）；五号机 3 个模板逐一安装并复核健康检查 / 管理员登录通过，商店 `37 个模板 · 6 类 · 已装 33 · 在跑 33`。**已完成** |
 
+| 60 | 3.5.90 | 服务商店新增 Baikal / Shaarli / Statping-NG | 新增 Baikal 日历通讯录同步（:8114，v0.13.1，PHP + SQLite，admin 随机强密码，Digest DAV）、Shaarli 书签收藏（:8115，v0.17.0，PHP 文件存储，admin 随机强密码）、Statping-NG 状态监控（:8116，v0.93.0，单二进制 + SQLite，admin 随机强密码）；修复 Shaarli 在 `php -S 0.0.0.0` 下 Cookie domain 为 `0.0.0.0` 导致的登录 403（改空 domain 并 `php -l` 校验），修复 Statping 在 proot 下目录权限判断不通过退回 Setup 模式（`chmod 0777` + 预写 `config.yml`）；Baikal 凭据卡说明修正为 Web 管理后台账号、DAV 用户需后台新建；五号机 3 个模板逐一安装 / 重装复核运行、登录与健康检查通过，商店 `40 个模板 · 6 类 · 已装 36 · 在跑 36`。**已完成** |
+
 ## 后续候选（未开始）
 
 当前路线图候选已全部完成，下一版本候选待规划。

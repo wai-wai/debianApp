@@ -1,0 +1,30 @@
+# 3.5.90 发布记录（服务商店新增 Baikal / Shaarli / Statping-NG）
+
+- 版本：`versionCode 382` / `versionName 3.5.90`
+- 构建：`gradlew.bat clean assembleDebug -I artifacts\_build3590.gradle --offline --console=plain`
+- APK：`build-3590/app/outputs/apk/debug/app-debug.apk`，191,091,270 B，sha256 `918e4b196ee9c6f05526c596e095608ec937f82fa326998011c3103506ab71cc`
+- 分卷：`artifacts/apk-parts-3.5.90/`（60 MiB/卷，共 4 卷）：`apk-manifest.json` 813 B（sha256 `a91a85e6a45c281fabf7d50871c54b05d7f61c6ee0cc4bf1f44ea1b504238554`）、`apk.part0` 62,914,560 B（`f8f38e49ea92771a95dee807958054c8bb8300b1a42768810d23097cc1b0b380`）、`apk.part1` 62,914,560 B（`fa1e428f71e7f9f4b07911b531edfac03e7a06c1b64ef3a0bbb971d28f395c17`）、`apk.part2` 62,914,560 B（`a2528fee5837f961b8beacfb8e42e1bbb83aac9eb5384f79bca205c28eee6a49`）、`apk.part3` 2,347,590 B（`f29c0242ae67452ee63b80b138316878b184db835462679942b02f96926edc78`）
+- 五号机：`2020ba9a`（vivo V1921A Android 10，IP 192.168.0.5），clean 构建后安装最终版 3.5.90 / 382 成功（lastUpdateTime `2026-12-23 09:17:13`）
+- 新模板（3 个）：
+  - Baikal 日历通讯录同步 `:8114`，`/opt/baikal`：v0.13.1，PHP + SQLite，自动建 `admin` 随机 16 位 hex 密码并写入 `config/baikal.yaml`（`dav_auth_type` 为 `Digest`、`admin_passwordhash` 为 `sha256("admin:BaikalDAV:" . 密码)`），初始化 SQLite 并创建 `Specific/INSTALL_DISABLED`；`php -S 0.0.0.0:8114 -t /opt/baikal/html` 启动
+  - Shaarli 书签收藏 `:8115`，`/opt/shaarli`：v0.17.0 full zip，PHP 文件存储免数据库，自动写入带随机 salt 的 `data/config.json.php`（`admin` 随机 16 位 hex 密码）；`php -S 0.0.0.0:8115 -t /opt/shaarli` 启动
+  - Statping-NG 状态监控 `:8116`，`/opt/statping`：v0.93.0 arm64 单二进制 + SQLite，自动建 `admin` 随机 16 位 hex 密码；`serve.sh` 导出 `STATPING_DIR`、`DB_CONN=sqlite`、`ADMIN_USER=admin`、`ADMIN_PASSWORD`、`ADMIN_EMAIL=admin@example.com`、`NAME=AgentOS 状态监控`、`DESCRIPTION=局域网服务可用性状态页`、`DOMAIN=http://__LAN_IP__:8116`、`SAMPLE_DATA=false`、`ALLOW_REPORTS=false`，执行 `./statping --port 8116`
+- 真机问题修复：
+  - Shaarli 登录 403：根因是 `php -S 0.0.0.0:8115` 下 `SERVER_NAME=0.0.0.0`，`init.php:53` 与 `application/front/controller/visitor/LoginController.php:150-154` 将 Cookie domain 设为 `0.0.0.0`。模板 after 脚本增加 `sed` 补丁：`init.php` 第 53 行与 `application/security/SessionManager.php` 第 302 行改为空 domain，并用 `php -l` 校验。重装后验证 `Set-Cookie: shaarli=<sid>` 为 host-only，POST `/login` 返回 302 并写 Cookie，登录后 `GET /` 返回 38,187 B（未登录首页 12,385 B）
+  - Statping 重启退回 Setup 模式：根因是 proot/沙箱下进程 euid 与目录 stat uid 不一致，`configs.LoadConfigs()` 的 `utils.DirWritable()` 检查 `/opt/statping` 0755 权限位不通过，导致已存在的 `config.yml` 被判为不可写并进入 setup mode。模板 after 脚本改为 `chmod 0777 /opt/statping`，并在缺少 `config.yml` 时预写 `connection: sqlite`、`language: en`、`allow_reports: false`、`sample_data: false`、`use_cdn: false`、`disable_colors: false`；重启后 `/health` 返回 `{"online":true,"services":7,"setup":true}`，`POST /api/login` 返回 `{"token":"<token>","admin":true}`
+  - Baikal 凭据卡文案纠正：Web 管理后台 admin 不是 DAV 用户，`svcAuthCard` 说明改为「Web 管理后台登录账号密码（HTTP 入口；首次进入请在 Users and resources 新建 DAV 用户，DAV 认证为 Digest）」
+- 五号机真机验证（最终 APK 重装 Shaarli / Statping 后复核，Baikal 重启校验）：
+  - Baikal：详情显示端口 8114 运行中，pid 23847、内存 28.4 MB、CPU 1%
+  - Shaarli：详情显示端口 8115 运行中，pid 27619、内存 37.8 MB；`GET /` 200（12,385 B）、`GET /login` 200（8,102 B）、`Set-Cookie` 无 domain、`POST /login` 302、登录后 `GET /` 200（38,187 B）
+  - Statping：详情显示端口 8116 运行中，pid 29643、内存 31.6 MB、CPU 1%；`/health` 返回 `{"online":true,"services":7,"setup":true}`、`/` 200、`POST /api/login` 200 且 `admin:true`，目录 `/opt/statping` 59.0 MB / 7 个文件
+  - 商店显示 `40 个模板 · 6 类 · 已装 36 · 在跑 36`
+- 排障与测试范围：
+  - 首轮真机验证暴露 Shaarli 403 与 Statping 重启退回 Setup 两处问题，均已在模板 after 脚本修复并在最终 APK 上重装复核通过
+  - Baikal 仅验证 Web 管理后台登录，未自动创建 DAV 用户，需在后台 Users and resources 新建；3 个模板目前仅提供 HTTP 局域网入口，未接入 HTTPS 反代
+  - 3.5.90 仅验证五号机；其他在线手机晚上统一回归
+- 真机截图（3 张详情页为顶部 1080×1095 裁剪，避开凭据卡明文密码；已核对无密码泄露）：`artifacts/3.5.90/store-40.png`、`artifacts/3.5.90/baikal-running.png`、`artifacts/3.5.90/shaarli-running.png`、`artifacts/3.5.90/statping-running.png`
+- Gitee Release：`v3.5.90 服务商店新增 Baikal / Shaarli / Statping-NG`，ID `1497890`，tag `v3.5.90` 指向 `5a6207b`
+- 新附件：`apk-manifest.json` 4295292（813 B）、`apk.part0` 4295297（62,914,560 B）、`apk.part1` 4295312（62,914,560 B）、`apk.part2` 4295326（62,914,560 B）、`apk.part3` 4295335（2,347,590 B）
+- 配额与清理旧附件：删除 v3.5.88 的 5 个旧附件（manifest 4293730 / part0 4293731 / part1 4293739 / part2 4293747 / part3 4293746）后匿名访问均为 404；保留最近两版 v3.5.89 与 v3.5.90
+- 匿名下载校验：`https://gitee.com/smalleryuan/debian-app/releases/download/v3.5.90/` 下 5 个附件均 200，大小与 sha256 与 manifest 完全一致；4 卷合并 191,091,270 B、sha256 `918e4b196ee9c6f05526c596e095608ec937f82fa326998011c3103506ab71cc`，与 clean 构建 APK 一致；v3.5.89 的 5 个附件仍为 200
+- 文档与状态：`README.md` 进度表 P206、`#### 3.5.90` 小节与 4 张截图、`tools/roadmap-remaining.md` 第 60 行、`dist/app-update.json` 更新为 3.5.90 / 382；临时本地 CORS 服务已停止、临时脚本与下载校验文件已清理

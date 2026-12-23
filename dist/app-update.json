@@ -1,7 +1,7 @@
 {
-  "versionName": "3.5.89",
-  "versionCode": 381,
-  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.89",
-  "notes": "## 3.5.89 · 服务商店新增 Beszel / Kanboard / HomeBox 并修复安装重试\n\n- 服务商店新增 3 个模板（共 37 个模板 / 6 类）：Beszel 资源监控面板（:8111，v0.21.2，CPU / 内存 / 磁盘 / 网络曲线，admin@example.com 随机强密码）、Kanboard 任务看板（:8112，v1.2.60，PHP + SQLite，admin 随机强密码）、HomeBox 家庭物品管理（:8113，v0.10.3，SQLite，admin@example.com 随机强密码并关闭后续注册）。\n- 修复 App 刚启动自启线程占用执行槽时模板 after 脚本被误报「60 秒日志没建立」：现在识别「[繁忙]」自动等待并重试，最多等待 15 分钟。\n- 五号机真机逐一安装验证 3 个模板，健康检查 / 管理员登录通过；服务商店显示 37 个模板 · 6 类 · 已装 33 · 在跑 33。\n- APK 分四卷（apk.part0 + apk.part1 + apk.part2 + apk.part3，合并即可），sha256 见 apk-manifest.json。versionCode 381。",
-  "publishedAt": "2026-12-23 07:21:05"
+  "versionName": "3.5.90",
+  "versionCode": 382,
+  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.90",
+  "notes": "## 3.5.90 · 服务商店新增 Baikal / Shaarli / Statping-NG\n\n- 服务商店新增 3 个模板（共 40 个模板 / 6 类）：Baikal 日历通讯录同步（:8114，v0.13.1，PHP + SQLite，admin 随机强密码）、Shaarli 书签收藏（:8115，v0.17.0，PHP 文件存储，admin 随机强密码）、Statping-NG 状态监控（:8116，v0.93.0，单二进制 + SQLite，admin 随机强密码）。\n- 修复 Shaarli 登录 403（Cookie domain 为 0.0.0.0）与 Statping 重启退回 Setup 模式（目录写权限判断）；修正 Baikal 凭据卡说明为 Web 管理后台账号，DAV 用户需后台新建。\n- 五号机真机逐一验证 3 个模板运行与登录 / 健康检查通过；服务商店显示 40 个模板 · 6 类 · 已装 36 · 在跑 36。\n- APK 分四卷（apk.part0 + apk.part1 + apk.part2 + apk.part3，合并即可），sha256 见 apk-manifest.json。versionCode 382。",
+  "publishedAt": "2026-12-23 09:42:07"
 }
