@@ -1,7 +1,7 @@
 {
-  "versionName": "3.5.94",
-  "versionCode": 386,
-  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.94",
-  "notes": "## 3.5.94 · 站内搜索倒排索引与滚动分页加载\n\n- 修复影视站站内搜索卡顿/超时：旧苹果CMS搜索接口在 11 万条片库上对片名、英文名、演员、导演做 LIKE 全表扫描，常见词「2024」「测试」25 秒无响应。\n- 新增站内搜索倒排索引接口 /vod-search.php：中文按 2 字词元、英文/数字按整词索引，按更新时间倒序分页，每批 24 条，单次查询约 0.03~0.27 秒；索引未就绪自动等待并重试；短词给出友好提示。\n- 搜索页改为骨架首屏 + 下滑自动加载下一批（显示「已加载 N 部」），保留已加载内容、失败可点击重试。\n- 后台自动建立与增量维护 mac_agentos_search_postings 倒排表：首次 2,292,748 条倒排、覆盖 118,817 部；mac_vod 三个触发器自动入队新增/改名/下架影片，启动 App 后台增量补齐，不阻塞使用。\n- 在线手机 V1986A（Android 12，118,817 条片库）升级 3.5.94 / 386 验证：「2024」首屏 24 部、上滑加载到 48 部，「蜘蛛侠」24 部，索引 ready=true；五号机当前离线待回归。\n- APK 分四卷（apk.part0 + apk.part1 + apk.part2 + apk.part3，合并即可），sha256 见 apk-manifest.json。versionCode 386。",
-  "publishedAt": "2026-12-23 15:03:03"
+  "versionName": "3.5.95",
+  "versionCode": 387,
+  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.95",
+  "notes": "## 3.5.95 · 搜索页历史、热门词与空态引导\n\n- 搜索页升级 AGENTOS-VOD-SEARCH v2：无查询时显示「热门搜索」卡片（2025 / 2024 / 电影 / 电视剧 / 短剧 / 纪录片 / 喜剧 / 爱情 / 动画 / 冒险 / 犯罪 / 科幻，点一下直接搜）与「最近搜索」卡片（最多 10 条、最近优先去重、可一键清空）；无历史记录时隐藏最近搜索并去掉多余分隔线。\n- 短关键词（如 a）提示「请至少输入 2 个字或字符」并展示热门词引导；无结果时徽标显示「未找到」，显示「没有找到相关影片」与热门词引导，不再误显示「加载更多」或「没有更多了」。\n- 真机 V1986A（Android 12）升级 3.5.95 / 387 验证：热门卡片、点击「2024」结果加载 24 部、最近搜索显示与清空、短词与空结果引导正常；接口 /vod-search.php?wd=2024&limit=24 HTTP 200 约 0.117 秒。\n- APK 分四卷（apk.part0 + apk.part1 + apk.part2 + apk.part3，合并即可），sha256 见 apk-manifest.json。versionCode 387。",
+  "publishedAt": "2026-12-23 15:36:27"
 }

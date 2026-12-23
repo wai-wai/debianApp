@@ -21,6 +21,7 @@
 | P206 服务商店新增 Baikal / Shaarli / Statping-NG（`3.5.90`） | ✅ 完成 | 服务商店扩展到 40 个模板 / 6 类：新增 Baikal 日历通讯录同步（:8114，v0.13.1，PHP + SQLite，admin 随机强密码，Digest DAV）、Shaarli 书签收藏（:8115，v0.17.0，PHP 文件存储，admin 随机强密码）、Statping-NG 状态监控（:8116，v0.93.0，单二进制 + SQLite，admin 随机强密码）；修复 Shaarli 登录 403（`php -S 0.0.0.0` 下 Cookie domain 为 `0.0.0.0`，改为空 domain 并 `php -l` 校验）与 Statping 重启退回 Setup 模式（`chmod 0777 /opt/statping` + 预写 `config.yml`）；Baikal 凭据卡说明修正为 Web 管理后台账号、DAV 用户需后台新建；五号机 `2020ba9a` 安装最终版 3.5.90 / 382 并重装复核 Shaarli / Statping、重启复核 Baikal 通过，商店显示 `40 个模板 · 6 类 · 已装 36 · 在跑 36`。**已完成** |
 | P207 片库 UI 导入与服务商店新增 Cloudreve / Gokapi / LinkStack（`3.5.91`） | ✅ 完成 | 苹果CMS 服务详情新增「片库恢复」卡片：支持在线一键下载并导入全量清洗版片库（113,933 部，已剔除伦理片，保留后台随机密码）与本地 `.sql / .sql.gz` 导入；服务商店扩展到 43 个模板 / 6 类：新增 Cloudreve 云盘（:8117，v4，SQLite，`admin@cloudreve.org` 随机强密码）、Gokapi 文件分享（:8118，v2.2.4，修复 Android 10 `/proc/stat` 权限拒绝导致 CPU 采样 panic）、LinkStack 链接页（:8119，v4.8.8，PHP 8.2 + Laravel + SQLite，`router.php` 拦截 `.env`）；五号机 `2020ba9a` 安装 clean 3.5.91 / 383 并验证在线全量片库导入 `vod_count 113933 / eth_left 0`、3 个新模板入口 / 登录 / 安全校验与 clean 重装后运行，商店显示 `43 个模板 · 6 类 · 已装 39 · 在跑 37`。**已完成** |
 | P208 片库自动扫描 Download 与导入修复（`3.5.92`） | ✅ 完成 | 苹果CMS 片库导入修复与体验改进：服务详情 `vodImportCard()` 新增自动扫描 `手机存储/Download`（含子目录，最多 5 层 / 4000 项 / 最多列出最新 30 个 `.sql` / `.sql.gz`）并显示文件列表，点文件名确认即导入；自动申请 `READ_EXTERNAL_STORAGE`（Manifest 已声明），拒绝授权有提示，点「重新扫描 Download」可重试；本地导入脚本先探测/备份 `mac_admin`，异常时 `REPAIR TABLE` 后重试，仍失败则导入后按 `/opt/maccms10/.admin-pwd` + `/opt/set-admin-pwd.sh` 恢复后台账号；本地文件读取支持 `file://` 与 content URI，`OpenableColumns.SIZE` 异常容错；五号机 `2020ba9a` clean 3.5.92 / 384 真机验证 Download 自动发现 `maccms10-clean.sql.gz`、点击导入成功 `vod_count 113933 / eth_left 0 / VOD-IMPORT-OK`、站点 200 且后台密码保持不变。**已完成** |
+| P211 搜索页历史、热门词与空态引导（`3.5.95`） | ✅ 完成 | 搜索页升级 `AGENTOS-VOD-SEARCH v2`：无查询时显示「热门搜索」卡片（2025 / 2024 / 电影 / 电视剧 / 短剧 / 纪录片 / 喜剧 / 爱情 / 动画 / 冒险 / 犯罪 / 科幻，均已验证有结果，点一下直接搜）与「最近搜索」卡片（`localStorage` 最多 10 条、最近优先去重、可清空、无历史时隐藏并去掉多余分隔线）；短词 `a` 提示「请至少输入 2 个字或字符」，无结果 `zzzz` 显示「未找到」与热门引导，并修复无查询/短词/空结果下误显示「加载更多」或「没有更多了」；V1986A 真机验证热门卡片、点击「2024」结果 24 部、最近搜索显示与清空、短词与空结果引导，接口 0.117 秒；五号机离线待回归。**已完成** |
 | P210 站内搜索倒排索引与滚动分页加载（`3.5.94`） | ✅ 完成 | 修复影视站站内搜索在 11 万条片库上卡顿/25 秒超时：旧苹果CMS搜索接口对 `vod_name/vod_en/vod_actor/vod_director` 做 `LIKE` 全表扫描。新增独立倒排索引表与接口 `/vod-search-index.php`、`/vod-search.php`：中文 2-gram、英文数字整词，`mac_vod` 三个触发器自动入队增量更新，按 `vod_time` 倒序每批 24 条分页；搜索页 `maccms-vod-search.html` 骨架首屏 + 下滑自动加载 + 索引构建中显示进度并自动重试；V1986A（118,817 部）升级 3.5.94 / 386 验证「2024」首屏 24 部、上滑 48 部，「蜘蛛侠」24 部，接口 0.03~0.27 秒，倒排 2,292,748 条；五号机离线待回归。**已完成** |
 | P209 分类页与全部片库分页滚动加载（`3.5.93`） | ✅ 完成 | 修复影视站分类页/「全部片库」点击加载错误与卡顿：旧页面走苹果CMS列表接口，11 万条片库上 `OR` 吃不到索引且每页 COUNT 全表，真机单次约 11 秒导致超时。新增轻量分页接口 `/vod-list.php`（顶级分类查 `type_id_1`、子分类查 `type_id`，按 `vod_time` 倒序每批 24 条，只返回封面卡片字段，总数缓存 5 分钟）；新增自包含模板 `maccms-vod-list.html`，分类页与全部片库首屏骨架卡片、下滑靠近底部自动加载下一批、显示「已加载 N / 共 M 部」、失败保留已加载内容并可重试；后台 `ensureMaccmsFastList()` 自愈写入接口/模板并补 `mac_vod` 三个索引（槽位繁忙自动重试）；V1986A（Android 12，118,817 条片库）升级验证接口 0.04~0.33 秒、全部片库 24→48 条滚动加载、电影分类 39,292 部、卡片可进详情；五号机当前离线待回归。**已完成** |
 | P201 最近播放历史单条删除（`3.5.85`） | ✅ 完成 | 视频 / 音频预览页底部「最近播放」卡片每条记录右侧新增「×」删除按钮 `.hist-del`（`type="button"`、`title` / `aria-label`「删除这条记录」、`data-rel`），点击或键盘 Enter / 空格通过事件委托调用 `removeHistory(rel)`，阻止跳转与冒泡；过滤 `localStorage['agentos.play.history']` 并重写、重绘列表，条数与空状态 `historyEmpty` 实时更新，非当前项删除不影响播放状态与其他历史项；删除当前页记录时置 `historySuppress=true`，本次会话内 `touchHistory()` 跳过写回，timeupdate / 暂停不重新出现，重新打开页面后可重新记录；播放器 keydown 对 `.hist-del` 提前返回，避免空格触发播放/暂停；清空历史保留；五号机真机 45 项接口/HTML 断言与 Edge 真实浏览器 54 项断言全通过。 |
@@ -7948,6 +7949,25 @@ rootfs.tar.gz 148MB 超 Gitee 单附件 100MB 上限，改「分卷 + manifest�
 ![3.5.82 视频页时间跳转：输入 2 点击跳转后跳到 0:02，显示「已跳转到 0:02」，画面显示 English Subtitle 3.5.82](artifacts/3.5.82/seek-jump-video.png)
 
 ![3.5.82 播放器快捷键面板：有字幕视频共 18 项，新增 PgUp / PgDn 快进 / 快退 30 秒](artifacts/3.5.82/seek-keys-panel.png)
+
+#### 3.5.95 搜索页历史、热门词与空态引导
+
+1. **3.5.95-A 最近搜索与热门搜索面板**：`app/src/main/assets/tpl/maccms-vod-search.html` 升级标记 `AGENTOS-VOD-SEARCH v2`，无查询时显示 `#discover` 面板：热门搜索固定 12 词（2025 / 2024 / 电影 / 电视剧 / 短剧 / 纪录片 / 喜剧 / 爱情 / 动画 / 冒险 / 犯罪 / 科幻，均已通过搜索接口确认有结果，点 chip 直接搜索）与最近搜索（`localStorage['agentos.vod.search.history']` 最多 10 条、最近优先去重，点击 chip 或提交搜索时写入，「清空」立即清除并刷新面板）；无历史记录时通过 `.discover.no-hist` 隐藏历史区块并去掉多余分隔线与空白。
+2. **3.5.95-B 空态/短词引导与加载按钮修复**：短词 `wd=a` 显示「请至少输入 2 个字或字符」+ 热门搜索引导；无结果 `wd=zzzz` 显示「没有找到与 “zzzz” 相关的影片」+ 热门搜索引导，徽标由「搜索中」修正为「未找到」且底部不再显示多余的「没有更多了」；`showBottom` 新增 `'none'` 模式，修复无查询与短词提示下页面底部误显示「加载更多」按钮的问题；正常搜索结果加载后隐藏发现面板。
+3. **3.5.95-C 版本、构建与真机验证**：版本升至 `versionCode 387` / `3.5.95`，`MainActivity.java` 部署条件更新为 `AGENTOS-VOD-SEARCH v2`（日志「搜索页已更新为历史与热门搜索」）；clean 构建 APK 191,130,189 B（sha256 `26558b1942f29c4876f36ef76329006ec1d55c324754c733dde6ad48ba1f247b`）。V1986A（`KBUSQGGE998HH6R4`，vivo V1986A Android 12）升级安装 3.5.95 / 387 成功（lastUpdateTime `2026-12-23 15:29:15`），启动后站点自动部署 v2 模板；真机验证无查询热门卡片、短词 `a` 提示与热门引导、无结果 `zzzz` 的「未找到」与引导、点击热门词「2024」结果「已加载 24 部」、最近搜索显示「2024」与清空、接口 `/vod-search.php?wd=2024&limit=24` HTTP 200 约 0.117 秒；五号机 `2020ba9a` 离线待回归，其他在线手机晚上统一回归。
+4. **3.5.95-D 发版与附件**：Gitee Release `v3.5.95 搜索页历史、热门词与空态引导`（ID `1500021`，tag `v3.5.95` 指向 `03b44f6`）上传 `apk-manifest.json`（4302209）/ `apk.part0`（4302236）/ `apk.part1`（4302244）/ `apk.part2`（4302261）/ `apk.part3`（4302265）；发版前删除 `v3.5.93` 的 5 个旧 APK 附件（4299373 / 4299383 / 4299387 / 4299390 / 4299402，释放约 180 MB），仓库保留 `v3.5.94` 与 `v3.5.95` 两版 APK 附件；匿名 HEAD 校验 5 个附件均 HTTP 200 且 Content-Length 与本地分卷一致；`dist/app-update.json` 更新为 3.5.95 / 387；路线图第 65 项标记已完成。
+
+**版本**：`versionCode 387` / `3.5.95`，APK 191,130,189 B（sha256 `26558b1942f29c4876f36ef76329006ec1d55c324754c733dde6ad48ba1f247b`，V1986A 已装 clean 最终版 + 分卷上传的同一份；五号机离线待回归，其他在线手机晚上统一回归）。
+
+![3.5.95 搜索页无查询状态：热门搜索卡片](artifacts/3.5.95/search-discover.png)
+
+![3.5.95 搜索页最近搜索显示「2024」与清空按钮](artifacts/3.5.95/search-history.png)
+
+![3.5.95 点击热门词「2024」后搜索结果已加载 24 部](artifacts/3.5.95/search-results-2024.png)
+
+![3.5.95 短词「a」提示至少输入 2 个字或字符并展示热门引导](artifacts/3.5.95/search-short.png)
+
+![3.5.95 无结果「zzzz」显示未找到与热门搜索引导](artifacts/3.5.95/search-empty.png)
 
 #### 3.5.94 站内搜索倒排索引与滚动分页加载
 
