@@ -84,9 +84,11 @@
 
 | 68 | 3.5.98 | 服务商店新增 LinkAce 书签 / Netdata 与 Glances 监控 | 服务商店扩展到 48 个模板 / 6 类：新增 LinkAce 书签管理（:8122，v2.6.5，PHP 8.2 + SQLite，`admin@example.com` + 随机强密码，修复预置 `id=0` System 用户导致管理员未创建）、Netdata 实时监控（:19999，deb 解包到临时目录再复制 `/usr`，禁用不可用插件，Android 权限限制下可看内存/磁盘等 112 个可用图表）、Glances 系统监控（:61208，预生成 salted SHA-256 密码文件，Basic 认证，仅启用 `mem,fs` 插件）；修正 `authPwdOf()` 优先读取 `.admin-pwd` 真实密码；V1986A clean 安装 3.5.98 / 390 并逐一验证三个服务运行、LinkAce 登录、Netdata API 200、Glances 401/200；五号机离线待回归。**已完成** |
 
+| 69 | 3.5.99 | 服务商店新增 MicroBin / Miniserve / RSS-Bridge | 服务商店扩展到 51 个模板 / 6 类：新增 MicroBin 临时分享（:8123，v2.1.0，单二进制 + SQLite，文本/文件/短链分享、过期与阅后即焚，HTTP Basic 与管理员共用 `admin` 随机强密码）、Miniserve 局域网文件分享（:8124，v0.35.0，单二进制，网页上传/下载、在线打包 ZIP、二维码，内置 Basic 认证）、RSS-Bridge 信息源生成（:8125，2026-12-19，PHP 8.2 + Composer，无 RSS 网站生成 RSS 源，`router.php` 增加 HTTP Basic 随机强密码并清理 composer.phar）；V1986A clean 安装 3.5.99 / 391 并逐一验证三个服务运行、匿名 401 / Basic 200、覆盖安装后自启正常；五号机离线待回归。**已完成** |
+
 ## 后续候选（未开始）
 
-3.5.98 已完成，下一版本候选待规划。
+3.5.99 已完成，下一版本候选待规划。
 
 ## 延后 / 不排期
 

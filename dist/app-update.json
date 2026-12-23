@@ -1,7 +1,7 @@
 {
-  "versionName": "3.5.98",
-  "versionCode": 390,
-  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.98",
-  "notes": "## 3.5.98 · 服务商店新增 LinkAce 书签 / Netdata 与 Glances 监控\n\n- 服务商店扩展到 48 个模板 / 6 类，新增「LinkAce 书签管理」（:8122）、「Netdata 实时监控」（:19999）与「Glances 系统监控」（:61208）。\n- LinkAce 书签管理：v2.6.5，PHP 8.2 + SQLite，管理员 admin@example.com + 随机强密码，数据目录 /opt/linkace，修复预置 System 用户导致管理员未创建的问题。\n- Netdata 实时监控：deb 解包到临时目录再复制 /usr，禁用不可用插件；Android 权限限制下可看内存、磁盘空间、运行时长等约 112 个可用图表（CPU/网络/进程图表可能为空）。\n- Glances 系统监控：预生成 salted SHA-256 密码文件，HTTP Basic 认证；仅启用 mem,fs 插件，可查看内存占用等可用指标，数据目录 /opt/glances。\n- 真机验证：V1986A clean 安装 3.5.98 / 390 成功，三个模板逐一安装运行，LinkAce 登录 302 → dashboard 200、Netdata API 200、Glances 无认证 401 / Basic 认证 200；详情页随机账号密码显示已核实。\n- APK 分 12 卷（apk.part0 ~ apk.part11，合并即可），sha256 见 apk-manifest.json。versionCode 390。",
-  "publishedAt": "2026-12-23 21:06:00"
+  "versionName": "3.5.99",
+  "versionCode": 391,
+  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.99",
+  "notes": "## 3.5.99 · 服务商店新增 MicroBin / Miniserve / RSS-Bridge\n\n- 服务商店扩展到 51 个模板 / 6 类，新增「MicroBin 临时分享」（:8123）、「Miniserve 局域网文件分享」（:8124）与「RSS-Bridge 信息源生成」（:8125）。\n- MicroBin 临时分享：v2.1.0 单二进制 + SQLite，支持文本/文件/短链分享、过期与阅后即焚、二维码；HTTP Basic 与管理员共用 admin + 随机强密码。\n- Miniserve 局域网文件分享：v0.35.0 单二进制，网页上传/下载、在线打包 ZIP、二维码，内置 HTTP Basic 认证。\n- RSS-Bridge 信息源生成：2026-12-19，PHP 8.2 + Composer，把无 RSS 网站生成 RSS 源配合 FreshRSS 使用；router.php 增加 HTTP Basic 认证并清理 composer.phar。\n- 真机验证：V1986A clean 安装 3.5.99 / 391 成功，三个模板逐一安装运行，匿名访问 401 / Basic 认证 200，覆盖安装后自启正常。\n- APK 分 12 卷（apk.part0 ~ apk.part11，合并即可），sha256 见 apk-manifest.json。versionCode 391。",
+  "publishedAt": "2026-12-23 22:20:00"
 }
