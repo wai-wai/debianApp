@@ -12909,6 +12909,9 @@ public class MainActivity extends Activity {
             case "beszel": return Icons.GAUGE;
             case "kanboard": return Icons.GRID;
             case "homebox": return Icons.BOX;
+            case "baikal": return Icons.CLOCK;
+            case "shaarli": return Icons.FILE;
+            case "statping": return Icons.GAUGE;
             default: return Icons.PLUG;
         }
     }
@@ -19776,6 +19779,9 @@ public class MainActivity extends Activity {
             case "beszel": return "/opt/beszel/.admin-pwd";
             case "kanboard": return "/opt/kanboard/.admin-pwd";
             case "homebox": return "/opt/homebox/.admin-pwd";
+            case "baikal": return "/opt/baikal/.admin-pwd";
+            case "shaarli": return "/opt/shaarli/.admin-pwd";
+            case "statping": return "/opt/statping/.admin-pwd";
             default: return "";
         }
     }
@@ -19823,6 +19829,9 @@ public class MainActivity extends Activity {
         if (dir.contains("beszel")) return "beszel";
         if (dir.contains("kanboard")) return "kanboard";
         if (dir.contains("homebox")) return "homebox";
+        if (dir.contains("baikal")) return "baikal";
+        if (dir.contains("shaarli")) return "shaarli";
+        if (dir.contains("statping")) return "statping";
         return "";
     }
 
@@ -19857,6 +19866,9 @@ public class MainActivity extends Activity {
             case "beszel": return "Beszel 资源监控面板";
             case "kanboard": return "Kanboard 任务看板";
             case "homebox": return "HomeBox 家庭物品管理";
+            case "baikal": return "Baikal 日历通讯录同步";
+            case "shaarli": return "Shaarli 书签收藏";
+            case "statping": return "Statping 状态监控";
             default: return key;
         }
     }
@@ -20495,6 +20507,18 @@ public class MainActivity extends Activity {
                 title = "HomeBox 家庭物品管理";
                 note = "网页登录邮箱与密码（HTTP 入口；登录邮箱 admin@example.com，自动建管理员并关闭后续注册）";
                 acct = "邮箱  admin@example.com　密码  ";
+                break;
+            case "baikal":
+                title = "Baikal 日历通讯录同步";
+                note = "Web 管理后台登录账号密码（HTTP 入口；首次进入请在 Users and resources 新建 DAV 用户，DAV 认证为 Digest）";
+                break;
+            case "shaarli":
+                title = "Shaarli 书签收藏";
+                note = "网页登录账号密码（HTTP 入口；支持书签收藏、标签与 RSS）";
+                break;
+            case "statping":
+                title = "Statping 状态监控";
+                note = "网页登录账号密码（HTTP 入口；登录后可在 Users 里改密）";
                 break;
             default: return null;
         }
@@ -22522,6 +22546,9 @@ public class MainActivity extends Activity {
             case "beszel": return new String[]{"运维", "◉", "资源监控面板，CPU / 内存 / 磁盘 / 网络", "", ""};
             case "kanboard": return new String[]{"效率", "▦", "轻量看板任务管理", "", ""};
             case "homebox": return new String[]{"生活", "⌂", "家庭物品台账，位置 / 照片 / 保修", "", ""};
+            case "baikal": return new String[]{"效率", "◷", "日历与通讯录 CalDAV / CardDAV 同步", "", ""};
+            case "shaarli": return new String[]{"效率", "☆", "轻量书签收藏与链接分享", "", ""};
+            case "statping": return new String[]{"运维", "◉", "服务状态页与可用性监控", "", ""};
             default: {
                 String d = t.note == null ? "" : t.note;
                 int cut = d.indexOf('：');

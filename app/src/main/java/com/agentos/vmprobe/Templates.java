@@ -149,6 +149,9 @@ final class Templates {
                 case "beszel": return 12;
                 case "kanboard": return 5;
                 case "homebox": return 12;
+                case "baikal": return 4;
+                case "shaarli": return 8;
+                case "statping": return 13;
                 default: return 0;
             }
         }
@@ -1053,6 +1056,8 @@ final class Templates {
             case "vikunja":
             case "kanboard":
             case "homebox":
+            case "baikal":
+            case "shaarli":
                 return "备忘提醒";
             case "restic":
             case "gatus":
@@ -1060,6 +1065,7 @@ final class Templates {
             case "glance":
             case "librespeed":
             case "beszel":
+            case "statping":
                 return "监控运维";
             default:
                 return "其他";
@@ -1087,6 +1093,9 @@ final class Templates {
             case "beszel":
             case "kanboard":
             case "homebox":
+            case "baikal":
+            case "shaarli":
+            case "statping":
                 return true;
             default:
                 return false;
@@ -2548,6 +2557,193 @@ final class Templates {
                 "",
                 startCmd("/opt/homebox", "./serve.sh", "8113"),
                 "/opt/homebox/serve.sh",
+                ""));
+
+        /* 3.5.90：第五批便捷服务——日历通讯录同步、轻量书签、状态页监控 */
+        out.add(new Tpl(
+                "baikal",
+                "Baikal 日历通讯录同步",
+                "8114",
+                "/opt/baikal",
+                "手机 / 电脑自带日历与通讯录通过 CalDAV / CardDAV 双向同步，多设备共享同一份日程和联系人；"
+                        + "PHP + SQLite 免配置数据库，装完自动建好 admin 随机强密码（详情页可看可复制），"
+                        + "管理后台与 DAV 入口共用同一个地址",
+                proxyFirst("https://github.com/sabre-io/Baikal/releases/download/0.13.1/baikal-0.13.1.zip"),
+                "/opt/baikal/baikal.zip",
+                "mkdir -p /opt/baikal && cd /opt/baikal"
+                        + " && unzip -qo baikal.zip"
+                        + " && cp -a baikal/. ."
+                        + " && rm -rf baikal"
+                        + " && mkdir -p Specific/db config"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd"
+                        + " && if [ ! -s Specific/db/db.sqlite ]; then"
+                        + " php -r '$db=new PDO(\"sqlite:/opt/baikal/Specific/db/db.sqlite\");"
+                        + " $db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);"
+                        + " $db->exec(file_get_contents(\"/opt/baikal/Core/Resources/Db/SQLite/db.sql\"));'"
+                        + " ; fi"
+                        + " && if [ ! -s config/baikal.yaml ]; then"
+                        + " printf '%s\\n'"
+                        + " '<?php'"
+                        + " 'require \"/opt/baikal/vendor/autoload.php\";'"
+                        + " 'use Symfony\\Component\\Yaml\\Yaml;'"
+                        + " '$p = trim(file_get_contents(\"/opt/baikal/.admin-pwd\"));'"
+                        + " '$cfg = ['"
+                        + " '  \"system\" => ['"
+                        + " '    \"configured_version\" => \"0.13.1\",'"
+                        + " '    \"timezone\" => \"Asia/Shanghai\",'"
+                        + " '    \"card_enabled\" => true,'"
+                        + " '    \"cal_enabled\" => true,'"
+                        + " '    \"invite_from\" => \"\",'"
+                        + " '    \"dav_auth_type\" => \"Digest\",'"
+                        + " '    \"admin_passwordhash\" => hash(\"sha256\", \"admin:BaikalDAV:\" . $p),'"
+                        + " '    \"failed_access_message\" => \"user %u authentication failure for Baikal\",'"
+                        + " '    \"auth_realm\" => \"BaikalDAV\",'"
+                        + " '    \"base_uri\" => \"\",'"
+                        + " '  ],'"
+                        + " '  \"database\" => ['"
+                        + " '    \"sqlite_file\" => \"/opt/baikal/Specific/db/db.sqlite\",'"
+                        + " '    \"backend\" => \"sqlite\",'"
+                        + " '    \"mysql_host\" => \"\",'"
+                        + " '    \"mysql_dbname\" => \"\",'"
+                        + " '    \"mysql_username\" => \"\",'"
+                        + " '    \"mysql_password\" => \"\",'"
+                        + " '    \"mysql_ca_cert\" => \"\",'"
+                        + " '    \"encryption_key\" => bin2hex(random_bytes(16)),'"
+                        + " '    \"pgsql_host\" => \"\",'"
+                        + " '    \"pgsql_dbname\" => \"\",'"
+                        + " '    \"pgsql_username\" => \"\",'"
+                        + " '    \"pgsql_password\" => \"\",'"
+                        + " '  ],'"
+                        + " '];'"
+                        + " 'file_put_contents(\"/opt/baikal/config/baikal.yaml\", Yaml::dump($cfg, 4));'"
+                        + " 'echo \"BAIKAL-INIT-OK\\n\";'"
+                        + " > setup.php"
+                        + " && php setup.php"
+                        + " && rm -f setup.php"
+                        + " ; fi"
+                        + " && touch Specific/INSTALL_DISABLED"
+                        + " && printf '%s\\n'"
+                        + " '#!/bin/sh'"
+                        + " 'export PATH=" + SVC_PATH + "'"
+                        + " 'cd /opt/baikal/html'"
+                        + " 'exec php -S 0.0.0.0:8114 -t /opt/baikal/html'"
+                        + " > /opt/baikal/serve.sh"
+                        + " && chmod +x /opt/baikal/serve.sh"
+                        + " && sh -n /opt/baikal/serve.sh"
+                        + " && test -s Specific/db/db.sqlite"
+                        + " && test -s config/baikal.yaml"
+                        + " && echo BAIKAL-OK",
+                "unzip php8.2-cli php8.2-sqlite3 php8.2-xml php8.2-mbstring php8.2-intl php8.2-curl",
+                startCmd("/opt/baikal/html",
+                        "php -S 0.0.0.0:8114 -t /opt/baikal/html", "8114"),
+                "/opt/baikal/config/baikal.yaml",
+                ""));
+
+        out.add(new Tpl(
+                "shaarli",
+                "Shaarli 书签收藏",
+                "8115",
+                "/opt/shaarli",
+                "极简书签与链接收藏：浏览器分享链接、加标签与备注、按时间线检索，支持公开分享与 RSS 输出；"
+                        + "PHP 文件存储免数据库，装完自动建好 admin 随机强密码（详情页可看可复制）",
+                proxyFirst("https://github.com/shaarli/Shaarli/releases/download/v0.17.0/shaarli-v0.17.0-full.zip"),
+                "/opt/shaarli/shaarli.zip",
+                "mkdir -p /opt/shaarli && cd /opt/shaarli"
+                        + " && unzip -qo shaarli.zip"
+                        + " && cp -a Shaarli/. ."
+                        + " && rm -rf Shaarli"
+                        + " && sed -i '53s/.*/session_set_cookie_params($cookie[\"lifetime\"], $cookiedir, \"\");/' init.php"
+                        + " && sed -i '302s/.*/        session_set_cookie_params($lifeTime, $path, \"\");/' application/security/SessionManager.php"
+                        + " && php -l init.php >/dev/null"
+                        + " && php -l application/security/SessionManager.php >/dev/null"
+                        + " && mkdir -p data cache tmp pagecache"
+                        + " && chmod -R u+rwX data cache tmp pagecache"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd"
+                        + " && if [ ! -s data/config.json.php ]; then"
+                        + " printf '%s\\n'"
+                        + " '<?php'"
+                        + " '$p = trim(file_get_contents(\"/opt/shaarli/.admin-pwd\"));'"
+                        + " '$salt = bin2hex(random_bytes(20));'"
+                        + " '$conf = ['"
+                        + " '  \"credentials\" => [\"login\" => \"admin\", \"hash\" => sha1($p . \"admin\" . $salt), \"salt\" => $salt],'"
+                        + " '  \"general\" => [\"title\" => \"AgentOS 书签\", \"timezone\" => \"Asia/Shanghai\", \"header_link\" => \"/\", \"enabled_plugins\" => [\"qrcode\"], \"links_per_page\" => 20],'"
+                        + " '  \"security\" => [\"session_protection_disabled\" => false, \"ban_after\" => 4, \"ban_duration\" => 1800, \"open_shaarli\" => false],'"
+                        + " '  \"privacy\" => [\"default_private_links\" => false, \"hide_public_links\" => false, \"force_login\" => false, \"hide_timestamps\" => false, \"remember_user_default\" => true],'"
+                        + " '  \"updates\" => [\"check_updates\" => false],'"
+                        + " '  \"api\" => [\"enabled\" => false],'"
+                        + " '];'"
+                        + " '$out = \"<?php /*\\n\" . json_encode($conf, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . \"\\n*/ ?>\";'"
+                        + " 'file_put_contents(\"/opt/shaarli/data/config.json.php\", $out);'"
+                        + " 'echo \"SHAARLI-INIT-OK\\n\";'"
+                        + " > setup.php"
+                        + " && php setup.php"
+                        + " && rm -f setup.php"
+                        + " ; fi"
+                        + " && printf '%s\\n'"
+                        + " '#!/bin/sh'"
+                        + " 'export PATH=" + SVC_PATH + "'"
+                        + " 'cd /opt/shaarli'"
+                        + " 'exec php -S 0.0.0.0:8115 -t /opt/shaarli'"
+                        + " > serve.sh"
+                        + " && chmod +x serve.sh"
+                        + " && sh -n serve.sh"
+                        + " && test -s data/config.json.php"
+                        + " && echo SHAARLI-OK",
+                "unzip php8.2-cli php8.2-sqlite3 php8.2-xml php8.2-mbstring php8.2-curl php8.2-gd php8.2-intl php8.2-zip",
+                startCmd("/opt/shaarli",
+                        "php -S 0.0.0.0:8115 -t /opt/shaarli", "8115"),
+                "/opt/shaarli/data/config.json.php",
+                ""));
+
+        out.add(new Tpl(
+                "statping",
+                "Statping 状态监控",
+                "8116",
+                "/opt/statping",
+                "轻量网页版服务状态页与可用性监控：HTTP / TCP / Ping 定时探测、状态页展示、故障通知与历史曲线；"
+                        + "单二进制 + SQLite，装完自动建好 admin 随机强密码（详情页可看可复制）",
+                proxyFirst("https://github.com/statping-ng/statping-ng/releases/download/v0.93.0/statping-linux-arm64.tar.gz"),
+                "/opt/statping/statping.tar.gz",
+                "mkdir -p /opt/statping && cd /opt/statping"
+                        + " && tar xzf statping.tar.gz"
+                        + " && chmod +x statping"
+                        + " && test -x statping"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd"
+                        + " && chmod 0777 /opt/statping"
+                        + " && if [ ! -s config.yml ]; then printf '%s\\n'"
+                        + " 'connection: sqlite'"
+                        + " 'language: en'"
+                        + " 'allow_reports: false'"
+                        + " 'sample_data: false'"
+                        + " 'use_cdn: false'"
+                        + " 'disable_colors: false'"
+                        + " > config.yml; fi"
+                        + " && printf '%s\\n'"
+                        + " '#!/bin/sh'"
+                        + " 'export PATH=" + SVC_PATH + "'"
+                        + " 'cd /opt/statping'"
+                        + " 'P=$(cat .admin-pwd)'"
+                        + " 'export STATPING_DIR=/opt/statping'"
+                        + " 'export DB_CONN=sqlite'"
+                        + " 'export ADMIN_USER=admin'"
+                        + " 'export ADMIN_PASSWORD=\"$P\"'"
+                        + " 'export ADMIN_EMAIL=admin@example.com'"
+                        + " 'export NAME=\"AgentOS 状态监控\"'"
+                        + " 'export DESCRIPTION=\"局域网服务可用性状态页\"'"
+                        + " 'export DOMAIN=\"http://__LAN_IP__:8116\"'"
+                        + " 'export SAMPLE_DATA=false'"
+                        + " 'export ALLOW_REPORTS=false'"
+                        + " 'exec ./statping --port 8116'"
+                        + " > serve.sh"
+                        + " && chmod +x serve.sh"
+                        + " && sh -n serve.sh"
+                        + " && echo STATPING-OK",
+                "",
+                startCmd("/opt/statping", "./serve.sh", "8116"),
+                "/opt/statping/serve.sh",
                 ""));
 
         return out;
