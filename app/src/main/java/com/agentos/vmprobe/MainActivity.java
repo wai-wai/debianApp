@@ -332,6 +332,12 @@ public class MainActivity extends Activity {
     private static final int REQ_SUB_QR_IMG = 1008;
     private static final int REQ_SUB_QR_CAM = 1009;
     private static final int REQ_SUB_QR_SCAN = 1010;
+    /** 3.5.91：从本地文件导入 maccms 全量片库（.sql / .sql.gz） */
+    private static final int REQ_IMPORT_VOD = 1011;
+    private TextView vodImportInfoView;
+    private boolean vodImportBusy;
+    private static final String VOD_CLEAN_URL =
+            "https://gitee.com/smalleryuan/debian-app/releases/download/lib/maccms10-clean.sql.gz";
     private EditText pendingSubInput;
 
     // ---- 流水线（0.7.0：串行步骤） ----
@@ -12912,6 +12918,9 @@ public class MainActivity extends Activity {
             case "baikal": return Icons.CLOCK;
             case "shaarli": return Icons.FILE;
             case "statping": return Icons.GAUGE;
+            case "cloudreve": return Icons.SAVE;
+            case "gokapi": return Icons.SAVE;
+            case "linkstack": return Icons.GLOBE;
             default: return Icons.PLUG;
         }
     }
@@ -16516,6 +16525,7 @@ public class MainActivity extends Activity {
            日志不落盘，这里干等满 30 分钟才报「解包后跑不起来」，中间没有任何线索。 */
         final long t0 = System.currentTimeMillis();
         boolean logSeen = false;
+        long parseDeadline = t0 + 60_000;
         String txt = "";
         while (System.currentTimeMillis() < deadline) {
             Thread.sleep(500);
@@ -16528,6 +16538,9 @@ public class MainActivity extends Activity {
                                     + "请等地面服务自启完后再点一次安装。";
                         }
                         ret.set(null);
+                        /* 3.5.91：自启脚本在 App 刚启动时能占着 3 号槽跑几分钟；正在排队等槽
+                           不算「脚本解析失败」，把 60s 看门狗往后顺延，免得误报。 */
+                        parseDeadline = System.currentTimeMillis() + 60_000;
                         cur[0] = new Thread(launch);
                         cur[0].setDaemon(true);
                         cur[0].start();
@@ -16535,7 +16548,8 @@ public class MainActivity extends Activity {
                     }
                     return "after 脚本没跑起来：" + r;
                 }
-                if (!logSeen && System.currentTimeMillis() - t0 > 60_000) {
+                if (!logSeen && System.currentTimeMillis() > parseDeadline) {
+                    appendLog("after 超时未建日志 alive=" + cur[0].isAlive() + " ret=" + ret.get());
                     return "after 日志 60 秒都没建立——after 脚本在 sh 解析阶段就没跑起来"
                             + "（多半是脚本里混了 dash 不认的写法，比如 /* */ 注释），整段被拒绝执行。"
                             + "修脚本后重装即可。";
@@ -18661,6 +18675,10 @@ public class MainActivity extends Activity {
             View apc = adminPwdCard();
             if (apc != null) svcBody.addView(apc);
         }
+        /* 3.5.91：影视站片库恢复卡——新手机装完只有十几个演示视频，一键灌全量片库 */
+        if ("8091".equals(port)) {
+            svcBody.addView(vodImportCard());
+        }
         /* 3.4.64：影视站一键备份卡——库 + 站点目录打成一个包，文件页可拉 */
         if ("8091".equals(port)) {
             svcBody.addView(siteBackupCard());
@@ -19782,6 +19800,9 @@ public class MainActivity extends Activity {
             case "baikal": return "/opt/baikal/.admin-pwd";
             case "shaarli": return "/opt/shaarli/.admin-pwd";
             case "statping": return "/opt/statping/.admin-pwd";
+            case "cloudreve": return "/opt/cloudreve/.admin-pwd";
+            case "gokapi": return "/opt/gokapi/.admin-pwd";
+            case "linkstack": return "/opt/linkstack/.admin-pwd";
             default: return "";
         }
     }
@@ -19832,6 +19853,9 @@ public class MainActivity extends Activity {
         if (dir.contains("baikal")) return "baikal";
         if (dir.contains("shaarli")) return "shaarli";
         if (dir.contains("statping")) return "statping";
+        if (dir.contains("cloudreve")) return "cloudreve";
+        if (dir.contains("gokapi")) return "gokapi";
+        if (dir.contains("linkstack")) return "linkstack";
         return "";
     }
 
@@ -19869,6 +19893,9 @@ public class MainActivity extends Activity {
             case "baikal": return "Baikal 日历通讯录同步";
             case "shaarli": return "Shaarli 书签收藏";
             case "statping": return "Statping 状态监控";
+            case "cloudreve": return "Cloudreve 云盘";
+            case "gokapi": return "Gokapi 文件分享";
+            case "linkstack": return "LinkStack 链接页";
             default: return key;
         }
     }
@@ -20519,6 +20546,20 @@ public class MainActivity extends Activity {
             case "statping":
                 title = "Statping 状态监控";
                 note = "网页登录账号密码（HTTP 入口；登录后可在 Users 里改密）";
+                break;
+            case "cloudreve":
+                title = "Cloudreve 云盘";
+                note = "网页登录邮箱与密码（HTTP 入口；登录邮箱 admin@cloudreve.org，安装时已自动注册管理员）";
+                acct = "邮箱  admin@cloudreve.org　密码  ";
+                break;
+            case "gokapi":
+                title = "Gokapi 文件分享";
+                note = "网页管理后台登录账号密码（HTTP 入口；账号 admin，可创建带过期时间的分享链接）";
+                break;
+            case "linkstack":
+                title = "LinkStack 链接页";
+                note = "网页管理后台登录邮箱与密码（HTTP 入口；登录邮箱 admin@example.com）";
+                acct = "邮箱  admin@example.com　密码  ";
                 break;
             default: return null;
         }
@@ -21690,6 +21731,225 @@ public class MainActivity extends Activity {
         return box;
     }
 
+    /* ===== 3.5.91 影视站全量片库一键恢复 ===== */
+
+    private View vodImportCard() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(round(PANEL, LINE, 10));
+        box.setPadding(dp(11), dp(9), dp(11), dp(9));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(10);
+        box.setLayoutParams(lp);
+        TextView info = new TextView(this);
+        info.setText("片库恢复 · 全量片库 113,933 部（清洗版，已剔除伦理片）\n"
+                + "导入会替换影片/分类数据，约 30–60 秒；当前后台账号和密码会保留。");
+        info.setTextColor(TEXT);
+        info.setTextSize(12f);
+        box.addView(info);
+        vodImportInfoView = info;
+
+        TextView online = new TextView(this);
+        online.setText("一键下载并导入全量片库 ›");
+        online.setTextColor(ACCENT);
+        online.setTextSize(12f);
+        online.setPadding(0, dp(6), 0, 0);
+        online.setOnClickListener(v -> {
+            if (vodImportBusy) {
+                toast("片库正在导入，等它结束");
+                return;
+            }
+            new AlertDialog.Builder(this)
+                    .setTitle("导入全量片库")
+                    .setMessage("将从 Gitee 下载 46.6 MB 清洗版片库（113,933 部，已剔除伦理片），"
+                            + "并导入当前影视站。\n\n导入期间站点可能短暂打不开；当前后台账号和密码会保留。")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("下载并导入", (d, w) -> startVodImportOnline())
+                    .show();
+        });
+        box.addView(online);
+
+        TextView local = new TextView(this);
+        local.setText("从本地文件导入（.sql / .sql.gz）›");
+        local.setTextColor(ACCENT);
+        local.setTextSize(12f);
+        local.setPadding(0, dp(5), 0, 0);
+        local.setOnClickListener(v -> {
+            if (vodImportBusy) {
+                toast("片库正在导入，等它结束");
+                return;
+            }
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
+                    "application/gzip", "application/x-gzip", "application/sql",
+                    "text/plain", "application/octet-stream"});
+            try {
+                startActivityForResult(i, REQ_IMPORT_VOD);
+            } catch (Throwable t) {
+                toast("没有可用的文件选择器: " + t);
+            }
+        });
+        box.addView(local);
+
+        TextView tip = new TextView(this);
+        tip.setText("本地文件支持 .sql 和 .sql.gz；清洗包和全库 dump 都能识别，导入时会自动保留当前后台账号");
+        tip.setTextColor(DIM);
+        tip.setTextSize(10.5f);
+        tip.setPadding(0, dp(4), 0, 0);
+        box.addView(tip);
+        return box;
+    }
+
+    private void setVodImportInfo(String s) {
+        ui.post(() -> {
+            if (vodImportInfoView != null) vodImportInfoView.setText(s);
+        });
+    }
+
+    private String vodImportScript() {
+        return "#!/bin/sh\n"
+                + "M=\"mariadb --socket=@agentos-mysql -uroot\"\n"
+                + "SRC=\"$1\"\n"
+                + "RAW=/tmp/agentos-vod-import.sql\n"
+                + "if [ ! -f \"$SRC\" ]; then echo \"找不到片库文件：$SRC\"; exit 1; fi\n"
+                + "case \"$SRC\" in *.gz) gzip -t \"$SRC\" || { echo \"gzip 校验失败：文件不完整或不是 .gz\"; exit 1; }; gunzip -c \"$SRC\" > \"$RAW\" ;; *) cp \"$SRC\" \"$RAW\" ;; esac\n"
+                + "SZ=$(wc -c < \"$RAW\")\n"
+                + "if [ \"$SZ\" -lt 1000000 ]; then echo \"SQL 文件太小（$SZ 字节），不像片库备份\"; rm -f \"$RAW\" \"$SRC\"; exit 1; fi\n"
+                + "if ! grep -q 'mac_vod' \"$RAW\"; then echo \"文件里没有 mac_vod，停止导入\"; rm -f \"$RAW\" \"$SRC\"; exit 1; fi\n"
+                + "echo \"片库 SQL 已展开（$SZ 字节），先保存当前后台账号…\"\n"
+                + "$M -e \"DROP DATABASE IF EXISTS maccms10_keep; CREATE DATABASE maccms10_keep; CREATE TABLE maccms10_keep.mac_admin LIKE maccms10.mac_admin; INSERT INTO maccms10_keep.mac_admin SELECT * FROM maccms10.mac_admin;\" || { echo \"保存后台账号失败\"; rm -f \"$RAW\" \"$SRC\"; exit 1; }\n"
+                + "echo \"开始导入 maccms10（跳过旧库）…\"\n"
+                + "$M -e \"DROP DATABASE IF EXISTS maccms10; CREATE DATABASE maccms10 DEFAULT CHARSET utf8mb4\"\n"
+                + "$M maccms10 < \"$RAW\"\n"
+                + "$M -e \"TRUNCATE maccms10.mac_admin; INSERT INTO maccms10.mac_admin SELECT * FROM maccms10_keep.mac_admin; DROP DATABASE maccms10_keep;\"\n"
+                + "rm -rf /opt/maccms10/runtime/cache/* /opt/maccms10/runtime/temp/* 2>/dev/null\n"
+                + "rm -f \"$RAW\" \"$SRC\"\n"
+                + "$M maccms10 -e \"SELECT COUNT(*) AS vod_count FROM mac_vod; SELECT COUNT(*) AS eth_left FROM mac_vod WHERE type_id=21 OR type_id_1=21;\"\n"
+                + "echo VOD-IMPORT-OK\n";
+    }
+
+    private void startVodImportOnline() {
+        vodImportBusy = true;
+        final File dst = fileInRootfs("/tmp/agentos-vod-import.sql.gz");
+        setVodImportInfo("正在下载清洗版片库（46.6 MB）…");
+        new Thread(() -> {
+            try {
+                boolean ok = downloadTo(new String[]{VOD_CLEAN_URL}, dst, null,
+                        (pct, got, total) -> setVodImportInfo("正在下载全量片库 " + pct + "% · "
+                                + humanBytes(got) + (total > 0 ? " / " + humanBytes(total) : "")),
+                        msg -> setVodImportInfo(msg), "vodlib");
+                if (!ok) {
+                    vodImportBusy = false;
+                    setVodImportInfo("片库下载失败，检查网络后重试（已下部分会保留续传）");
+                    ui.post(() -> toast("片库下载失败"));
+                    return;
+                }
+                setVodImportInfo("下载完成，开始导入全量片库…");
+                ui.post(() -> startVodImportGuest(dst));
+            } catch (Throwable t) {
+                vodImportBusy = false;
+                setVodImportInfo("片库下载失败：" + t.getMessage());
+                ui.post(() -> toast("片库下载失败：" + t.getMessage()));
+            }
+        }, "vod-download").start();
+    }
+
+    private void startVodImportGuest(File src) {
+        final String guest = src.getAbsolutePath().endsWith(".gz")
+                ? "/tmp/agentos-vod-import.sql.gz" : "/tmp/agentos-vod-import.sql";
+        writeRootfsText("/opt/agentos-vod-import.sh", vodImportScript());
+        if (svcOutView != null) {
+            stopSvcLog();
+            svcOutView.setTextColor(TEXT);
+            svcOutView.setText("正在导入全量片库（约 30–60 秒）…");
+        }
+        setVodImportInfo("正在导入全量片库…进度看下方输出");
+        svcInlineTask = runner.submitSilent("sh /opt/agentos-vod-import.sh " + guest, t -> ui.post(() -> {
+            vodImportBusy = false;
+            String out = t.textNow();
+            if (svcOutView != null) {
+                svcOutView.setText(out.isEmpty() ? "导入结束，没有输出。" : out.trim());
+            }
+            renderSvcFixes(out);
+            if (out.contains("VOD-IMPORT-OK")) {
+                setVodImportInfo("片库导入完成 · 已恢复全量片库\n当前后台账号和密码已保留，重开影视站页面即可看到新片库");
+                toast("全量片库导入完成");
+            } else {
+                setVodImportInfo("片库导入失败，看下方输出定位；重试会重新导入并保留后台账号");
+                toast("片库导入失败，看下方输出");
+            }
+        }));
+        pollSvcOutput(svcInlineTask);
+        if (svcScroll != null) svcScroll.post(() -> svcScroll.fullScroll(View.FOCUS_DOWN));
+    }
+
+    private void importVodFromUri(Uri uri) {
+        if (vodImportBusy) {
+            toast("片库正在处理，稍等");
+            return;
+        }
+        vodImportBusy = true;
+        setVodImportInfo("正在拷入本地片库文件…");
+        new Thread(() -> {
+            File tmp = fileInRootfs("/tmp/agentos-vod-import.tmp");
+            try {
+                long total = -1;
+                try (android.database.Cursor c = getContentResolver().query(uri,
+                        new String[]{android.provider.OpenableColumns.SIZE}, null, null, null)) {
+                    if (c != null && c.moveToFirst() && !c.isNull(0)) total = c.getLong(0);
+                }
+                try (java.io.InputStream in = getContentResolver().openInputStream(uri);
+                     java.io.OutputStream os = new java.io.FileOutputStream(tmp)) {
+                    if (in == null) throw new java.io.IOException("打不开所选文件");
+                    byte[] buf = new byte[64 * 1024];
+                    long got = 0;
+                    long last = 0;
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        os.write(buf, 0, n);
+                        got += n;
+                        long now = System.currentTimeMillis();
+                        if (now - last > 500) {
+                            last = now;
+                            final long g = got;
+                            final long tt = total;
+                            setVodImportInfo("正在拷入片库文件 " + humanBytes(g)
+                                    + (tt > 0 ? " / " + humanBytes(tt) : "") + "…");
+                        }
+                    }
+                }
+                if (tmp.length() < 1024) throw new java.io.IOException("文件太小，不像片库备份");
+                boolean gz = false;
+                try (java.io.InputStream chk = new java.io.FileInputStream(tmp)) {
+                    int b1 = chk.read();
+                    int b2 = chk.read();
+                    gz = (b1 == 0x1f && b2 == 0x8b);
+                }
+                File dst = fileInRootfs(gz ? "/tmp/agentos-vod-import.sql.gz" : "/tmp/agentos-vod-import.sql");
+                if (dst.exists()) dst.delete();
+                if (!tmp.renameTo(dst)) {
+                    try (java.io.InputStream in = new java.io.FileInputStream(tmp);
+                         java.io.OutputStream os = new java.io.FileOutputStream(dst)) {
+                        byte[] buf = new byte[64 * 1024];
+                        int n;
+                        while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+                    }
+                    tmp.delete();
+                }
+                setVodImportInfo("本地文件已就绪，开始导入全量片库…");
+                ui.post(() -> startVodImportGuest(dst));
+            } catch (Throwable t) {
+                tmp.delete();
+                vodImportBusy = false;
+                setVodImportInfo("片库文件拷入失败：" + t.getMessage());
+                ui.post(() -> toast("片库文件拷入失败：" + t.getMessage()));
+            }
+        }, "vod-copy").start();
+    }
+
     /* ===== 3.4.64 站点一键备份 ===== */
 
     /**
@@ -22549,6 +22809,9 @@ public class MainActivity extends Activity {
             case "baikal": return new String[]{"效率", "◷", "日历与通讯录 CalDAV / CardDAV 同步", "", ""};
             case "shaarli": return new String[]{"效率", "☆", "轻量书签收藏与链接分享", "", ""};
             case "statping": return new String[]{"运维", "◉", "服务状态页与可用性监控", "", ""};
+            case "cloudreve": return new String[]{"文件与网盘", "☁", "可视化个人云盘，上传 / 分享 / WebDAV", "", ""};
+            case "gokapi": return new String[]{"文件与网盘", "◫", "带过期时间的一次性文件分享", "", ""};
+            case "linkstack": return new String[]{"效率", "☍", "个人链接聚合页与轻量主页", "", ""};
             default: {
                 String d = t.note == null ? "" : t.note;
                 int cut = d.indexOf('：');
@@ -28355,6 +28618,11 @@ public class MainActivity extends Activity {
         if (req == REQ_IMPORT_FILE) {
             if (res != RESULT_OK || data == null || data.getData() == null) return;
             importFileIntoRootfs(data.getData());
+            return;
+        }
+        if (req == REQ_IMPORT_VOD) {
+            if (res != RESULT_OK || data == null || data.getData() == null) return;
+            importVodFromUri(data.getData());
             return;
         }
         if (req == REQ_SUB_FILE) {

@@ -152,6 +152,9 @@ final class Templates {
                 case "baikal": return 4;
                 case "shaarli": return 8;
                 case "statping": return 13;
+                case "cloudreve": return 39;
+                case "gokapi": return 16;
+                case "linkstack": return 24;
                 default: return 0;
             }
         }
@@ -1027,6 +1030,8 @@ final class Templates {
             case "dufs":
             case "picoshare":
             case "sftpgo":
+            case "cloudreve":
+            case "gokapi":
                 return "文件同步";
             case "maccms":
             case "aria2":
@@ -1058,6 +1063,7 @@ final class Templates {
             case "homebox":
             case "baikal":
             case "shaarli":
+            case "linkstack":
                 return "备忘提醒";
             case "restic":
             case "gatus":
@@ -1096,6 +1102,9 @@ final class Templates {
             case "baikal":
             case "shaarli":
             case "statping":
+            case "cloudreve":
+            case "gokapi":
+            case "linkstack":
                 return true;
             default:
                 return false;
@@ -2744,6 +2753,168 @@ final class Templates {
                 "",
                 startCmd("/opt/statping", "./serve.sh", "8116"),
                 "/opt/statping/serve.sh",
+                ""));
+
+        out.add(new Tpl(
+                "cloudreve",
+                "Cloudreve 云盘",
+                "8117",
+                "/opt/cloudreve",
+                "可视化个人云盘：上传 / 文件夹 / 分享链接与 WebDAV，单二进制 + SQLite，自动生成 admin 随机强密码",
+                proxyFirst("https://github.com/cloudreve/Cloudreve/releases/download/4.20.0/cloudreve_4.20.0_linux_arm64.tar.gz"),
+                "/opt/cloudreve/cloudreve.tar.gz",
+                "mkdir -p /opt/cloudreve && cd /opt/cloudreve"
+                        + " && tar xzf cloudreve.tar.gz"
+                        + " && chmod +x cloudreve"
+                        + " && test -x cloudreve"
+                        + " && mkdir -p data"
+                        + " && if [ -s data/cloudreve.db ] && ! python3 -c 'import sqlite3,sys; c=sqlite3.connect(\"/opt/cloudreve/data/cloudreve.db\"); n=c.execute(\"select count(*) from users where email=? and group_users=1\",(\"admin@cloudreve.org\",)).fetchone()[0]; c.close(); sys.exit(0 if n>=1 else 1)' >/dev/null 2>&1; then rm -f data/cloudreve.db data/cloudreve.db-shm data/cloudreve.db-wal; fi"
+                        + " && if [ ! -s data/cloudreve.db ]; then rm -f .admin-pwd init.log .init.pid; fi"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd"
+                        + " && if [ ! -s data/cloudreve.db ]; then"
+                        + " (export CR_CONF_System__Listen=:8117 CR_CONF_Database__DBFile=/opt/cloudreve/data/cloudreve.db; ./cloudreve -w -c /opt/cloudreve/data/conf.ini > init.log 2>&1 & echo $! > .init.pid);"
+                        + " CP=$(cat .init.pid); ok=0; i=0; while [ $i -lt 30 ]; do if python3 -c 'import urllib.request; urllib.request.urlopen(\"http://127.0.0.1:8117/\", timeout=1)' >/dev/null 2>&1; then ok=1; break; fi; i=$((i+1)); sleep 1; done;"
+                        + " [ \"$ok\" = 1 ] || { cat init.log; kill \"$CP\" 2>/dev/null; rm -f .init.pid; exit 1; };"
+                        + " python3 -c 'import json,urllib.request,sys; p=open(\"/opt/cloudreve/.admin-pwd\").read().strip(); d=json.dumps({\"email\":\"admin@cloudreve.org\",\"password\":p,\"language\":\"zh-CN\"}).encode(); r=urllib.request.urlopen(urllib.request.Request(\"http://127.0.0.1:8117/api/v4/user\",data=d,headers={\"Content-Type\":\"application/json\"}),timeout=10); j=json.loads(r.read().decode()); print(j); sys.exit(0 if j.get(\"code\")==0 else 1)' || { echo REGISTER_FAIL; kill \"$CP\" 2>/dev/null; rm -f .init.pid; exit 1; };"
+                        + " kill \"$CP\" 2>/dev/null || true; sleep 2; kill -9 \"$CP\" 2>/dev/null || true; rm -f .init.pid;"
+                        + " python3 -c 'import sqlite3; c=sqlite3.connect(\"/opt/cloudreve/data/cloudreve.db\"); n=c.execute(\"update users set group_users=1 where email=?\",(\"admin@cloudreve.org\",)).rowcount; c.commit(); print(\"ADMIN_ROWS\", n); c.close(); raise SystemExit(0 if n==1 else 1)' || { echo ADMIN_FAIL; exit 1; };"
+                        + " fi"
+                        + " && if [ -f data/conf.ini ]; then sed -i 's/^Listen *= *:5212.*/Listen = :8117/' data/conf.ini; fi"
+                        + " && printf '%s\\n'"
+                        + " '#!/bin/sh'"
+                        + " 'export PATH=" + SVC_PATH + "'"
+                        + " 'cd /opt/cloudreve'"
+                        + " 'export CR_CONF_System__Listen=:8117'"
+                        + " 'export CR_CONF_Database__DBFile=/opt/cloudreve/data/cloudreve.db'"
+                        + " 'exec ./cloudreve -w -c /opt/cloudreve/data/conf.ini'"
+                        + " > serve.sh"
+                        + " && chmod +x serve.sh"
+                        + " && sh -n serve.sh"
+                        + " && test -s data/cloudreve.db"
+                        + " && echo CLOUDREVE-OK",
+                "",
+                startCmd("/opt/cloudreve", "./serve.sh", "8117"),
+                "/opt/cloudreve/data/conf.ini",
+                ""));
+
+        out.add(new Tpl(
+                "gokapi",
+                "Gokapi 文件分享",
+                "8118",
+                "/opt/gokapi",
+                "带过期时间的一次性文件分享：生成下载链接可设次数/密码，管理后台随机强密码",
+                proxyFirst("https://github.com/Forceu/Gokapi/releases/download/v2.2.4/gokapi-2.2.4_linux-arm64.zip"),
+                "/opt/gokapi/gokapi.zip",
+                "mkdir -p /opt/gokapi/config /opt/gokapi/data && cd /opt/gokapi"
+                        + " && unzip -qo gokapi.zip"
+                        + " && chmod +x gokapi"
+                        + " && test -x gokapi"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd"
+                        + " && chmod 0777 /opt/gokapi /opt/gokapi/config /opt/gokapi/data"
+                        + " && if [ ! -s config/config.json ]; then"
+                        + " S1=$(od -An -N15 -tx1 | tr -d ' \\n');"
+                        + " S2=$(od -An -N15 -tx1 | tr -d ' \\n');"
+                        + " printf '{\\n  \"Authentication\": {\\n    \"Method\": 0,\\n    \"SaltAdmin\": \"%s\",\\n    \"SaltFiles\": \"%s\",\\n    \"Username\": \"admin\",\\n    \"HeaderKey\": \"\",\\n    \"OauthProvider\": \"\",\\n    \"OAuthClientId\": \"\",\\n    \"OAuthClientSecret\": \"\",\\n    \"OauthGroupScope\": \"\",\\n    \"OAuthRecheckInterval\": 0,\\n    \"OAuthGroups\": null,\\n    \"OnlyRegisteredUsers\": false\\n  },\\n  \"Port\": \":8118\",\\n  \"ServerUrl\": \"http://__LAN_IP__:8118/\",\\n  \"RedirectUrl\": \"http://__LAN_IP__:8118/admin\",\\n  \"PublicName\": \"AgentOS 文件分享\",\\n  \"DataDir\": \"/opt/gokapi/data\",\\n  \"DatabaseUrl\": \"sqlite:///opt/gokapi/data/gokapi.sqlite\",\\n  \"ConfigVersion\": 22,\\n  \"MaxFileSizeMB\": 10240,\\n  \"MaxMemory\": 50,\\n  \"ChunkSize\": 45,\\n  \"MaxParallelUploads\": 4,\\n  \"Encryption\": {\\n    \"Level\": 0,\\n    \"Cipher\": null,\\n    \"Salt\": \"\",\\n    \"Checksum\": \"\",\\n    \"ChecksumSalt\": \"\"\\n  },\\n  \"UseSsl\": false,\\n  \"PicturesAlwaysLocal\": false,\\n  \"SaveIp\": true,\\n  \"IncludeFilename\": true\\n}\\n' \"$S1\" \"$S2\" > config/config.json;"
+                        + " fi"
+                        + " && P=$(cat .admin-pwd)"
+                        + " && if [ ! -s data/gokapi.sqlite ]; then ./gokapi --deployment-password \"$P\" > init.log 2>&1; fi"
+                        + " && test -s config/config.json"
+                        + " && test -s data/gokapi.sqlite"
+                        + " && mkdir -p fakeproc"
+                        + " && printf 'cpu  1 0 1 1 0 0 0 0 0 0\\ncpu0 1 0 1 1 0 0 0 0 0 0\\n' > fakeproc/stat"
+                        + " && printf '%s\\n'"
+                        + " '#!/bin/sh'"
+                        + " 'export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'"
+                        + " 'export HOST_PROC=/opt/gokapi/fakeproc'"
+                        + " 'cd /opt/gokapi'"
+                        + " 'exec ./gokapi'"
+                        + " > serve.sh"
+                        + " && chmod +x serve.sh"
+                        + " && sh -n serve.sh"
+                        + " && echo GOKAPI-OK",
+                "unzip",
+                startCmd("/opt/gokapi", "./serve.sh", "8118"),
+                "/opt/gokapi/config/config.json",
+                ""));
+
+        out.add(new Tpl(
+                "linkstack",
+                "LinkStack 链接页",
+                "8119",
+                "/opt/linkstack",
+                "个人链接聚合页 / 轻量主页：后台添加社交按钮与自定义主题，Laravel + SQLite，随机强密码",
+                proxyFirst("https://github.com/LinkStackOrg/LinkStack/releases/download/v4.8.8/linkstack.zip"),
+                "/opt/linkstack/linkstack.zip",
+                "mkdir -p /opt/linkstack && cd /opt/linkstack"
+                        + " && unzip -qo linkstack.zip"
+                        + " && cp -a linkstack/. ."
+                        + " && rm -rf linkstack"
+                        + " && rm -f INSTALLING INSTALLERLOCK"
+                        + " && mkdir -p storage/app storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs bootstrap/cache"
+                        + " && touch storage/app/ISINSTALLED"
+                        + " && [ -f config/advanced-config.php ] || cp storage/templates/advanced-config.php config/advanced-config.php"
+                        + " && chmod 0777 /opt/linkstack /opt/linkstack/storage /opt/linkstack/bootstrap/cache /opt/linkstack/database"
+                        + " && chmod -R u+rwX storage bootstrap/cache database"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd"
+                        + " && sed -i 's/^APP_NAME=.*/APP_NAME=\"AgentOS LinkStack\"/' .env"
+                        + " && sed -i 's/^APP_ENV=.*/APP_ENV=production/' .env"
+                        + " && sed -i 's/^APP_DEBUG=.*/APP_DEBUG=false/' .env"
+                        + " && sed -i 's|^APP_URL=.*|APP_URL=http://__LAN_IP__:8119|' .env"
+                        + " && sed -i 's/^MAIL_MAILER=.*/MAIL_MAILER=log/' .env"
+                        + " && sed -i 's/^NOTIFY_EVENTS=.*/NOTIFY_EVENTS=false/' .env"
+                        + " && sed -i 's/^NOTIFY_UPDATES=.*/NOTIFY_UPDATES=false/' .env"
+                        + " && sed -i 's/^ENABLE_THEME_UPDATER=.*/ENABLE_THEME_UPDATER=false/' .env"
+                        + " && if ! grep -q '^APP_KEY=base64:' .env; then php artisan key:generate --force --no-interaction >/dev/null 2>&1; fi"
+                        + " && grep -q '^APP_KEY=base64:' .env"
+                        + " && printf '%s\\n'"
+                        + " '<?php'"
+                        + " 'require __DIR__ . \"/vendor/autoload.php\";'"
+                        + " '$app = require_once __DIR__ . \"/bootstrap/app.php\";'"
+                        + " '$app->make(Illuminate\\Contracts\\Console\\Kernel::class)->bootstrap();'"
+                        + " '$p = trim(file_get_contents(__DIR__ . \"/.admin-pwd\"));'"
+                        + " 'if (!Illuminate\\Support\\Facades\\DB::table(\"users\")->where(\"name\", \"admin\")->exists()) {'"
+                        + " '  Illuminate\\Support\\Facades\\DB::table(\"users\")->insert(['"
+                        + " '    \"id\" => 1,'"
+                        + " '    \"name\" => \"admin\",'"
+                        + " '    \"email\" => \"admin@example.com\",'"
+                        + " '    \"email_verified_at\" => now(),'"
+                        + " '    \"password\" => Illuminate\\Support\\Facades\\Hash::make($p),'"
+                        + " '    \"littlelink_name\" => \"admin\",'"
+                        + " '    \"littlelink_description\" => \"admin page\",'"
+                        + " '    \"role\" => \"admin\",'"
+                        + " '    \"block\" => \"no\",'"
+                        + " '    \"created_at\" => now(),'"
+                        + " '    \"updated_at\" => now(),'"
+                        + " '  ]);'"
+                        + " '}'"
+                        + " 'echo \"LINKSTACK-ADMIN-OK\\n\";'"
+                        + " > setup.php"
+                        + " && php setup.php"
+                        + " && rm -f setup.php"
+                        + " && printf '%s\\n'"
+                        + " '<?php'"
+                        + " '$uri = urldecode(parse_url($_SERVER[\"REQUEST_URI\"], PHP_URL_PATH));'"
+                        + " 'if ($uri !== \"/\" && is_file(__DIR__ . $uri)) {'"
+                        + " '  $ext = strtolower(pathinfo($uri, PATHINFO_EXTENSION));'"
+                        + " '  if (in_array($ext, [\"css\", \"js\", \"map\", \"png\", \"jpg\", \"jpeg\", \"gif\", \"svg\", \"ico\", \"webp\", \"woff\", \"woff2\", \"ttf\", \"eot\", \"otf\"])) {'"
+                        + " '    return false;'"
+                        + " '  }'"
+                        + " '  http_response_code(404);'"
+                        + " '  return true;'"
+                        + " '}'"
+                        + " 'require_once __DIR__ . \"/index.php\";'"
+                        + " 'return true;'"
+                        + " > router.php"
+                        + " && php -l router.php >/dev/null"
+                        + " && test -s database/database.sqlite"
+                        + " && echo LINKSTACK-OK",
+                "unzip php8.2-cli php8.2-sqlite3 php8.2-xml php8.2-mbstring php8.2-curl php8.2-gd php8.2-intl php8.2-zip php8.2-bcmath",
+                startCmd("/opt/linkstack",
+                        "php -S 0.0.0.0:8119 -t /opt/linkstack /opt/linkstack/router.php", "8119"),
+                "/opt/linkstack/.env",
                 ""));
 
         return out;
