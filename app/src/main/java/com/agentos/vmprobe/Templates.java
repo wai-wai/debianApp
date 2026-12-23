@@ -160,6 +160,9 @@ final class Templates {
                 case "linkace": return 25;
                 case "netdata": return 14;
                 case "glances": return 3;
+                case "microbin": return 7;
+                case "miniserve": return 2;
+                case "rssbridge": return 3;
                 default: return 0;
             }
         }
@@ -1037,6 +1040,8 @@ final class Templates {
             case "sftpgo":
             case "cloudreve":
             case "gokapi":
+            case "microbin":
+            case "miniserve":
                 return "文件同步";
             case "maccms":
             case "aria2":
@@ -1072,6 +1077,7 @@ final class Templates {
             case "silverbullet":
             case "grocy":
             case "linkace":
+            case "rssbridge":
                 return "备忘提醒";
             case "restic":
             case "gatus":
@@ -1119,6 +1125,8 @@ final class Templates {
             case "grocy":
             case "linkace":
             case "netdata":
+            case "microbin":
+            case "rssbridge":
                 return true;
             default:
                 return false;
@@ -3140,6 +3148,112 @@ final class Templates {
                 "python3-pkg-resources python3-defusedxml python3-packaging python3-psutil python3-ujson python3-bottle",
                 startCmd("/opt/glances", "sh start.sh", "61208"),
                 "/opt/glances/start.sh",
+                ""));
+
+        out.add(new Tpl(
+                "microbin",
+                "MicroBin 临时分享",
+                "8123",
+                "/opt/microbin",
+                "临时文本/文件/短链接分享：单二进制 + SQLite，支持二维码、过期时间与阅后即焚，HTTP Basic 随机强密码",
+                proxyFirst("https://github.com/szabodanika/microbin/releases/download/v2.1.0/microbin-v2.1.0-aarch64-unknown-linux-musl.tar.gz"),
+                "/opt/microbin/microbin.tar.gz",
+                "mkdir -p /opt/microbin/data && cd /opt/microbin"
+                        + " && tar xzf microbin.tar.gz"
+                        + " && chmod +x microbin"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd"
+                        + " && printf '%s\\n'"
+                        + " '#!/bin/sh'"
+                        + " 'export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'"
+                        + " 'P=$(cat /opt/microbin/.admin-pwd)'"
+                        + " 'exec /opt/microbin/microbin -p 8123 -b 0.0.0.0 --data-dir /opt/microbin/data --auth-basic-username admin --auth-basic-password \"$P\" --auth-admin-username admin --auth-admin-password \"$P\" --title \"MicroBin 临时分享\" --disable-telemetry --disable-update-checking'"
+                        + " > /opt/microbin/start.sh"
+                        + " && chmod +x /opt/microbin/start.sh"
+                        + " && sh -n /opt/microbin/start.sh"
+                        + " && test -x microbin"
+                        + " && echo MICROBIN-OK",
+                "",
+                startCmd("/opt/microbin", "sh start.sh", "8123"),
+                "/opt/microbin/start.sh",
+                ""));
+
+        out.add(new Tpl(
+                "miniserve",
+                "Miniserve 局域网文件分享",
+                "8124",
+                "/opt/miniserve",
+                "局域网临时文件分享：单二进制，网页上传/下载、二维码、在线打包 ZIP，HTTP Basic 随机强密码",
+                proxyFirst("https://github.com/svenstaro/miniserve/releases/download/v0.35.0/miniserve-0.35.0-aarch64-unknown-linux-musl"),
+                "/opt/miniserve/miniserve",
+                "mkdir -p /opt/miniserve/files && cd /opt/miniserve"
+                        + " && chmod +x miniserve"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd"
+                        + " && printf '%s\\n'"
+                        + " '#!/bin/sh'"
+                        + " 'export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'"
+                        + " 'P=$(cat /opt/miniserve/.admin-pwd)'"
+                        + " 'exec /opt/miniserve/miniserve -p 8124 -a \"admin:$P\" -u -q -z -o rename -t \"Miniserve 局域网文件分享\" /opt/miniserve/files'"
+                        + " > /opt/miniserve/start.sh"
+                        + " && chmod +x /opt/miniserve/start.sh"
+                        + " && sh -n /opt/miniserve/start.sh"
+                        + " && test -x miniserve"
+                        + " && echo MINISERVE-OK",
+                "",
+                startCmd("/opt/miniserve", "sh start.sh", "8124"),
+                "/opt/miniserve/start.sh",
+                ""));
+
+        out.add(new Tpl(
+                "rssbridge",
+                "RSS-Bridge 信息源生成",
+                "8125",
+                "/opt/rssbridge",
+                "把没有 RSS 的网站生成 RSS 源，配合 FreshRSS 订阅；PHP 应用 + 随机 Basic 认证（账号 admin）",
+                proxyFirst("https://github.com/RSS-Bridge/rss-bridge/archive/refs/tags/2026-12-19.zip"),
+                "/opt/rssbridge/rssbridge.zip",
+                "mkdir -p /opt/rssbridge && cd /opt/rssbridge"
+                        + " && unzip -qo rssbridge.zip"
+                        + " && cp -a rss-bridge-2026-12-19/. ."
+                        + " && rm -rf rss-bridge-2026-12-19"
+                        + " && mkdir -p cache caches"
+                        + " && chmod -R 0777 cache caches"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd"
+                        + " && (test -s config.ini.php || cp config.default.ini.php config.ini.php)"
+                        + " && sed -i 's|^timezone = .*|timezone = \"Asia/Shanghai\"|' config.ini.php"
+                        + " && if [ ! -f vendor/autoload.php ]; then"
+                        + " (curl -fsSL https://mirrors.aliyun.com/composer/composer.phar -o composer.phar || curl -fsSL https://getcomposer.org/download/latest-stable/composer.phar -o composer.phar)"
+                        + " && COMPOSER_ALLOW_SUPERUSER=1 php composer.phar config repo.packagist composer https://mirrors.aliyun.com/composer/"
+                        + " && COMPOSER_ALLOW_SUPERUSER=1 php composer.phar install --no-dev --no-interaction --prefer-dist --optimize-autoloader --no-progress"
+                        + " ; fi"
+                        + " && test -f vendor/autoload.php"
+                        + " && rm -f composer.phar"
+                        + " && printf '%s\\n'"
+                        + " '<?php'"
+                        + " '$pwd = trim(@file_get_contents(__DIR__ . \"/.admin-pwd\"));'"
+                        + " '$u = isset($_SERVER[\"PHP_AUTH_USER\"]) ? $_SERVER[\"PHP_AUTH_USER\"] : \"\";'"
+                        + " '$p = isset($_SERVER[\"PHP_AUTH_PW\"]) ? $_SERVER[\"PHP_AUTH_PW\"] : \"\";'"
+                        + " 'if ($u === \"\" && !empty($_SERVER[\"HTTP_AUTHORIZATION\"]) && preg_match(\"/^Basic\\s+(.+)$/i\", $_SERVER[\"HTTP_AUTHORIZATION\"], $m)) {'"
+                        + " '    $d = base64_decode($m[1]);'"
+                        + " '    if (strpos($d, \":\") !== false) { list($u, $p) = explode(\":\", $d, 2); }'"
+                        + " '}'"
+                        + " 'if ($pwd === \"\" || $u !== \"admin\" || !hash_equals($pwd, $p)) {'"
+                        + " '    header(\"WWW-Authenticate: Basic realm=\\\"RSS-Bridge\\\"\");'"
+                        + " '    http_response_code(401);'"
+                        + " '    echo \"Authentication required\";'"
+                        + " '    exit;'"
+                        + " '}'"
+                        + " '$uri = urldecode(parse_url($_SERVER[\"REQUEST_URI\"], PHP_URL_PATH));'"
+                        + " 'if ($uri !== \"/\" && is_file(__DIR__ . $uri)) { return false; }'"
+                        + " 'require __DIR__ . \"/index.php\";'"
+                        + " > router.php"
+                        + " && php -l router.php >/dev/null"
+                        + " && echo RSSBRIDGE-OK",
+                "unzip php8.2-cli php8.2-sqlite3 php8.2-mbstring php8.2-intl php8.2-gd php8.2-zip php8.2-curl php8.2-xml php8.2-bcmath curl",
+                startCmd("/opt/rssbridge", "php -S 0.0.0.0:8125 -t /opt/rssbridge /opt/rssbridge/router.php", "8125"),
+                "/opt/rssbridge/config.ini.php",
                 ""));
 
         return out;

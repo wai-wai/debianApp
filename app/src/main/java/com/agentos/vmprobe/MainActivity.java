@@ -12932,6 +12932,9 @@ public class MainActivity extends Activity {
             case "linkace": return Icons.FILE;
             case "netdata": return Icons.GAUGE;
             case "glances": return Icons.GAUGE;
+            case "microbin": return Icons.FILE;
+            case "miniserve": return Icons.FILE;
+            case "rssbridge": return Icons.PLUG;
             default: return Icons.PLUG;
         }
     }
@@ -20070,6 +20073,9 @@ public class MainActivity extends Activity {
             case "grocy": return "/opt/grocy/.admin-pwd";
             case "linkace": return "/opt/linkace/.admin-pwd";
             case "glances": return "/opt/glances/.admin-pwd";
+            case "microbin": return "/opt/microbin/.admin-pwd";
+            case "miniserve": return "/opt/miniserve/.admin-pwd";
+            case "rssbridge": return "/opt/rssbridge/.admin-pwd";
             default: return "";
         }
     }
@@ -20130,6 +20136,9 @@ public class MainActivity extends Activity {
         if (dir.contains("linkace")) return "linkace";
         if (dir.contains("netdata")) return "netdata";
         if (dir.contains("glances")) return "glances";
+        if (dir.contains("microbin")) return "microbin";
+        if (dir.contains("miniserve")) return "miniserve";
+        if (dir.contains("rssbridge")) return "rssbridge";
         return "";
     }
 
@@ -20175,6 +20184,9 @@ public class MainActivity extends Activity {
             case "linkace": return "LinkAce 书签管理";
             case "netdata": return "Netdata 实时监控";
             case "glances": return "Glances 系统监控";
+            case "microbin": return "MicroBin 临时分享";
+            case "miniserve": return "Miniserve 局域网文件分享";
+            case "rssbridge": return "RSS-Bridge 信息源生成";
             default: return key;
         }
     }
@@ -20856,6 +20868,18 @@ public class MainActivity extends Activity {
             case "glances":
                 title = "Glances 系统监控";
                 note = "网页登录账号密码（HTTP 入口；账号 admin，可查看内存占用等可用指标）";
+                break;
+            case "microbin":
+                title = "MicroBin 临时分享";
+                note = "网页 HTTP Basic 登录账号密码（HTTP 入口；账号 admin，可粘贴文本/上传文件/生成短链接）";
+                break;
+            case "miniserve":
+                title = "Miniserve 局域网文件分享";
+                note = "网页 HTTP Basic 登录账号密码（HTTP 入口；账号 admin，可上传下载与在线打包 ZIP）";
+                break;
+            case "rssbridge":
+                title = "RSS-Bridge 信息源生成";
+                note = "网页 HTTP Basic 认证账号密码（HTTP 入口；账号 admin，给 FreshRSS 订阅时填同一账号密码）";
                 break;
             default: return null;
         }
@@ -23334,6 +23358,9 @@ public class MainActivity extends Activity {
             case "linkace": return new String[]{"效率", "☆", "书签收藏、网页归档与标签分类", "", ""};
             case "netdata": return new String[]{"运维", "◉", "实时系统监控图表，CPU / 内存 / 磁盘 / 网络", "", ""};
             case "glances": return new String[]{"运维", "◈", "轻量实时进程与资源监控面板", "", ""};
+            case "microbin": return new String[]{"文件与网盘", "◇", "临时文本/文件/短链接分享，可设过期与阅后即焚", "", ""};
+            case "miniserve": return new String[]{"文件与网盘", "▤", "局域网临时文件分享，上传下载与在线 ZIP", "", ""};
+            case "rssbridge": return new String[]{"效率", "◈", "把没有 RSS 的网站生成 RSS 源，配合 FreshRSS", "", ""};
             default: {
                 String d = t.note == null ? "" : t.note;
                 int cut = d.indexOf('：');
