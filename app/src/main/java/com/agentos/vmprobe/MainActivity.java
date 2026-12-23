@@ -16601,6 +16601,138 @@ public class MainActivity extends Activity {
         } else if (planted) {
             appendLog("采集脚本已补齐（升级装包会把这个文件弄丢）");
         }
+        /* 3.5.93：分类页 / 全部片库改成分页 + 滚动加载，升级装包不会重跑模板 after，这里补接口和模板 */
+        ensureMaccmsFastList();
+    }
+
+    /**
+     * 3.5.93：影视站大列表分页优化（升级后自愈，不需要重装站点）。
+     *
+     * 原来的分类页 / 全部片库走苹果CMS的 vod/get_list：WHERE vod_status=1 AND (type_id=1 OR type_id_1=1)
+     * ORDER BY vod_time DESC，11 万条 MyISAM 上 OR 吃不到索引、每次还要 COUNT 全表，真机 12 秒才回，
+     * 前端等不及就弹「加载失败」。现在铺三样：
+     *   ① vod-list.php：独立分页接口（顶级分类只查 type_id_1、子分类只查 type_id，按 vod_time 索引取 24 条；
+     *      总数缓存 5 分钟，后续页不再 COUNT）；
+     *   ② 新的 vod/type.html 与 vod/show.html：首屏先出 8 个骨架卡片，每批 24 条，滚到靠近底部自动加载下一批，
+     *      失败保留已加载内容并可点重试；
+     *   ③ 后台给 mac_vod 补 (vod_status,type_id_1,vod_time) 等三个索引（只补缺失的，只跑一次）。
+     * 只改了影视站自己的文件，不动 app 其它功能；失败也只是退回旧页面，不影响站点打开。
+     */
+    private void ensureMaccmsFastList() {
+        File dir = new File(getFilesDir(), "rootfs/opt/maccms10");
+        if (!dir.isDirectory()) return;
+        try {
+            long apiWant = assetSize("tpl/maccms-vod-list.php");
+            File api = new File(dir, "vod-list.php");
+            if (!api.isFile() || api.length() < 1000 || (apiWant > 0 && api.length() != apiWant)) {
+                copyAsset("tpl/maccms-vod-list.php", api);
+                appendLog("片库分页接口已更新（/vod-list.php）");
+            }
+            String tpl = readAssetText("tpl/maccms-vod-list.html");
+            if (tpl != null && tpl.contains("{{TYPE_ID}}") && tpl.contains("{{TITLE}}")) {
+                File tplDir = new File(dir, "template/default/html/vod");
+                if (tplDir.isDirectory()) {
+                    File typeF = new File(tplDir, "type.html");
+                    File showF = new File(tplDir, "show.html");
+                    String typeHtml = tpl.replace("{{TYPE_ID}}", "{$obj.type_id}").replace("{{TITLE}}", "{$obj.type_name}");
+                    String showHtml = tpl.replace("{{TYPE_ID}}", "0").replace("{{TITLE}}", "全部片库");
+                    boolean c1 = writeTextIfChanged(typeF, typeHtml);
+                    boolean c2 = writeTextIfChanged(showF, showHtml);
+                    if (c1 || c2) appendLog("分类页/全部片库已切换为分页滚动加载");
+                    /* 模板缓存清一下，老的 show.html 编译缓存不再生效 */
+                    File temp = new File(dir, "runtime/temp");
+                    File[] ts = temp.listFiles();
+                    if (ts != null) for (File x : ts) {
+                        String nm = x.getName();
+                        if (nm.contains("show") || nm.contains("type")) deleteTreeQuiet(x);
+                    }
+                }
+            }
+            File idxSh = new File(dir, "vod-index.sh");
+            long idxWant = assetSize("tpl/maccms-vod-list-index.sh");
+            if (!idxSh.isFile() || (idxWant > 0 && idxSh.length() != idxWant)) {
+                copyAsset("tpl/maccms-vod-list-index.sh", idxSh);
+                //noinspection ResultOfMethodCallIgnored
+                idxSh.setExecutable(true, false);
+            }
+            final File mark = new File(getFilesDir(), "vod-list-index-v1.ok");
+            if (!mark.isFile()) {
+                new Thread(() -> {
+                    /* 启动头几秒 3 号槽常被界面刷新/自启查询占着，返回「繁忙」；隔几秒重试，最多约 90 秒 */
+                    for (int attempt = 0; attempt < 12 && !mark.isFile(); attempt++) {
+                        try {
+                            if (attempt > 0) Thread.sleep(7000);
+                            String out = null;
+                            /* 3 号槽（界面查询/AutoStart）常被自启占着；依次借用任务槽 0/1，谁空用谁 */
+                            int[] slots = new int[]{3, 0, 1};
+                            for (int sl : slots) {
+                                String r = guestRunSlot("sh /opt/maccms10/vod-index.sh 2>&1", sl);
+                                if (r != null && r.contains("VOD-INDEX-OK")) { out = r; break; }
+                                if (r == null || !r.contains("繁忙")) { out = r; break; }
+                                out = r;
+                            }
+                            if (out != null && out.contains("VOD-INDEX-OK")) {
+                                java.io.FileOutputStream fo = new java.io.FileOutputStream(mark);
+                                try { fo.write("ok".getBytes("UTF-8")); } finally { fo.close(); }
+                                appendLog("片库分页索引已就绪（分类/全部片库走索引）");
+                                break;
+                            }
+                            if (out == null || !out.contains("繁忙")) {
+                                appendLog("片库分页索引暂未补齐（稍后自动重试）：" + tail(String.valueOf(out), 2));
+                                if (attempt >= 2) break;
+                            }
+                        } catch (Throwable e) {
+                            appendLog("片库分页索引补丁失败（不影响打开）：" + e);
+                            break;
+                        }
+                    }
+                }, "vod-index").start();
+            }
+        } catch (Throwable e) {
+            appendLog("片库分页补丁没铺上（不影响站点）：" + e);
+        }
+    }
+
+    /** 指定槽执行一条 guest 命令（启动补索引时 3 号槽可能被自启占着，借空闲任务槽） */
+    private String guestRunSlot(String cmd, int slot) {
+        File out = new File(getCacheDir(), "vod-slot-" + slot + ".out");
+        //noinspection ResultOfMethodCallIgnored
+        out.delete();
+        try {
+            String ret = MainActivity.nativeExecExternal(getFilesDir().getAbsolutePath(), cmd, out.getAbsolutePath(), slot);
+            if (ret != null && ret.contains("繁忙")) return ret;
+            String fileOut = readTextFile(out);
+            return fileOut.isEmpty() && ret != null ? ret : fileOut;
+        } catch (Throwable e) {
+            return "执行失败：" + e;
+        }
+    }
+
+    private boolean writeTextIfChanged(File f, String content) throws java.io.IOException {
+        if (f.isFile()) {
+            String old = readTextFile(f);
+            if (content.equals(old)) return false;
+        }
+        java.io.FileOutputStream fo = new java.io.FileOutputStream(f);
+        try {
+            fo.write(content.getBytes("UTF-8"));
+        } finally {
+            fo.close();
+        }
+        return true;
+    }
+
+    private static void deleteTreeQuiet(File f) {
+        if (f == null) return;
+        try {
+            if (f.isDirectory()) {
+                File[] cs = f.listFiles();
+                if (cs != null) for (File c : cs) deleteTreeQuiet(c);
+            }
+            //noinspection ResultOfMethodCallIgnored
+            f.delete();
+        } catch (Throwable ignored) {
+        }
     }
 
     /** assets 里某个文件的字节数（拿不到就给 -1，调用方按「不比较」处理） */
@@ -17106,6 +17238,7 @@ public class MainActivity extends Activity {
                     if ("maccms".equals(t.key)) {
                         plantMaccmsScript();
                         ensureDailyCollect();
+                        ensureMaccmsFastList();
                     }
                     /* 3.5.24：mihomo 装完把已配置的订阅写进配置（没有订阅就保持模板空配置，等用户在详情页添加） */
                     if ("mihomo".equals(t.key)) {
