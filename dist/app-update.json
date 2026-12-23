@@ -1,7 +1,7 @@
 {
-  "versionName": "3.5.96",
-  "versionCode": 388,
-  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.96",
-  "notes": "## 3.5.96 · 应用内更新支持断点续传\n\n- 应用内更新改为断点续传：下载中断、切后台、息屏黑屏或重新打开 App 后，已完成的分卷会保留，再次点「继续更新」从断点接着下，不再从 0 重新下载整包。\n- Gitee 附件不支持 HTTP Range，改用 16 MB 小分卷（apk.part0 ~ apk.part11，共 12 卷），中断时最多重下当前 16 MB 小分卷；若下载源支持 Range 则直接从半截文件续传。\n- 更新弹层会显示「检测到上次已下载 xx MB」，按钮自动变为「继续更新」；已合并并校验好的安装包再次点击直接打开安装器；下载失败弹层保留进度并提供重试。\n- 下载期间持有唤醒锁，避免息屏/黑屏把下载拖断；暂停/取消也保留进度；续传目录按版本隔离，成功后自动清理已用分卷。\n- APK 分 12 卷（apk.part0 ~ apk.part11，合并即可），sha256 见 apk-manifest.json。versionCode 388。",
-  "publishedAt": "2026-12-23 16:38:00"
+  "versionName": "3.5.97",
+  "versionCode": 389,
+  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.97",
+  "notes": "## 3.5.97 · 服务商店新增 SilverBullet 笔记与 Grocy 家庭管家\n\n- 服务商店扩展到 45 个模板 / 6 类，新增「SilverBullet 笔记」（:8120）与「Grocy 家庭管家」（:8121），均归入「备忘提醒」并标记推荐。\n- SilverBullet 笔记：Markdown 笔记与轻量知识库，固定经典单空间版 2.11.1，直接支持 SB_USER 单用户登录，账号 admin + 随机强密码，数据目录 /opt/silverbullet。\n- Grocy 家庭管家：家庭库存、购物清单、家务与保质期提醒，固定 v4.5.0 兼容 rootfs PHP 8.2，PHP + SQLite 免独立数据库，首次迁移自动改用随机强密码，数据目录 /opt/grocy。\n- 真机验证：V1986A 安装 3.5.97 / 389 成功，两个模板一一安装运行，登录接口 200 且错误密码被拒绝。\n- APK 分 12 卷（apk.part0 ~ apk.part11，合并即可），sha256 见 apk-manifest.json。versionCode 389。",
+  "publishedAt": "2026-12-23 19:02:54"
 }

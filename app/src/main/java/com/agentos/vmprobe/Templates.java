@@ -155,6 +155,8 @@ final class Templates {
                 case "cloudreve": return 39;
                 case "gokapi": return 16;
                 case "linkstack": return 24;
+                case "silverbullet": return 15;
+                case "grocy": return 30;
                 default: return 0;
             }
         }
@@ -1064,6 +1066,8 @@ final class Templates {
             case "baikal":
             case "shaarli":
             case "linkstack":
+            case "silverbullet":
+            case "grocy":
                 return "备忘提醒";
             case "restic":
             case "gatus":
@@ -1105,6 +1109,8 @@ final class Templates {
             case "cloudreve":
             case "gokapi":
             case "linkstack":
+            case "silverbullet":
+            case "grocy":
                 return true;
             default:
                 return false;
@@ -2915,6 +2921,73 @@ final class Templates {
                 startCmd("/opt/linkstack",
                         "php -S 0.0.0.0:8119 -t /opt/linkstack /opt/linkstack/router.php", "8119"),
                 "/opt/linkstack/.env",
+                ""));
+
+        out.add(new Tpl(
+                "silverbullet",
+                "SilverBullet 笔记",
+                "8120",
+                "/opt/silverbullet",
+                "Markdown 笔记与轻量知识库：目录即文件、页面互链、离线可编辑，单二进制运行，随机强密码",
+                proxyFirst("https://github.com/silverbulletmd/silverbullet/releases/download/2.11.1/silverbullet-server-linux-aarch64.zip"),
+                "/opt/silverbullet/sb.zip",
+                "mkdir -p /opt/silverbullet && cd /opt/silverbullet"
+                        + " && unzip -qo sb.zip"
+                        + " && rm -f sb.zip"
+                        + " && chmod +x silverbullet"
+                        + " && test -x silverbullet"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd"
+                        + " && if [ ! -s index.md ]; then printf '# Home\\n\\n欢迎使用 SilverBullet 笔记。\\n' > index.md; fi"
+                        + " && printf '%s\\n'"
+                        + " '#!/bin/sh'"
+                        + " 'export SB_HOSTNAME=0.0.0.0'"
+                        + " 'export SB_PORT=8120'"
+                        + " 'export SB_FOLDER=/opt/silverbullet'"
+                        + " 'export SB_USER=\"admin:$(cat /opt/silverbullet/.admin-pwd)\"'"
+                        + " 'exec ./silverbullet'"
+                        + " > start.sh"
+                        + " && chmod +x start.sh"
+                        + " && sh -n start.sh"
+                        + " && echo SILVERBULLET-OK",
+                "unzip",
+                startCmd("/opt/silverbullet", "sh start.sh", "8120"),
+                "/opt/silverbullet/index.md",
+                ""));
+
+        out.add(new Tpl(
+                "grocy",
+                "Grocy 家庭管家",
+                "8121",
+                "/opt/grocy",
+                "家庭库存、购物清单、家务与保质期提醒：PHP + SQLite 免数据库，随机强密码",
+                proxyFirst("https://github.com/grocy/grocy/releases/download/v4.5.0/grocy_4.5.0.zip"),
+                "/opt/grocy/grocy.zip",
+                "mkdir -p /opt/grocy/data && cd /opt/grocy"
+                        + " && unzip -qo grocy.zip"
+                        + " && rm -f grocy.zip"
+                        + " && [ -f data/config.php ] || cp -f config-dist.php data/config.php"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd"
+                        + " && sed -i \"s#password_hash('admin', PASSWORD_DEFAULT)#password_hash(trim(file_get_contents('/opt/grocy/.admin-pwd')), PASSWORD_DEFAULT)#\" migrations/0027.php"
+                        + " && grep -q 'file_get_contents.*admin-pwd' migrations/0027.php"
+                        + " && chmod -R 0777 data"
+                        + " && printf '%s\\n'"
+                        + " '<?php'"
+                        + " '$uri = parse_url($_SERVER[\"REQUEST_URI\"], PHP_URL_PATH);'"
+                        + " '$file = __DIR__ . \"/public\" . $uri;'"
+                        + " 'if ($uri !== \"/\" && is_file($file)) {'"
+                        + " '  return false;'"
+                        + " '}'"
+                        + " 'require __DIR__ . \"/public/index.php\";'"
+                        + " > router.php"
+                        + " && php -l router.php >/dev/null"
+                        + " && php -l migrations/0027.php >/dev/null"
+                        + " && echo GROCY-OK",
+                "unzip php8.2-cli php8.2-sqlite3 php8.2-mbstring php8.2-intl php8.2-gd php8.2-zip php8.2-curl php8.2-xml",
+                startCmd("/opt/grocy",
+                        "php -S 0.0.0.0:8121 -t /opt/grocy/public /opt/grocy/router.php", "8121"),
+                "/opt/grocy/data/config.php",
                 ""));
 
         return out;

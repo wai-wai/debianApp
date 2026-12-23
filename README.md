@@ -22,6 +22,7 @@
 | P207 片库 UI 导入与服务商店新增 Cloudreve / Gokapi / LinkStack（`3.5.91`） | ✅ 完成 | 苹果CMS 服务详情新增「片库恢复」卡片：支持在线一键下载并导入全量清洗版片库（113,933 部，已剔除伦理片，保留后台随机密码）与本地 `.sql / .sql.gz` 导入；服务商店扩展到 43 个模板 / 6 类：新增 Cloudreve 云盘（:8117，v4，SQLite，`admin@cloudreve.org` 随机强密码）、Gokapi 文件分享（:8118，v2.2.4，修复 Android 10 `/proc/stat` 权限拒绝导致 CPU 采样 panic）、LinkStack 链接页（:8119，v4.8.8，PHP 8.2 + Laravel + SQLite，`router.php` 拦截 `.env`）；五号机 `2020ba9a` 安装 clean 3.5.91 / 383 并验证在线全量片库导入 `vod_count 113933 / eth_left 0`、3 个新模板入口 / 登录 / 安全校验与 clean 重装后运行，商店显示 `43 个模板 · 6 类 · 已装 39 · 在跑 37`。**已完成** |
 | P208 片库自动扫描 Download 与导入修复（`3.5.92`） | ✅ 完成 | 苹果CMS 片库导入修复与体验改进：服务详情 `vodImportCard()` 新增自动扫描 `手机存储/Download`（含子目录，最多 5 层 / 4000 项 / 最多列出最新 30 个 `.sql` / `.sql.gz`）并显示文件列表，点文件名确认即导入；自动申请 `READ_EXTERNAL_STORAGE`（Manifest 已声明），拒绝授权有提示，点「重新扫描 Download」可重试；本地导入脚本先探测/备份 `mac_admin`，异常时 `REPAIR TABLE` 后重试，仍失败则导入后按 `/opt/maccms10/.admin-pwd` + `/opt/set-admin-pwd.sh` 恢复后台账号；本地文件读取支持 `file://` 与 content URI，`OpenableColumns.SIZE` 异常容错；五号机 `2020ba9a` clean 3.5.92 / 384 真机验证 Download 自动发现 `maccms10-clean.sql.gz`、点击导入成功 `vod_count 113933 / eth_left 0 / VOD-IMPORT-OK`、站点 200 且后台密码保持不变。**已完成** |
 | P212 应用内更新断点续传与小分卷下载（`3.5.96`） | ✅ 完成 | 应用内更新支持黑屏/杀进程/重开 App 后断点续传：Gitee 附件不支持 HTTP Range，APK 改为 16 MB 小分卷（part0~part11 共 12 卷），已完成分卷保留跳过、最多重下当前 16 MB，支持 Range 时对半截分卷续传；下载目录按版本隔离 `files/update/<tag>/`，下载弹层顶部加粗显示「检测到上次已下载 xx MB」，按钮自动变为「继续更新」/「立即安装」，暂停/失败保留进度并持有唤醒锁防息屏；修复续传子目录安装 URI，安装器正常拉起；V1986A 真机实测 part0 完整 + part1 半截强杀重开续传（part0 mtime 未变）、67 秒合并校验并升级到 3.5.96 / 388 成功；五号机离线待回归。**已完成** |
+| P213 服务商店新增 SilverBullet 笔记与 Grocy 家庭管家（`3.5.97`） | ✅ 完成 | 服务商店扩展到 45 个模板 / 6 类：新增 SilverBullet 笔记（`:8120`，Markdown 笔记与轻量知识库，固定使用经典单空间版 `2.11.1` 直接支持 `SB_USER` 与随机强密码登录；`3.0.1` 首次启动强制要求迁移向导和日志 setup code，无法一键即用，已回退版本）与 Grocy 家庭管家（`:8121`，家庭库存/购物清单/家务管理，固定 `v4.5.0` 兼容 rootfs PHP 8.2，PHP + SQLite，免 rewrite `router.php`，首次迁移读取 `/opt/grocy/.admin-pwd` 随机强密码）；V1986A 真机实测两个模板安装并运行、SilverBullet `/.auth` 登录成功/错误密码拒绝、Grocy `/login` 登录进入 `Stock overview`；五号机离线待回归。**已完成** |
 | P211 搜索页历史、热门词与空态引导（`3.5.95`） | ✅ 完成 | 搜索页升级 `AGENTOS-VOD-SEARCH v2`：无查询时显示「热门搜索」卡片（2025 / 2024 / 电影 / 电视剧 / 短剧 / 纪录片 / 喜剧 / 爱情 / 动画 / 冒险 / 犯罪 / 科幻，均已验证有结果，点一下直接搜）与「最近搜索」卡片（`localStorage` 最多 10 条、最近优先去重、可清空、无历史时隐藏并去掉多余分隔线）；短词 `a` 提示「请至少输入 2 个字或字符」，无结果 `zzzz` 显示「未找到」与热门引导，并修复无查询/短词/空结果下误显示「加载更多」或「没有更多了」；V1986A 真机验证热门卡片、点击「2024」结果 24 部、最近搜索显示与清空、短词与空结果引导，接口 0.117 秒；五号机离线待回归。**已完成** |
 | P210 站内搜索倒排索引与滚动分页加载（`3.5.94`） | ✅ 完成 | 修复影视站站内搜索在 11 万条片库上卡顿/25 秒超时：旧苹果CMS搜索接口对 `vod_name/vod_en/vod_actor/vod_director` 做 `LIKE` 全表扫描。新增独立倒排索引表与接口 `/vod-search-index.php`、`/vod-search.php`：中文 2-gram、英文数字整词，`mac_vod` 三个触发器自动入队增量更新，按 `vod_time` 倒序每批 24 条分页；搜索页 `maccms-vod-search.html` 骨架首屏 + 下滑自动加载 + 索引构建中显示进度并自动重试；V1986A（118,817 部）升级 3.5.94 / 386 验证「2024」首屏 24 部、上滑 48 部，「蜘蛛侠」24 部，接口 0.03~0.27 秒，倒排 2,292,748 条；五号机离线待回归。**已完成** |
 | P209 分类页与全部片库分页滚动加载（`3.5.93`） | ✅ 完成 | 修复影视站分类页/「全部片库」点击加载错误与卡顿：旧页面走苹果CMS列表接口，11 万条片库上 `OR` 吃不到索引且每页 COUNT 全表，真机单次约 11 秒导致超时。新增轻量分页接口 `/vod-list.php`（顶级分类查 `type_id_1`、子分类查 `type_id`，按 `vod_time` 倒序每批 24 条，只返回封面卡片字段，总数缓存 5 分钟）；新增自包含模板 `maccms-vod-list.html`，分类页与全部片库首屏骨架卡片、下滑靠近底部自动加载下一批、显示「已加载 N / 共 M 部」、失败保留已加载内容并可重试；后台 `ensureMaccmsFastList()` 自愈写入接口/模板并补 `mac_vod` 三个索引（槽位繁忙自动重试）；V1986A（Android 12，118,817 条片库）升级验证接口 0.04~0.33 秒、全部片库 24→48 条滚动加载、电影分类 39,292 部、卡片可进详情；五号机当前离线待回归。**已完成** |
@@ -7950,6 +7951,21 @@ rootfs.tar.gz 148MB 超 Gitee 单附件 100MB 上限，改「分卷 + manifest�
 ![3.5.82 视频页时间跳转：输入 2 点击跳转后跳到 0:02，显示「已跳转到 0:02」，画面显示 English Subtitle 3.5.82](artifacts/3.5.82/seek-jump-video.png)
 
 ![3.5.82 播放器快捷键面板：有字幕视频共 18 项，新增 PgUp / PgDn 快进 / 快退 30 秒](artifacts/3.5.82/seek-keys-panel.png)
+
+#### 3.5.97 服务商店新增 SilverBullet 笔记与 Grocy 家庭管家
+
+1. **3.5.97-A 模板与安全映射**：`Templates.java` 新增 `silverbullet`（:8120）与 `grocy`（:8121）两个模板，均归入「备忘提醒」分类并标记推荐；`MainActivity.java` 补齐商店图标、凭据标记、目录/服务名识别、登录说明卡与门户元数据。SilverBullet 使用经典单空间版 `2.11.1`（`silverbullet-server-linux-aarch64.zip`，约 15 MB），`SB_USER=admin:<随机密码>`，数据目录 `/opt/silverbullet`；Grocy 固定 `v4.5.0`（兼容 rootfs PHP 8.2，避免 4.6+ 需要 PHP 8.5），下载约 30 MB，解压后生成 `/opt/grocy/.admin-pwd` 并把首次迁移 `migrations/0027.php` 的默认 `admin/admin` 改成读取随机密码，`router.php` 负责静态文件与前端路由。
+2. **3.5.97-B SilverBullet 版本问题修复**：首次试用 `3.0.1` 时发现 3.x 起强制多空间迁移，访问首页会 401 并跳到 `/.setup/migrate/`，需要服务器日志中的一次性 setup code 才能完成迁移，不适合一键模板；改回仍原生支持 `SB_USER` 的 `2.11.1` 后，首页正常加载、`/.auth` 登录页可用，提交 `admin` + 随机密码返回 `{"status":"ok"}`，错误密码返回 `Invalid username and/or password`，未登录访问受保护资源 401 并跳转 `/.auth`。
+3. **3.5.97-C Grocy 安装与登录**：PHP 8.2 依赖 `php8.2-cli / sqlite3 / mbstring / intl / gd / zip / curl / xml` 安装后启动内置服务器 `php -S 0.0.0.0:8121`；`/` 依次 302 到 `/stockoverview` 与 `/login`，登录页标题 `Login | Grocy`；提交 `admin` + `/opt/grocy/.admin-pwd` 返回 200，进入标题 `Stock overview | Grocy` 的后台首页。
+4. **3.5.97-D 真机验证与发版**：版本升至 `versionCode 389` / `3.5.97`，构建 APK 191,994,709 B（sha256 `d61d98859b9095ad728e9689bdb37de39d73042620221af3de2c970d7646d15f`）。V1986A（`KBUSQGGE998HH6R4`，vivo V1986A Android 12）升级安装 3.5.97 / 389 成功（lastUpdateTime `2026-12-23 18:56:45`），商店显示 `45 个模板 · 6 类`；真机逐项安装并确认 SilverBullet（:8120，PID 9543，47.1 MB / 5 个文件）与 Grocy（:8121，33.8 MB 内存，95.9 MB / 9336 个文件）均运行中，详情页展示随机账号密码，两个登录接口均返回 200 并验证错误密码拒绝。Gitee Release `v3.5.97` 上传 `apk-manifest.json` 与 `apk.part0` ~ `apk.part11` 共 12 个分卷（合计 13 个附件），保留 v3.5.96 与 v3.5.97 两版；`dist/app-update.json` 更新为 3.5.97 / 389；路线图第 67 项标记已完成。五号机 `2020ba9a` 离线待回归，其他在线手机晚上统一回归。
+
+**版本**：`versionCode 389` / `3.5.97`，APK 191,994,709 B（sha256 `d61d98859b9095ad728e9689bdb37de39d73042620221af3de2c970d7646d15f`，V1986A 已装构建包 + 分卷上传的同一份；五号机离线待回归，其他在线手机晚上统一回归）。
+
+![3.5.97 SilverBullet 笔记详情：端口 8120 运行中，目录 /opt/silverbullet，随机账号密码](artifacts/3.5.97/silverbullet-detail.png)
+
+![3.5.97 Grocy 家庭管家详情：端口 8121 运行中，目录 /opt/grocy，随机账号密码](artifacts/3.5.97/grocy-detail.png)
+
+![3.5.97 升级完成启动后的概览页显示 arm64 用户态 v3.5.97](artifacts/3.5.97/home-3597.png)
 
 #### 3.5.96 应用内更新断点续传与小分卷下载
 

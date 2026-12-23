@@ -12927,6 +12927,8 @@ public class MainActivity extends Activity {
             case "cloudreve": return Icons.SAVE;
             case "gokapi": return Icons.SAVE;
             case "linkstack": return Icons.GLOBE;
+            case "silverbullet": return Icons.FILE;
+            case "grocy": return Icons.BOX;
             default: return Icons.PLUG;
         }
     }
@@ -20061,6 +20063,8 @@ public class MainActivity extends Activity {
             case "cloudreve": return "/opt/cloudreve/.admin-pwd";
             case "gokapi": return "/opt/gokapi/.admin-pwd";
             case "linkstack": return "/opt/linkstack/.admin-pwd";
+            case "silverbullet": return "/opt/silverbullet/.admin-pwd";
+            case "grocy": return "/opt/grocy/.admin-pwd";
             default: return "";
         }
     }
@@ -20114,6 +20118,8 @@ public class MainActivity extends Activity {
         if (dir.contains("cloudreve")) return "cloudreve";
         if (dir.contains("gokapi")) return "gokapi";
         if (dir.contains("linkstack")) return "linkstack";
+        if (dir.contains("silverbullet")) return "silverbullet";
+        if (dir.contains("grocy")) return "grocy";
         return "";
     }
 
@@ -20154,6 +20160,8 @@ public class MainActivity extends Activity {
             case "cloudreve": return "Cloudreve 云盘";
             case "gokapi": return "Gokapi 文件分享";
             case "linkstack": return "LinkStack 链接页";
+            case "silverbullet": return "SilverBullet 笔记";
+            case "grocy": return "Grocy 家庭管家";
             default: return key;
         }
     }
@@ -20818,6 +20826,14 @@ public class MainActivity extends Activity {
                 title = "LinkStack 链接页";
                 note = "网页管理后台登录邮箱与密码（HTTP 入口；登录邮箱 admin@example.com）";
                 acct = "邮箱  admin@example.com　密码  ";
+                break;
+            case "silverbullet":
+                title = "SilverBullet 笔记";
+                note = "网页登录账号密码（HTTP 入口；登录后即可创建与同步 Markdown 笔记）";
+                break;
+            case "grocy":
+                title = "Grocy 家庭管家";
+                note = "网页登录账号密码（HTTP 入口；账号 admin，已将默认口令改为随机强密码）";
                 break;
             default: return null;
         }
@@ -23290,6 +23306,8 @@ public class MainActivity extends Activity {
             case "cloudreve": return new String[]{"文件与网盘", "☁", "可视化个人云盘，上传 / 分享 / WebDAV", "", ""};
             case "gokapi": return new String[]{"文件与网盘", "◫", "带过期时间的一次性文件分享", "", ""};
             case "linkstack": return new String[]{"效率", "☍", "个人链接聚合页与轻量主页", "", ""};
+            case "silverbullet": return new String[]{"效率", "✎", "Markdown 笔记与轻量知识库", "", ""};
+            case "grocy": return new String[]{"生活", "⌂", "家庭库存、购物清单与家务管理", "", ""};
             default: {
                 String d = t.note == null ? "" : t.note;
                 int cut = d.indexOf('：');
