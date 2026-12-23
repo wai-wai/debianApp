@@ -334,8 +334,12 @@ public class MainActivity extends Activity {
     private static final int REQ_SUB_QR_SCAN = 1010;
     /** 3.5.91：从本地文件导入 maccms 全量片库（.sql / .sql.gz） */
     private static final int REQ_IMPORT_VOD = 1011;
+    private static final int REQ_VOD_SCAN_PERM = 1012;
     private TextView vodImportInfoView;
     private boolean vodImportBusy;
+    private LinearLayout vodScanList;
+    private boolean vodScanRunning;
+    private boolean vodScanAutoRequested;
     private static final String VOD_CLEAN_URL =
             "https://gitee.com/smalleryuan/debian-app/releases/download/lib/maccms10-clean.sql.gz";
     private EditText pendingSubInput;
@@ -21770,37 +21774,231 @@ public class MainActivity extends Activity {
         });
         box.addView(online);
 
+        TextView scanTitle = new TextView(this);
+        scanTitle.setText("自动扫描 Download 里的 SQL 文件 ›");
+        scanTitle.setTextColor(ACCENT);
+        scanTitle.setTextSize(12f);
+        scanTitle.setPadding(0, dp(5), 0, 0);
+        scanTitle.setOnClickListener(v -> requestVodScan());
+        box.addView(scanTitle);
+
+        vodScanList = new LinearLayout(this);
+        vodScanList.setOrientation(LinearLayout.VERTICAL);
+        box.addView(vodScanList);
+
+        TextView rescan = new TextView(this);
+        rescan.setText("重新扫描 Download ›");
+        rescan.setTextColor(ACCENT);
+        rescan.setTextSize(11.5f);
+        rescan.setPadding(0, dp(4), 0, 0);
+        rescan.setOnClickListener(v -> requestVodScan());
+        box.addView(rescan);
+
+        TextView tip = new TextView(this);
+        tip.setText("默认只扫描 手机存储/Download（含子目录）里的 .sql / .sql.gz；点列表文件即可导入，导入前自动修复旧库并保留当前后台账号");
+        tip.setTextColor(DIM);
+        tip.setTextSize(10.5f);
+        tip.setPadding(0, dp(3), 0, 0);
+        box.addView(tip);
+
         TextView local = new TextView(this);
-        local.setText("从本地文件导入（.sql / .sql.gz）›");
-        local.setTextColor(ACCENT);
-        local.setTextSize(12f);
-        local.setPadding(0, dp(5), 0, 0);
+        local.setText("其他目录：用系统文件选择器 ›");
+        local.setTextColor(DIM);
+        local.setTextSize(10.5f);
+        local.setPadding(0, dp(4), 0, 0);
         local.setOnClickListener(v -> {
             if (vodImportBusy) {
                 toast("片库正在导入，等它结束");
                 return;
             }
+            /* 3.5.92：不按 MIME 过滤，所有文件都可选；选完再按扩展名/文件头校验 */
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);
             i.setType("*/*");
-            i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
-                    "application/gzip", "application/x-gzip", "application/sql",
-                    "text/plain", "application/octet-stream"});
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             try {
                 startActivityForResult(i, REQ_IMPORT_VOD);
             } catch (Throwable t) {
-                toast("没有可用的文件选择器: " + t);
+                try {
+                    Intent g = new Intent(Intent.ACTION_GET_CONTENT);
+                    g.addCategory(Intent.CATEGORY_OPENABLE);
+                    g.setType("*/*");
+                    g.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivityForResult(Intent.createChooser(g, "选择片库 SQL 文件"), REQ_IMPORT_VOD);
+                } catch (Throwable t2) {
+                    toast("没有可用的文件选择器: " + t2);
+                }
             }
         });
         box.addView(local);
-
-        TextView tip = new TextView(this);
-        tip.setText("本地文件支持 .sql 和 .sql.gz；清洗包和全库 dump 都能识别，导入时会自动保留当前后台账号");
-        tip.setTextColor(DIM);
-        tip.setTextSize(10.5f);
-        tip.setPadding(0, dp(4), 0, 0);
-        box.addView(tip);
+        ui.post(this::autoScanVodDownload);
         return box;
+    }
+
+    private void autoScanVodDownload() {
+        if (vodScanRunning) return;
+        if (android.os.Build.VERSION.SDK_INT >= 23
+                && checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            if (!vodScanAutoRequested) {
+                vodScanAutoRequested = true;
+                requestPermissions(new String[]{android.Manifest.permission.READ_EXTERNAL_STORAGE}, REQ_VOD_SCAN_PERM);
+            } else {
+                setVodScanMessage("需要允许访问手机存储才能扫描 Download 目录；点「重新扫描 Download」授权");
+            }
+            return;
+        }
+        scanVodDownload();
+    }
+
+    private void requestVodScan() {
+        if (vodImportBusy) {
+            toast("片库正在导入，等它结束");
+            return;
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 23
+                && checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.READ_EXTERNAL_STORAGE}, REQ_VOD_SCAN_PERM);
+            return;
+        }
+        scanVodDownload();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != REQ_VOD_SCAN_PERM) return;
+        if (grantResults.length > 0 && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            scanVodDownload();
+        } else {
+            setVodScanMessage("未授权读取手机存储，无法扫描 Download；请允许存储权限后重试");
+            toast("需要存储权限才能扫描 Download");
+        }
+    }
+
+    private void setVodScanMessage(String s) {
+        if (vodScanList == null) return;
+        vodScanList.removeAllViews();
+        TextView tv = new TextView(this);
+        tv.setText(s);
+        tv.setTextColor(DIM);
+        tv.setTextSize(11f);
+        tv.setPadding(0, dp(4), 0, dp(2));
+        vodScanList.addView(tv);
+    }
+
+    private void scanVodDownload() {
+        if (vodScanRunning) return;
+        vodScanRunning = true;
+        ui.post(() -> {
+            if (vodScanList == null) return;
+            vodScanList.removeAllViews();
+            TextView tv = new TextView(this);
+            tv.setText("正在扫描 Download 目录里的 .sql / .sql.gz…");
+            tv.setTextColor(DIM);
+            tv.setTextSize(11f);
+            tv.setPadding(0, dp(4), 0, dp(2));
+            vodScanList.addView(tv);
+        });
+        new Thread(() -> {
+            File dl = android.os.Environment.getExternalStoragePublicDirectory(
+                    android.os.Environment.DIRECTORY_DOWNLOADS);
+            if (dl == null || !dl.isDirectory()) {
+                dl = new File(android.os.Environment.getExternalStorageDirectory(), "Download");
+            }
+            List<File> out = new ArrayList<>();
+            int[] visited = new int[]{0};
+            scanVodDir(dl, 0, out, visited);
+            out.sort((a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+            int total = out.size();
+            List<File> show = total > 30 ? new ArrayList<>(out.subList(0, 30)) : out;
+            final File dlFinal = dl;
+            ui.post(() -> {
+                vodScanRunning = false;
+                if (vodScanList == null) return;
+                vodScanList.removeAllViews();
+                if (show.isEmpty()) {
+                    setVodScanMessage("Download 目录没有找到 .sql / .sql.gz 文件\n路径：" + dlFinal.getAbsolutePath()
+                            + "\n把 SQL 放到 手机存储/Download 后点「重新扫描 Download」");
+                    return;
+                }
+                TextView h = new TextView(this);
+                h.setText("Download 找到 " + total + " 个数据库文件"
+                        + (total > show.size() ? "（显示最新 " + show.size() + " 个）" : "")
+                        + "，点文件名导入：");
+                h.setTextColor(TEXT);
+                h.setTextSize(11.5f);
+                h.setPadding(0, dp(5), 0, dp(2));
+                vodScanList.addView(h);
+                for (File f : show) {
+                    LinearLayout row = new LinearLayout(this);
+                    row.setOrientation(LinearLayout.VERTICAL);
+                    row.setBackground(round(PANEL, LINE, 8));
+                    row.setPadding(dp(9), dp(6), dp(9), dp(6));
+                    LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    rlp.topMargin = dp(4);
+                    row.setLayoutParams(rlp);
+                    TextView nm = new TextView(this);
+                    nm.setText(f.getName());
+                    nm.setTextColor(ACCENT);
+                    nm.setTextSize(12f);
+                    nm.setTypeface(Typeface.DEFAULT_BOLD);
+                    row.addView(nm);
+                    TextView meta = new TextView(this);
+                    String rel = f.getAbsolutePath();
+                    if (dlFinal != null && rel.startsWith(dlFinal.getAbsolutePath())) {
+                        rel = "Download" + rel.substring(dlFinal.getAbsolutePath().length());
+                    }
+                    meta.setText(humanBytes(f.length()) + " · "
+                            + new SimpleDateFormat("MM-dd HH:mm", Locale.US).format(new Date(f.lastModified()))
+                            + " · " + rel);
+                    meta.setTextColor(DIM);
+                    meta.setTextSize(10.5f);
+                    meta.setPadding(0, dp(2), 0, 0);
+                    row.addView(meta);
+                    row.setOnClickListener(v -> confirmVodFileImport(f));
+                    vodScanList.addView(row);
+                }
+            });
+        }, "vod-scan").start();
+    }
+
+    private void scanVodDir(File dir, int depth, List<File> out, int[] visited) {
+        if (dir == null || depth > 5 || visited[0] > 4000 || out.size() >= 100) return;
+        File[] fs;
+        try {
+            fs = dir.listFiles();
+        } catch (Throwable t) {
+            return;
+        }
+        if (fs == null) return;
+        for (File f : fs) {
+            if (visited[0]++ > 4000) return;
+            String n = f.getName();
+            if (f.isDirectory()) {
+                if (depth >= 5 || n.startsWith(".") || "Android".equalsIgnoreCase(n)) continue;
+                scanVodDir(f, depth + 1, out, visited);
+            } else {
+                String ln = n.toLowerCase(Locale.ROOT);
+                if ((ln.endsWith(".sql") || ln.endsWith(".sql.gz")) && f.length() >= 1024) out.add(f);
+            }
+        }
+    }
+
+    private void confirmVodFileImport(File f) {
+        if (vodImportBusy) {
+            toast("片库正在导入，等它结束");
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("导入片库")
+                .setMessage("将导入：" + f.getName() + "\n" + humanBytes(f.length()) + "\n\n"
+                        + "会替换影片 / 分类数据，当前后台账号和密码会保留；导入约 30–60 秒。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("开始导入", (d, w) -> importVodFromUri(Uri.fromFile(f)))
+                .show();
     }
 
     private void setVodImportInfo(String s) {
@@ -21820,11 +22018,35 @@ public class MainActivity extends Activity {
                 + "if [ \"$SZ\" -lt 1000000 ]; then echo \"SQL 文件太小（$SZ 字节），不像片库备份\"; rm -f \"$RAW\" \"$SRC\"; exit 1; fi\n"
                 + "if ! grep -q 'mac_vod' \"$RAW\"; then echo \"文件里没有 mac_vod，停止导入\"; rm -f \"$RAW\" \"$SRC\"; exit 1; fi\n"
                 + "echo \"片库 SQL 已展开（$SZ 字节），先保存当前后台账号…\"\n"
-                + "$M -e \"DROP DATABASE IF EXISTS maccms10_keep; CREATE DATABASE maccms10_keep; CREATE TABLE maccms10_keep.mac_admin LIKE maccms10.mac_admin; INSERT INTO maccms10_keep.mac_admin SELECT * FROM maccms10.mac_admin;\" || { echo \"保存后台账号失败\"; rm -f \"$RAW\" \"$SRC\"; exit 1; }\n"
+                + "KEEP=0\n"
+                + "if $M -e \"SELECT 1 FROM maccms10.mac_admin LIMIT 1\" >/dev/null 2>&1; then\n"
+                + "  if $M -e \"DROP DATABASE IF EXISTS maccms10_keep; CREATE DATABASE maccms10_keep; CREATE TABLE maccms10_keep.mac_admin LIKE maccms10.mac_admin; INSERT INTO maccms10_keep.mac_admin SELECT * FROM maccms10.mac_admin;\" >/dev/null 2>&1; then KEEP=1; fi\n"
+                + "fi\n"
+                + "if [ \"$KEEP\" -ne 1 ]; then\n"
+                + "  echo \"旧库 mac_admin 表异常，自动修复中…\"\n"
+                + "  $M -e \"REPAIR TABLE maccms10.mac_admin;\" >/dev/null 2>&1 || true\n"
+                + "  if $M -e \"SELECT 1 FROM maccms10.mac_admin LIMIT 1\" >/dev/null 2>&1; then\n"
+                + "    if $M -e \"DROP DATABASE IF EXISTS maccms10_keep; CREATE DATABASE maccms10_keep; CREATE TABLE maccms10_keep.mac_admin LIKE maccms10.mac_admin; INSERT INTO maccms10_keep.mac_admin SELECT * FROM maccms10.mac_admin;\" >/dev/null 2>&1; then KEEP=1; fi\n"
+                + "  fi\n"
+                + "fi\n"
+                + "if [ \"$KEEP\" -eq 1 ]; then echo \"当前后台账号已备份\"; else echo \"旧后台账号表无法读取，导入后用本机密码记录恢复后台账号…\"; $M -e \"DROP DATABASE IF EXISTS maccms10_keep\" >/dev/null 2>&1 || true; fi\n"
                 + "echo \"开始导入 maccms10（跳过旧库）…\"\n"
                 + "$M -e \"DROP DATABASE IF EXISTS maccms10; CREATE DATABASE maccms10 DEFAULT CHARSET utf8mb4\"\n"
-                + "$M maccms10 < \"$RAW\"\n"
-                + "$M -e \"TRUNCATE maccms10.mac_admin; INSERT INTO maccms10.mac_admin SELECT * FROM maccms10_keep.mac_admin; DROP DATABASE maccms10_keep;\"\n"
+                + "if ! $M maccms10 < \"$RAW\"; then echo \"导入 SQL 失败（文件不完整或数据库异常）\"; rm -f \"$RAW\" \"$SRC\"; exit 1; fi\n"
+                + "if [ \"$KEEP\" -eq 1 ]; then\n"
+                + "  if $M -e \"TRUNCATE maccms10.mac_admin; INSERT INTO maccms10.mac_admin SELECT * FROM maccms10_keep.mac_admin; DROP DATABASE maccms10_keep;\" >/dev/null 2>&1; then echo \"后台账号已恢复\"; else echo \"后台账号表恢复失败，尝试用本机密码记录恢复…\"; KEEP=0; fi\n"
+                + "fi\n"
+                + "if [ \"$KEEP\" -ne 1 ]; then\n"
+                + "  ADMPWD=$(cat /opt/maccms10/.admin-pwd 2>/dev/null | tr -d '\\r\\n')\n"
+                + "  if [ -n \"$ADMPWD\" ] && [ -f /opt/set-admin-pwd.sh ]; then\n"
+                + "    RND=$(cat /proc/sys/kernel/random/uuid 2>/dev/null | tr -d '-')\n"
+                + "    $M maccms10 -e \"DELETE FROM mac_admin WHERE admin_id=1; INSERT INTO mac_admin (admin_id,admin_name,admin_pwd,admin_random,admin_status,admin_auth,admin_login_time,admin_login_ip,admin_login_num,admin_last_login_time,admin_last_login_ip) VALUES (1,'admin','','$RND',1,'',0,0,0,0,0);\" >/dev/null 2>&1\n"
+                + "    if sh /opt/set-admin-pwd.sh >/dev/null 2>&1; then echo \"后台账号已按本机记录恢复\"; else echo \"后台账号恢复失败，请进详情页点「换一个」重置密码\"; fi\n"
+                + "  else\n"
+                + "    echo \"后台账号记录缺失，请进详情页点「换一个」重置密码\"\n"
+                + "  fi\n"
+                + "fi\n"
+                + "$M -e \"DROP DATABASE IF EXISTS maccms10_keep\" >/dev/null 2>&1 || true\n"
                 + "rm -rf /opt/maccms10/runtime/cache/* /opt/maccms10/runtime/temp/* 2>/dev/null\n"
                 + "rm -f \"$RAW\" \"$SRC\"\n"
                 + "$M maccms10 -e \"SELECT COUNT(*) AS vod_count FROM mac_vod; SELECT COUNT(*) AS eth_left FROM mac_vod WHERE type_id=21 OR type_id_1=21;\"\n"
@@ -21900,8 +22122,10 @@ public class MainActivity extends Activity {
                 try (android.database.Cursor c = getContentResolver().query(uri,
                         new String[]{android.provider.OpenableColumns.SIZE}, null, null, null)) {
                     if (c != null && c.moveToFirst() && !c.isNull(0)) total = c.getLong(0);
-                }
-                try (java.io.InputStream in = getContentResolver().openInputStream(uri);
+                } catch (Throwable ignored) {}
+                try (java.io.InputStream in = "file".equalsIgnoreCase(uri.getScheme())
+                        ? new java.io.FileInputStream(uri.getPath())
+                        : getContentResolver().openInputStream(uri);
                      java.io.OutputStream os = new java.io.FileOutputStream(tmp)) {
                     if (in == null) throw new java.io.IOException("打不开所选文件");
                     byte[] buf = new byte[64 * 1024];
