@@ -1,7 +1,7 @@
 {
-  "versionName": "3.5.95",
-  "versionCode": 387,
-  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.95",
-  "notes": "## 3.5.95 · 搜索页历史、热门词与空态引导\n\n- 搜索页升级 AGENTOS-VOD-SEARCH v2：无查询时显示「热门搜索」卡片（2025 / 2024 / 电影 / 电视剧 / 短剧 / 纪录片 / 喜剧 / 爱情 / 动画 / 冒险 / 犯罪 / 科幻，点一下直接搜）与「最近搜索」卡片（最多 10 条、最近优先去重、可一键清空）；无历史记录时隐藏最近搜索并去掉多余分隔线。\n- 短关键词（如 a）提示「请至少输入 2 个字或字符」并展示热门词引导；无结果时徽标显示「未找到」，显示「没有找到相关影片」与热门词引导，不再误显示「加载更多」或「没有更多了」。\n- 真机 V1986A（Android 12）升级 3.5.95 / 387 验证：热门卡片、点击「2024」结果加载 24 部、最近搜索显示与清空、短词与空结果引导正常；接口 /vod-search.php?wd=2024&limit=24 HTTP 200 约 0.117 秒。\n- APK 分四卷（apk.part0 + apk.part1 + apk.part2 + apk.part3，合并即可），sha256 见 apk-manifest.json。versionCode 387。",
-  "publishedAt": "2026-12-23 15:36:27"
+  "versionName": "3.5.96",
+  "versionCode": 388,
+  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.96",
+  "notes": "## 3.5.96 · 应用内更新支持断点续传\n\n- 应用内更新改为断点续传：下载中断、切后台、息屏黑屏或重新打开 App 后，已完成的分卷会保留，再次点「继续更新」从断点接着下，不再从 0 重新下载整包。\n- Gitee 附件不支持 HTTP Range，改用 16 MB 小分卷（apk.part0 ~ apk.part11，共 12 卷），中断时最多重下当前 16 MB 小分卷；若下载源支持 Range 则直接从半截文件续传。\n- 更新弹层会显示「检测到上次已下载 xx MB」，按钮自动变为「继续更新」；已合并并校验好的安装包再次点击直接打开安装器；下载失败弹层保留进度并提供重试。\n- 下载期间持有唤醒锁，避免息屏/黑屏把下载拖断；暂停/取消也保留进度；续传目录按版本隔离，成功后自动清理已用分卷。\n- APK 分 12 卷（apk.part0 ~ apk.part11，合并即可），sha256 见 apk-manifest.json。versionCode 388。",
+  "publishedAt": "2026-12-23 16:11:58"
 }
