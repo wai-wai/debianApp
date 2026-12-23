@@ -1,7 +1,7 @@
 {
-  "versionName": "3.5.90",
-  "versionCode": 382,
-  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.90",
-  "notes": "## 3.5.90 · 服务商店新增 Baikal / Shaarli / Statping-NG\n\n- 服务商店新增 3 个模板（共 40 个模板 / 6 类）：Baikal 日历通讯录同步（:8114，v0.13.1，PHP + SQLite，admin 随机强密码）、Shaarli 书签收藏（:8115，v0.17.0，PHP 文件存储，admin 随机强密码）、Statping-NG 状态监控（:8116，v0.93.0，单二进制 + SQLite，admin 随机强密码）。\n- 修复 Shaarli 登录 403（Cookie domain 为 0.0.0.0）与 Statping 重启退回 Setup 模式（目录写权限判断）；修正 Baikal 凭据卡说明为 Web 管理后台账号，DAV 用户需后台新建。\n- 五号机真机逐一验证 3 个模板运行与登录 / 健康检查通过；服务商店显示 40 个模板 · 6 类 · 已装 36 · 在跑 36。\n- APK 分四卷（apk.part0 + apk.part1 + apk.part2 + apk.part3，合并即可），sha256 见 apk-manifest.json。versionCode 382。",
-  "publishedAt": "2026-12-23 09:42:07"
+  "versionName": "3.5.91",
+  "versionCode": 383,
+  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.91",
+  "notes": "## 3.5.91 · 片库 UI 导入与服务商店新增 Cloudreve / Gokapi / LinkStack\n\n- 苹果CMS（:8091）服务详情新增「片库恢复」卡片：一键下载并导入全量清洗版片库（113,933 部，已剔除伦理片，保留当前后台账号密码）；也可从本地 .sql / .sql.gz 导入（自动识别 gzip，保留 mac_admin）。导入脚本校验源文件 / 压缩包与 mac_vod 表，重建 maccms10 库并清运行缓存，输出 vod_count / eth_left / VOD-IMPORT-OK。\n- 服务商店新增 3 个模板（共 43 个模板 / 6 类）：Cloudreve 云盘（:8117，v4，WebDAV + 网页文件管理，SQLite，admin@cloudreve.org 随机强密码）、Gokapi 文件分享（:8118，v2.2.4，带过期 / 次数 / 密码的一次性分享，admin 随机强密码；修复 Android 10 /proc/stat 权限拒绝导致 gopsutil CPU 采样空切片 panic）、LinkStack 链接页（:8119，v4.8.8，PHP 8.2 + Laravel + SQLite，admin@example.com 随机强密码，router.php 拦截 .env）。\n- 五号机真机验证：全量片库 UI 在线导入成功（vod_count 113933、eth_left 0、站点 8091 HTTP 200、后台密码未变）；Cloudreve / Gokapi / LinkStack 逐一安装运行、管理员登录或入口与安全校验通过；clean 重装后商店显示 43 个模板 · 6 类 · 已装 39 · 在跑 37。\n- APK 分四卷（apk.part0 + apk.part1 + apk.part2 + apk.part3，合并即可），sha256 见 apk-manifest.json。versionCode 383。",
+  "publishedAt": "2026-12-23 11:53:32"
 }

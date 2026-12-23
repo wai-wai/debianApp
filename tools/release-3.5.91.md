@@ -1,0 +1,31 @@
+# 3.5.91 发布记录（片库 UI 导入与服务商店新增 Cloudreve / Gokapi / LinkStack）
+
+- 版本：`versionCode 383` / `versionName 3.5.91`
+- 构建：`gradlew.bat clean assembleDebug -I artifacts\_build3591.gradle --offline --console=plain`
+- APK：`build-3591/app/outputs/apk/debug/app-debug.apk`，191,107,654 B，sha256 `c9fad842d60e61de5cfdceca6395ff959b110091c458e7baeed8768736e7f949`
+- 分卷：`artifacts/apk-parts-3.5.91/`（60 MiB/卷，共 4 卷）：`apk-manifest.json` 813 B（sha256 `9377298A410D6570BB7A976659169ACE17745F5B6BC37D6C83F00DD8C23A3C67`）、`apk.part0` 62,914,560 B（`665b7cffa27b01d212a61a90ee5626769fea64a9266011ec94cee7216f407281`）、`apk.part1` 62,914,560 B（`8730374d590d6d15faa9aea9c5ce8db19f3436b9da61e849647a692ed894fe09`）、`apk.part2` 62,914,560 B（`8d59887b4b90568b460dea22842729b9454ba0700d97f7ce59641bf1ae77e3c6`）、`apk.part3` 2,363,974 B（`0b03481bd9e84293988dc3a0f777ee377c49f3bdb2ab8005d5962dc29e7616f6`）
+- 五号机：`2020ba9a`（vivo V1921A Android 10，IP 192.168.0.5），clean 构建后安装最终版 3.5.91 / 383 成功（lastUpdateTime `2026-12-23 11:21:34`）
+- 苹果CMS 片库 UI 导入：
+  - `MainActivity.java` 在服务详情 `adminPwdCard()` 后新增 `vodImportCard()` 卡片，常量 `REQ_IMPORT_VOD=1011`；支持「在线一键下载并导入全量清洗版片库」与「从本地选择 .sql / .sql.gz 文件导入」两个入口；导入时显示忙碌状态与结果信息，并阻止重复点击
+  - 在线地址使用 Gitee `lib` Release 的 `maccms10-clean.sql.gz`（46,607,425 B，MD5 `f85126e92ef62cd7f85c1140418af163`，113,933 部，已剔除伦理 type 21）
+  - guest 脚本 `/opt/agentos-vod-import.sh`：校验源文件 / gzip 完整性 / `mac_vod` 表；保存并恢复当前 `mac_admin` 管理员账号密码；重建 `maccms10` 库；清理 `runtime/{cache,temp}`；输出 `vod_count` / `eth_left` / `VOD-IMPORT-OK`
+  - `onActivityResult` 新增 `REQ_IMPORT_VOD`；本地文件导入经系统文件选择器复制到 guest 临时路径后复用同一导入脚本
+- 新模板（3 个）：
+  - Cloudreve 云盘 `:8117`，`/opt/cloudreve`：v4，WebDAV + 网页文件管理，SQLite；自动生成 `admin@cloudreve.org` 随机强密码并写入详情凭据卡
+  - Gokapi 文件分享 `:8118`，`/opt/gokapi`：v2.2.4，支持过期 / 下载次数 / 密码的一次性分享；修复 Android 10 App uid 无法读取 `/proc/stat`（`Permission denied`）导致 gopsutil `GetCpuUsage()` 空切片 panic：after 脚本写 `/opt/gokapi/fakeproc/stat` 与 `serve.sh`（`HOST_PROC=/opt/gokapi/fakeproc`，`exec ./gokapi`），`MainActivity` 启动命令改为 `./serve.sh`
+  - LinkStack 链接页 `:8119`，`/opt/linkstack`：v4.8.8，PHP 8.2 + Laravel + SQLite，自动生成 `admin@example.com` 随机强密码；`router.php` 拦截 `.env` 等敏感文件
+- 五号机真机验证：
+  - 苹果CMS：在线全量片库导入成功，输出 `vod_count 113933`、`eth_left 0`、`VOD-IMPORT-OK`；站点 `http://192.168.0.5:8091/` HTTP 200 / 98,564 B，后台 `/admin8.php` 302，随机后台密码未被覆盖
+  - Cloudreve：早期验证 HTTP 200、`admin@cloudreve.org` 登录返回 Admin 组；clean 重装后端口 8117 仍 HTTP 200
+  - Gokapi：修复后根路径 HTTP 200 / 79 B；使用设备 `.admin-pwd` 登录后 `/admin` HTTP 200 / 10,980 B，标题 `AgentOS 文件分享 Admin`，页面含 Logout；pid 与资源详情由 App 管理面板显示正常
+  - LinkStack：全新安装成功，HTTP 200 / 34,253 B，标题 `AgentOS LinkStack`，`/.env` 返回 404；运行 pid 11959、内存 47.7 MB、目录 81.0 MB / 9205 个文件
+  - clean 重装后等待约 45 秒，App 服务陆续拉起；服务商店显示 `43 个模板 · 6 类 · 已装 39 · 在跑 37`，8117 / 8118 / 8119 均 HTTP 200
+- 排障与测试范围：
+  - 苹果CMS 在线一键导入已在五号机端到端走通；本地 `.sql / .sql.gz` 文件选择导入 UI 已实现，但未单独在真机走通文件选择器全链路
+  - 3.5.91 仅验证五号机；其他在线手机晚上统一回归
+- 真机截图（详情页为顶部 1080×1095 裁剪，避开凭据卡明文密码；已核对 cloudreve-running 无密码泄露）：`artifacts/3.5.91/store-43.png`、`artifacts/3.5.91/vod-import.png`、`artifacts/3.5.91/cloudreve-running.png`、`artifacts/3.5.91/gokapi-running.png`、`artifacts/3.5.91/linkstack-running.png`
+- Gitee Release：`v3.5.91 片库 UI 导入与服务商店新增 Cloudreve / Gokapi / LinkStack`，ID `1498685`，tag `v3.5.91` 指向 `8a7a981`
+- 新附件：`apk-manifest.json` 4297743（813 B）、`apk.part0` 4297761（62,914,560 B）、`apk.part1` 4297764（62,914,560 B）、`apk.part2` 4297759（62,914,560 B）、`apk.part3` 4297744（2,363,974 B）
+- 配额与清理旧附件：仓库附件总配额 1 GB；上传大分卷时返回「文件大小已超出仓库附件配额：1 GB」，删除 v3.5.89 的 5 个旧附件（manifest 4294209 / part0 4294210 / part1 4294211 / part2 4294213 / part3 4294214）释放约 182.24 MB 后上传成功；v3.5.89 现仅保留 Source code (zip/tar.gz) 自动归档，保留最近两版 v3.5.90 与 v3.5.91 的 APK 附件
+- 匿名下载校验：`https://gitee.com/smalleryuan/debian-app/releases/download/v3.5.91/` 下 5 个附件 HEAD 均 200，Content-Length 与本地分卷一致；匿名下载 `apk-manifest.json` 为 813 B、sha256 `9377298a410d6570bb7a976659169ace17745f5b6bc37d6c83f00dd8c23a3c67`，与本地 manifest 一致（未重新下载 180 MB 分卷复算 sha256）
+- 文档与状态：`README.md` 进度表 P207、`#### 3.5.91` 小节与 5 张截图、`tools/roadmap-remaining.md` 第 61 项、`dist/app-update.json` 更新为 3.5.91 / 383；临时本地 CORS 服务已停止、临时脚本 `artifacts/_upload_serve.py` 已清理
