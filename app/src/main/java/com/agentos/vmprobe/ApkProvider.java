@@ -24,13 +24,24 @@ public class ApkProvider extends ContentProvider {
     }
 
     private File resolve(Uri uri) throws FileNotFoundException {
-        String name = uri == null ? null : uri.getLastPathSegment();
-        if (name == null || name.isEmpty() || name.contains("/") || name.contains("..")) {
-            throw new FileNotFoundException("bad name");
+        java.util.List<String> segs = uri == null ? null : uri.getPathSegments();
+        if (segs == null || segs.isEmpty()) throw new FileNotFoundException("empty");
+        File base = new File(getContext().getFilesDir(), "update");
+        File f = base;
+        for (String seg : segs) {
+            if (seg == null || seg.isEmpty() || seg.contains("/") || seg.contains("\\")
+                    || ".".equals(seg) || "..".equals(seg)) {
+                throw new FileNotFoundException("bad name");
+            }
+            f = new File(f, seg);
         }
-        File dir = new File(getContext().getFilesDir(), "update");
-        File f = new File(dir, name);
-        if (!f.exists()) throw new FileNotFoundException(name);
+        try {
+            String basePath = base.getCanonicalPath() + File.separator;
+            if (!f.getCanonicalPath().startsWith(basePath)) throw new FileNotFoundException("outside");
+        } catch (java.io.IOException e) {
+            throw new FileNotFoundException("bad path");
+        }
+        if (!f.exists() || !f.isFile()) throw new FileNotFoundException(f.getName());
         return f;
     }
 

@@ -26538,22 +26538,27 @@ public class MainActivity extends Activity {
         body.append("你现在是 v" + myName + "（" + myCode + "），最新是 v" + fi.name + "（" + fi.code + "）。");
         body.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD),
                 vs, body.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        body.append("\n\n");
-        body.append(fmtUpdateNotes(note));
         String updTag = updTagOf(fi.url);
         File updReady = updReadyApk(updTag);
         long updSaved = updSavedBytes(updTag);
         String updResumeTip = updReady != null
-                ? "\n\n检测到上次已下载好的更新包，点「立即安装」会校验后直接打开系统安装器。"
+                ? "检测到上次已下载好的更新包，点「立即安装」会校验后直接打开系统安装器。"
                 : (updSaved > 0
-                ? "\n\n检测到上次已下载 " + updMb(updSaved) + " MB，点「继续更新」会跳过已完成的分卷接着下。"
+                ? "检测到上次已下载 " + updMb(updSaved) + " MB，点「继续更新」会跳过已完成的分卷接着下。"
                 : "");
+        if (!updResumeTip.isEmpty()) {
+            int ts = body.length();
+            body.append("\n").append(updResumeTip);
+            body.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD),
+                    ts + 1, body.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        body.append("\n\n");
+        body.append(fmtUpdateNotes(note));
         if (auto) {
             body.append("\n\n点「立即更新」App 会自己从 Gitee 下载新版（约 191 MB，建议连 WiFi），支持断点续传：下载中断、切后台或重新打开 App 后会保留已完成分卷并接着下，校验通过后打开系统安装器；不想现在装就点「稍后」，不想再看到这个版本就点「跳过此版本」（等有更新的版本再提醒）。");
         } else {
             body.append("\n\n点「立即更新」App 会自己从 Gitee 下载新版（约 191 MB，建议连 WiFi），支持断点续传：下载中断、切后台或重新打开 App 后会保留已完成分卷并接着下，校验通过后打开系统安装器；不想现在装就点「稍后」，也可以复制下载页链接去手动下载。");
         }
-        body.append(updResumeTip);
         AlertDialog.Builder b = new AlertDialog.Builder(this)
                 .setTitle("发现新版本 " + fi.name)
                 .setMessage(body)
@@ -26834,8 +26839,15 @@ public class MainActivity extends Activity {
 
     private void updLaunchInstaller(File apk, String verName, String pageUrl) {
         try {
-            android.net.Uri uri = new android.net.Uri.Builder()
-                    .scheme("content").authority(ApkProvider.AUTHORITY).appendPath(apk.getName()).build();
+            android.net.Uri.Builder ub = new android.net.Uri.Builder()
+                    .scheme("content").authority(ApkProvider.AUTHORITY);
+            /* 3.5.96：更新包按版本存放在 files/update/<tag>/ 下，URI 需要带上 tag 这一层 */
+            File parent = apk.getParentFile();
+            if (parent != null && parent.getName() != null && !parent.getName().isEmpty()
+                    && !"update".equals(parent.getName())) {
+                ub.appendPath(parent.getName());
+            }
+            android.net.Uri uri = ub.appendPath(apk.getName()).build();
             Intent it = new Intent(Intent.ACTION_VIEW);
             it.setDataAndType(uri, "application/vnd.android.package-archive");
             it.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
