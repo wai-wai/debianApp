@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<!-- AGENTOS-VOD-SEARCH v1 -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>{:htmlspecialchars(isset($param['wd']) ? $param['wd'] : '', ENT_QUOTES, 'UTF-8')} · 搜索 · 影视片库</title>
+{literal}
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0;background:#f6f7f9;color:#1f2430;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+a{text-decoration:none;color:inherit}
+.top{position:sticky;top:0;z-index:20;background:rgba(246,247,249,.94);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-bottom:1px solid #e8ebf0;padding:12px 14px 10px}
+.top-row{display:flex;align-items:center;gap:9px}
+.back{width:36px;height:36px;border-radius:12px;background:#fff;border:1px solid #e3e7ee;display:flex;align-items:center;justify-content:center;font-size:20px;color:#334155;flex:0 0 36px}
+.searchbar{flex:1 1 auto;display:flex;align-items:center;gap:6px;background:#fff;border:1px solid #e3e7ee;border-radius:999px;padding:3px 4px 3px 13px;min-width:0}
+.searchbar input{flex:1 1 auto;min-width:0;border:0;outline:none;background:transparent;font-size:15px;line-height:22px;color:#1f2430;padding:5px 0;font-family:inherit}
+.searchbar button{flex:0 0 auto;border:0;background:#22c55e;color:#fff;font-size:13px;font-weight:700;border-radius:999px;padding:8px 14px;font-family:inherit}
+.info-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:9px}
+.info-row .hint{font-size:12px;color:#7b8494;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.count{font-size:12px;color:#7b8494;background:#fff;border:1px solid #e5e9f0;border-radius:999px;padding:5px 9px;white-space:nowrap}
+.wrap{max-width:1120px;margin:0 auto;padding:10px 12px 34px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:14px 10px}
+.card{display:block;min-width:0}
+.poster{position:relative;width:100%;aspect-ratio:2/3;border-radius:12px;overflow:hidden;background:linear-gradient(145deg,#e8edf4,#dfe6ef);box-shadow:0 2px 8px rgba(15,23,42,.06)}
+.poster img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
+.poster .ph{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:30px;font-weight:800;color:#b4c0d2;z-index:0}
+.poster img{z-index:1}
+.badge{position:absolute;right:6px;top:6px;z-index:2;padding:1px 6px;border-radius:6px;background:rgba(15,23,42,.62);color:#fff;font-size:11px;line-height:17px;max-width:calc(100% - 12px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.name{margin:7px 0 0;font-size:13px;line-height:18px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sub{margin:2px 0 0;font-size:11px;line-height:15px;color:#8b95a6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.skel .poster{background:linear-gradient(100deg,#e9edf3 20%,#f4f6fa 38%,#e9edf3 56%);background-size:220% 100%;animation:sh 1.25s linear infinite}
+.skel .name,.skel .sub{height:14px;border-radius:5px;background:#e9edf3;margin-top:8px}
+.skel .sub{width:58%;height:11px;margin-top:6px}
+@keyframes sh{0%{background-position:120% 0}100%{background-position:-120% 0}}
+.bottom{padding:20px 0 6px;text-align:center;min-height:58px}
+.bottom .spin{width:20px;height:20px;border:2.5px solid #d9e1ec;border-top-color:#22c55e;border-radius:50%;display:inline-block;vertical-align:-4px;margin-right:7px;animation:rot .8s linear infinite}
+@keyframes rot{to{transform:rotate(360deg)}}
+.bottom p{margin:0;font-size:13px;color:#7b8494}
+.bottom button{margin-top:4px;padding:9px 22px;border-radius:999px;border:1px solid #dce3ec;background:#fff;color:#1f2937;font-size:13px;font-weight:700;font-family:inherit}
+.bottom button.retry{background:#22c55e;border-color:#22c55e;color:#fff}
+.empty{padding:48px 12px;text-align:center;color:#8b95a6;font-size:14px}
+.empty b{display:block;font-size:34px;margin-bottom:10px;color:#cbd5e1}
+.empty small{display:block;margin-top:8px;font-size:12px;color:#a0aabb}
+@media(min-width:721px){.grid{grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:18px 14px}.top{padding:16px 22px 12px}.wrap{padding:16px 22px 40px}}
+</style>
+{/literal}
+</head>
+<body data-wd="{:htmlspecialchars(isset($param['wd']) ? $param['wd'] : '', ENT_QUOTES, 'UTF-8')}">
+<header class="top">
+  <div class="top-row">
+    <a class="back" href="/" aria-label="返回首页">‹</a>
+    <form class="searchbar" action="/index.php/vod/search.html" method="get">
+      <input id="wdInput" name="wd" type="search" placeholder="搜索片名、演员、年份" value="{:htmlspecialchars(isset($param['wd']) ? $param['wd'] : '', ENT_QUOTES, 'UTF-8')}" autocomplete="off">
+      <button type="submit">搜索</button>
+    </form>
+  </div>
+  <div class="info-row">
+    <span class="hint" id="hint">正在搜索…</span>
+    <span class="count" id="countBadge">加载中</span>
+  </div>
+</header>
+<main class="wrap">
+  <div class="grid" id="grid"></div>
+  <div class="empty" id="emptyBox" style="display:none"><b>∅</b><span id="emptyText">没有找到相关影片</span><small id="emptyTip">试试更短的片名关键词，或输入年份 / 演员</small></div>
+  <div class="bottom" id="bottom"></div>
+  <div id="sentinel" style="height:1px"></div>
+</main>
+{literal}
+<script>
+(function () {
+  var WD = (document.body.getAttribute('data-wd') || '').trim();
+  var LIMIT = 24;
+  var grid = document.getElementById('grid');
+  var bottom = document.getElementById('bottom');
+  var badge = document.getElementById('countBadge');
+  var hint = document.getElementById('hint');
+  var emptyBox = document.getElementById('emptyBox');
+  var emptyText = document.getElementById('emptyText');
+  var sentinel = document.getElementById('sentinel');
+  var offset = 0, loaded = 0, loading = false, done = false, seq = 0, started = false, retryTimer = null;
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  function skeleton(n) {
+    var a = [];
+    for (var k = 0; k < n; k++) a.push('<div class="card skel"><div class="poster"></div><div class="name"></div><div class="sub"></div></div>');
+    return a.join('');
+  }
+  function card(r) {
+    var pic = String(r.vod_pic || '').trim();
+    var name = String(r.vod_name || '');
+    var badgeTxt = String(r.vod_remarks || '').trim();
+    var sub = [r.vod_year, r.vod_area].filter(function (x) { return x && String(x).trim() !== ''; }).join(' · ');
+    var link = String(r.vod_link || ('/index.php/vod/detail/id/' + r.vod_id + '.html'));
+    var img = pic ? '<img src="' + esc(pic) + '" alt="' + esc(name) + '" loading="lazy" decoding="async" onerror="this.style.display=\'none\'">' : '';
+    return '<a class="card" href="' + esc(link) + '">' +
+      '<div class="poster"><span class="ph">' + esc((name || '?').charAt(0)) + '</span>' + img +
+      (badgeTxt ? '<span class="badge">' + esc(badgeTxt) + '</span>' : '') + '</div>' +
+      '<p class="name">' + esc(name) + '</p>' +
+      (sub ? '<p class="sub">' + esc(sub) + '</p>' : '') + '</a>';
+  }
+  function updateBadge() {
+    if (WD) badge.textContent = loaded > 0 ? ('已加载 ' + loaded + ' 部') : '搜索中';
+    else badge.textContent = '输入关键词';
+  }
+  function showBottom(mode, msg) {
+    if (mode === 'loading') {
+      bottom.innerHTML = '<p><span class="spin"></span>' + esc(msg || '正在搜索…') + '</p>';
+    } else if (mode === 'building') {
+      bottom.innerHTML = '<p><span class="spin"></span>' + esc(msg || '搜索索引准备中，稍后自动继续…') + '</p>';
+    } else if (mode === 'error') {
+      bottom.innerHTML = '<p>' + esc(msg || '加载失败') + '</p><button class="retry" id="retryBtn">点击重试</button>';
+      var rb = document.getElementById('retryBtn');
+      if (rb) rb.onclick = function () { if (!loading && !done) loadMore(); };
+    } else if (mode === 'done') {
+      bottom.innerHTML = '<p>' + (loaded ? ('已加载全部 ' + loaded + ' 部') : '没有更多了') + '</p>';
+    } else {
+      bottom.innerHTML = '<button id="moreBtn">加载更多</button>';
+      var mb = document.getElementById('moreBtn');
+      if (mb) mb.onclick = function () { if (!loading && !done) loadMore(); };
+    }
+  }
+  function maybeFill() {
+    if (done || loading || !WD) return;
+    if (document.documentElement.scrollHeight <= window.innerHeight + 720) {
+      setTimeout(function () { if (!done && !loading) loadMore(); }, 80);
+    }
+  }
+  function loadMore() {
+    if (loading || done || !WD) return;
+    loading = true;
+    var my = ++seq;
+    showBottom('loading', offset === 0 ? '正在搜索…' : '正在加载下一批…');
+    var ctrl = ('AbortController' in window) ? new AbortController() : null;
+    var timer = setTimeout(function () { try { if (ctrl) ctrl.abort(); } catch (e) {} }, 12000);
+    var url = '/vod-search.php?wd=' + encodeURIComponent(WD) + '&offset=' + offset + '&limit=' + LIMIT;
+    fetch(url, { credentials: 'same-origin', cache: 'no-store', signal: ctrl ? ctrl.signal : undefined })
+      .then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.json();
+      })
+      .then(function (j) {
+        clearTimeout(timer);
+        if (my !== seq) return;
+        if (j && j.code === 2) {
+          /* 搜索索引还在后台建立：保留已加载内容，自动重试 */
+          loading = false;
+          var info = j.info || {};
+          var remain = info.remaining || 0;
+          var msg = '搜索索引准备中' + (remain > 0 ? ('（剩余 ' + remain + ' 条）') : '') + '，完成后自动显示结果…';
+          hint.textContent = '搜索索引准备中';
+          badge.textContent = '索引准备中';
+          showBottom('building', msg);
+          clearTimeout(retryTimer);
+          retryTimer = setTimeout(function () { if (!done && !loading) loadMore(); }, 2500);
+          return;
+        }
+        if (j && j.code === 1001) {
+          loading = false;
+          done = true;
+          if (offset === 0) grid.innerHTML = '';
+          hint.textContent = j.msg || '请输入更完整的关键词';
+          badge.textContent = '输入关键词';
+          emptyBox.style.display = '';
+          emptyText.textContent = j.msg || '请至少输入 2 个字或字符';
+          emptyTip.textContent = '例如：流浪地球、2024、电影名';
+          showBottom('', '');
+          return;
+        }
+        if (!j || j.code !== 1 || !j.info) throw new Error((j && j.msg) || '接口返回异常');
+        var info = j.info || {};
+        var rows = info.rows || [];
+        if (offset === 0) grid.innerHTML = '';
+        if (rows.length) {
+          grid.insertAdjacentHTML('beforeend', rows.map(card).join(''));
+          loaded += rows.length;
+          offset += rows.length;
+        }
+        if (!rows.length || !info.has_more) done = true;
+        loading = false;
+        hint.textContent = j.info && j.info.terms ? ('搜索“' + WD + '”') : ('搜索“' + WD + '”');
+        updateBadge();
+        emptyBox.style.display = (loaded === 0 && done) ? '' : 'none';
+        if (loaded === 0 && done) {
+          emptyText.textContent = '没有找到与“' + WD + '”相关的影片';
+        }
+        showBottom(done ? 'done' : 'idle');
+        maybeFill();
+      })
+      .catch(function (e) {
+        clearTimeout(timer);
+        if (my !== seq) return;
+        loading = false;
+        var timeout = e && e.name === 'AbortError';
+        showBottom('error', timeout ? '请求超时，已加载内容不受影响' : '加载遇到问题，已加载内容不受影响');
+      });
+  }
+  function boot() {
+    if (started) return;
+    started = true;
+    if (!WD) {
+      hint.textContent = '输入片名、演员或年份开始搜索';
+      badge.textContent = '输入关键词';
+      emptyBox.style.display = '';
+      emptyText.textContent = '输入关键词搜索影片';
+      emptyTip.textContent = '至少输入 2 个字，例如：流浪地球、2024、电影名';
+      showBottom('', '');
+      return;
+    }
+    grid.innerHTML = skeleton(8);
+    hint.textContent = '搜索“' + WD + '”';
+    if ('IntersectionObserver' in window) {
+      var io = new IntersectionObserver(function (entries) {
+        for (var i = 0; i < entries.length; i++) {
+          if (entries[i].isIntersecting && !loading && !done) loadMore();
+        }
+      }, { rootMargin: '700px 0px' });
+      io.observe(sentinel);
+    }
+    loadMore();
+    window.addEventListener('scroll', function () {
+      if (loading || done) return;
+      var rest = document.documentElement.scrollHeight - window.scrollY - window.innerHeight;
+      if (rest < 900) loadMore();
+    }, { passive: true });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
+})();
+</script>
+{/literal}
+</body>
+</html>

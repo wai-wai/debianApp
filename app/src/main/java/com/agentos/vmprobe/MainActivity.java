@@ -16655,6 +16655,34 @@ public class MainActivity extends Activity {
                 //noinspection ResultOfMethodCallIgnored
                 idxSh.setExecutable(true, false);
             }
+            /* 3.5.94：站内搜索换成倒排索引接口 + 滚动分页搜索页，避免苹果CMS搜索 API 在大片库上超时 */
+            long searchApiWant = assetSize("tpl/maccms-vod-search.php");
+            File searchApi = new File(dir, "vod-search.php");
+            if (!searchApi.isFile() || searchApi.length() < 1000 || (searchApiWant > 0 && searchApi.length() != searchApiWant)) {
+                copyAsset("tpl/maccms-vod-search.php", searchApi);
+                appendLog("站内搜索接口已更新（/vod-search.php）");
+            }
+            long searchIdxWant = assetSize("tpl/maccms-vod-search-index.php");
+            File searchIdx = new File(dir, "vod-search-index.php");
+            if (!searchIdx.isFile() || searchIdx.length() < 1000 || (searchIdxWant > 0 && searchIdx.length() != searchIdxWant)) {
+                copyAsset("tpl/maccms-vod-search-index.php", searchIdx);
+            }
+            String searchTpl = readAssetText("tpl/maccms-vod-search.html");
+            if (searchTpl != null && searchTpl.contains("AGENTOS-VOD-SEARCH v1")) {
+                File searchF = new File(dir, "template/default/html/vod/search.html");
+                if (searchF.getParentFile() != null && searchF.getParentFile().isDirectory()) {
+                    if (writeTextIfChanged(searchF, searchTpl)) {
+                        appendLog("搜索页已切换为倒排索引分页加载");
+                        File temp = new File(dir, "runtime/temp");
+                        File[] ts = temp.listFiles();
+                        if (ts != null) for (File x : ts) {
+                            if (x.getName().contains("search")) deleteTreeQuiet(x);
+                        }
+                    }
+                }
+            }
+            final File searchMark = new File(getFilesDir(), "vod-search-index-v1.ok");
+            startVodSearchIndexSync(searchMark);
             final File mark = new File(getFilesDir(), "vod-list-index-v1.ok");
             if (!mark.isFile()) {
                 new Thread(() -> {
@@ -16690,6 +16718,96 @@ public class MainActivity extends Activity {
             }
         } catch (Throwable e) {
             appendLog("片库分页补丁没铺上（不影响站点）：" + e);
+        }
+    }
+
+    private static boolean vodSearchSyncStarted = false;
+
+    /**
+     * 3.5.94：站内搜索倒排索引后台同步。
+     * 站点开启后先 init（首次建表+全量入队，之后保留进度），再循环调用 step 每次处理 800 条；
+     * 新片/改名/下架由 mac_vod 触发器自动入队，下次启动 App 时增量补齐。index 尚在构建时搜索页会自动等待重试。
+     */
+    private void startVodSearchIndexSync(final File mark) {
+        synchronized (MainActivity.class) {
+            if (vodSearchSyncStarted) return;
+            vodSearchSyncStarted = true;
+        }
+        new Thread(() -> {
+            try {
+                boolean inited = false;
+                for (int attempt = 0; attempt < 40 && !inited; attempt++) {
+                    if (attempt > 0) Thread.sleep(5000);
+                    String r = httpGetLocal("http://127.0.0.1:8091/vod-search-index.php?action=init", 8000);
+                    if (r != null && r.contains("\"code\":1")) inited = true;
+                }
+                if (!inited) {
+                    appendLog("站内搜索索引初始化未完成（稍后打开自动重试）");
+                    return;
+                }
+                int processedSteps = 0;
+                boolean done = false;
+                for (int i = 0; i < 900; i++) {
+                    String r = httpGetLocal("http://127.0.0.1:8091/vod-search-index.php?action=step&limit=800", 25000);
+                    if (r == null) {
+                        Thread.sleep(1500);
+                        continue;
+                    }
+                    if (r.contains("\"busy\":true")) {
+                        Thread.sleep(1000);
+                        continue;
+                    }
+                    if (r.contains("\"done\":true")) {
+                        done = true;
+                        break;
+                    }
+                    processedSteps++;
+                    Thread.sleep(80);
+                }
+                if (done) {
+                    if (!mark.isFile() || processedSteps > 0) {
+                        try (java.io.FileOutputStream fo = new java.io.FileOutputStream(mark)) {
+                            fo.write("ok".getBytes("UTF-8"));
+                        } catch (Throwable ignored) {
+                        }
+                        if (processedSteps > 0) appendLog("站内搜索索引已就绪（增量处理 " + processedSteps + " 批）");
+                    }
+                } else {
+                    appendLog("站内搜索索引仍在后台构建，下次打开继续");
+                }
+            } catch (Throwable e) {
+                appendLog("站内搜索索引同步异常：" + e);
+            } finally {
+                synchronized (MainActivity.class) {
+                    vodSearchSyncStarted = false;
+                }
+            }
+        }, "vod-search-index").start();
+    }
+
+    /** 读取本机 127.0.0.1 的 HTTP 文本（站内索引同步用，短超时、失败返回 null） */
+    private String httpGetLocal(String url, int readTimeoutMs) {
+        java.net.HttpURLConnection c = null;
+        try {
+            c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+            c.setConnectTimeout(1500);
+            c.setReadTimeout(readTimeoutMs);
+            c.setUseCaches(false);
+            if (c.getResponseCode() != 200) return null;
+            try (java.io.InputStream in = c.getInputStream()) {
+                java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+                return new String(bos.toByteArray(), "UTF-8");
+            }
+        } catch (Throwable e) {
+            return null;
+        } finally {
+            if (c != null) try {
+                c.disconnect();
+            } catch (Throwable ignored) {
+            }
         }
     }
 
