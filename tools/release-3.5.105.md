@@ -3,7 +3,7 @@
 ## 基本信息
 
 - 版本：`versionName 3.5.105` / `versionCode 397`
-- Gitee Release：`https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.105`（Release ID `待回填`，13 个附件：`apk.part0` ~ `apk.part11` + `apk-manifest.json`；自动源码包 2 个）
+- Gitee Release：`https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.105`（Release ID `1509133`，13 个附件：`apk.part0` ~ `apk.part11` + `apk-manifest.json`；自动源码包 2 个）
 - 构建：`v3.5.105`，clean 离线构建，`app-debug.apk` 191,865,949 B，SHA-256 `9928439fa48d640834d5552f7602e4982eecc9577fb3a0a4b96b2623b73d384b`
 - 在线验证机：五号机 `2020ba9a`（vivo V1921A，Android 10，IP `192.168.0.5`），最终 clean 包安装 3.5.105 / 397，lastUpdateTime `2026-12-24 23:30:12`
 
@@ -27,7 +27,7 @@
 ## 附件与校验
 
 - 本次附件：`apk.part0` ~ `apk.part11` 共 12 个分卷（每卷 16 MB，末卷 7,316,573 B）+ `apk-manifest.json`（含各分卷大小与 SHA-256、合并后 APK 总 SHA-256）。
-- 上传后删除 `v3.5.104` 的 13 个旧 APK 附件，仓库仅保留最新 `v3.5.105` 的 13 个附件。
+- 上传前删除 `v3.5.104` 的 13 个旧 APK 附件释放仓库 1 GB 附件配额（旧版本仅保留源码包），仓库仅保留最新 `v3.5.105` 的 13 个 APK 附件；上传后从公开下载链接逐卷回读校验 12 个分卷与清单，大小与 SHA-256 全部一致，合并 SHA-256 与 APK 一致。
 - 合并后 APK：191,865,949 B，SHA-256 `9928439fa48d640834d5552f7602e4982eecc9577fb3a0a4b96b2623b73d384b`。
 
 ## 截图
