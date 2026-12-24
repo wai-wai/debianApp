@@ -90,9 +90,11 @@
 
 | 71 | 3.5.101 | 服务商店新增 ttyd / CyberChef / PocketBase / ddns-go | 服务商店扩展到 58 个模板 / 6 类：新增 ttyd 网页终端（:8129，固定 1.7.7 arm64，HTTP Basic `admin` 随机强密码，浏览器直接执行 Debian 命令）、CyberChef 编解码工具箱（:8130，固定 v11.7.0，PHP 8.2 + HTTP Basic，Base64/URL/哈希/加解密/JSON/CSV 等）、PocketBase 轻量后端（:8131，固定 v0.40.6 单二进制 + SQLite，自动创建超管 `admin@pocketbase.local` 随机强密码，`/api/health` 与超管登录通过）、ddns-go 动态域名（:8132，固定 v6.18.3，初始 config.yaml 写入 `admin` 随机强密码，`/` 307 → `/login` 登录成功）；修复 ttyd 日志 `lws_socket_bind` 命中过宽 `bind: ` 规则误报端口占用；五号机 `2020ba9a` 安装最终 3.5.101 / 393 并 clean 重编重装，4 个模板逐一安装运行与接口/登录验证通过。**已完成** |
 
+| 72 | 3.5.102 | 服务商店新增 OliveTin / Gopeed / BentoPDF / SSHwifty，服务详情增加后台管理直达 | 服务商店扩展到 62 个模板 / 6 类：新增 OliveTin 网页运维面板（:8133，固定 3000.24.3，admin + 随机强密码，6 个运维按钮，补生成空 sessions.yaml 消除告警）、Gopeed 全能下载器（:8134，v2.0.0，HTTP/HTTPS/FTP/HLS/BT/磁力）、BentoPDF 本地 PDF 工具箱（:8135，2.8.12，php -S + router.php 静态服务，HTTP Basic、COOP/COEP、WASM MIME 正确、禁止 router.php 与点文件访问）、SSHwifty 网页 SSH 客户端（:8136，0.4.15-beta，访问口令随机强密码）；服务详情页对 15 个带后台模板显示「后台管理」行，点一下在内置网页视图直达（实测 PocketBase / maccms / Gitea / SFTPGo / Baikal / Cloudreve / Gokapi / DokuWiki / PicoShare）；`probe.c` 增加 `inotify_add_watch` 路径翻译修复 Go fsnotify 监听 guest 配置报 ENOENT；`guestRun()` 在 3 号槽被开机自启占用时退到空闲槽；五号机 `2020ba9a` 安装最终 3.5.102 / 394（11:41:07），4 个模板逐一安装运行并验证鉴权、响应头、日志与后台入口。**已完成** |
+
 ## 后续候选（未开始）
 
-3.5.101 已完成，下一版本候选待规划。
+3.5.102 已完成，下一版本候选待规划。
 
 ## 延后 / 不排期
 

@@ -1,7 +1,7 @@
 {
-  "versionName": "3.5.101",
-  "versionCode": 393,
-  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.101",
-  "notes": "## 3.5.101 · 服务商店新增 ttyd / CyberChef / PocketBase / ddns-go\n\n- 服务商店扩展到 58 个模板 / 6 类，新增「ttyd 网页终端」（:8129）、「CyberChef 编解码工具箱」（:8130）、「PocketBase 轻量后端」（:8131）与「ddns-go 动态域名」（:8132）。\n- ttyd 网页终端：固定 1.7.7 arm64，HTTP Basic 登录 admin + 随机强密码，浏览器直接执行 Debian 命令、看日志、改文件；匿名 401 / 认证 200。\n- CyberChef 编解码工具箱：固定 v11.7.0，PHP 8.2 路由 + HTTP Basic，Base64 / URL / 哈希 / 加解密 / JSON / CSV 转换；匿名 401 / 认证 200。\n- PocketBase 轻量后端：固定 v0.40.6 单二进制 + SQLite，自动创建超管 admin@pocketbase.local + 随机强密码，/api/health 200 且超管登录成功。\n- ddns-go 动态域名：固定 v6.18.3，config.yaml 初始写入 admin + 随机强密码，/ 307 跳转 /login，登录接口成功。\n- 修复 ttyd 日志 lws_socket_bind 被过宽 bind 规则误报「端口被别的程序占着」，删除该规则保留精确匹配。\n- 真机验证：五号机 2020ba9a（V1921A Android 10）clean 重编安装 3.5.101 / 393 成功，4 个模板逐一安装运行并验证接口/登录。\n- APK 分 12 卷（apk.part0 ~ apk.part11，合并即可），sha256 见 apk-manifest.json。versionCode 393。",
-  "publishedAt": "2026-12-24 09:35:00"
+  "versionName": "3.5.102",
+  "versionCode": 394,
+  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.102",
+  "notes": "## 3.5.102 · 服务商店新增 OliveTin / Gopeed / BentoPDF / SSHwifty，服务详情增加「后台管理」直达\n\n- 服务商店扩展到 62 个模板 / 6 类，新增「OliveTin 网页运维面板」（:8133）、「Gopeed 全能下载器」（:8134）、「BentoPDF 本地 PDF 工具箱」（:8135）与「SSHwifty 网页 SSH 客户端」（:8136）。\n- OliveTin 运维面板：固定 3000.24.3，admin + 随机强密码，6 个网页按钮查看磁盘/内存/系统信息/IP/进程与生成随机密码；自动生成 sessions.yaml 消除日志告警。\n- Gopeed 全能下载器：固定 v2.0.0，支持 HTTP/HTTPS/FTP/HLS/BitTorrent 与磁力链接，admin + 随机强密码。\n- BentoPDF 本地 PDF 工具箱：固定 2.8.12，php -S + router.php，HTTP Basic、COOP/COEP、WASM MIME、禁止 router.php 与点文件访问。\n- SSHwifty 网页 SSH 客户端：固定 0.4.15-beta，访问口令随机强密码，浏览器连接 SSH/Telnet。\n- 服务详情页对 15 个带后台模板新增「后台管理」行，点一下直达（PocketBase / maccms / Gitea / SFTPGo / Baikal / Cloudreve / Gokapi / DokuWiki / PicoShare 已实测）。\n- 修复 Go fsnotify 监听 guest 配置路径报 ENOENT（probe.c 补 inotify_add_watch 路径翻译）；修复安装命令被开机自启占用 3 号槽时报「繁忙」。\n- 真机验证：五号机 2020ba9a 安装最终 3.5.102 / 394（11:41:07），4 个模板逐一安装运行并验证鉴权/响应头/日志。\n- APK 分 12 卷（apk.part0 ~ apk.part11，合并即可），sha256 见 apk-manifest.json。versionCode 394。",
+  "publishedAt": "2026-12-24 11:57:13"
 }
