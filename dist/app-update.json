@@ -1,7 +1,7 @@
 {
-  "versionName": "3.5.104",
-  "versionCode": 396,
-  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.104",
-  "notes": "## 3.5.104 · 服务商店新增 Wakapi / Wallabag / go2rtc\n\n- 服务商店扩展到 68 个模板 / 6 类，新增「Wakapi 编程统计」（:8140）、「Wallabag 稍后读」（:8141）、「go2rtc 摄像头网关」（:8142，额外 8554/8555）。\n- Wakapi：v2.20.0 单二进制 + SQLite，安装时自动创建 admin 随机强密码并关闭后续注册，电脑端登录进入统计面板。\n- Wallabag：v2.6.19，PHP 8.2 + SQLite，确定性创建 admin 超级管理员并停用安装器默认账号，启用 OPcache，网页登录后进入快速开始页。\n- go2rtc：v1.11.0，admin 随机密码同时保护 Web Basic 与 RTSP；App 内置浏览器打开详情「本机地址」自动回填凭据并直接进入 Dashboard，不弹系统登录框。\n- 三个模板凭据均写入详情页「登录与安全」卡片，后台管理入口可在详情页直达；五号机 2020ba9a clean 安装 3.5.104 / 396 后三个服务访问、登录与 App 内打开验证通过。\n- APK 分 12 卷（apk.part0 ~ apk.part11，合并即可），sha256 见 apk-manifest.json。versionCode 396。",
-  "publishedAt": "2026-12-24 16:30:00"
+  "versionName": "3.5.105",
+  "versionCode": 397,
+  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.105",
+  "notes": "## 3.5.105 · 服务商店新增 Shlink / Calibre-Web / SearXNG\n\n- 服务商店扩展到 71 个模板 / 6 类，新增「Shlink 短链接」（`:8143`）、「Calibre-Web 电子书库」（`:8144`）、「SearXNG 元搜索」（`:8145`），三者均为「开发网站 / 备忘提醒」推荐模板并写入详情页「登录与安全」卡。\n- Shlink：v4.3.1（PHP 8.2 + SQLite），安装时生成 API Key 写入 `.admin-pwd`，`/` 302 → `/web/`，`/web/` 内置 shlink-web-client v4.2.0 网页客户端（官方 4.4.1+ 改用 Tailwind v4 的 `@layer/oklch`，在 Android 10 系统 WebView 83 中无样式，回退到 4.2.0 并加 `replaceAll/findLast/structuredClone/crypto.randomUUID` polyfill）；修复设备 SQLite 3.40 不支持 `CONCAT` 的迁移；App 内置浏览器打开即可添加本机服务器并进入统计面板。\n- Calibre-Web：v0.6.28 源码版（`python3.11` venv + 离线 wheel 安装，不依赖 calibre 转换工具），安装即创建空书库与 `admin` 随机强密码，详情页展示后台管理入口 `/admin/view`。\n- SearXNG：固定滚动发布 commit `83df62b0`，venv + 纯 wheel 安装，内部监听 `127.0.0.1:18145` 由零依赖 Basic Auth WSGI 包装对外 `8145`（realm `SearXNG`），移除 ahmia/torch、关闭 limiter；App 自动回填 Basic 凭据，打开即搜索页。\n- 三个模板均使用 App 内嵌资产种子包（`shlink-web-client.zip` / `calibre-web-seed.zip` / `searxng-seed.zip`），不依赖外网首装。\n- 五号机 `2020ba9a` clean 构建 3.5.105 / 397 安装后验证：Shlink `/rest/health` 200、`/web/` 200、无 key 401、带 key 建短链 302 跳转、App 内网页客户端连接服务器进入 Overview 面板；Calibre-Web 匿名 302 → `/login`，登录进入书库并打开 `/admin/view`；SearXNG 匿名 401、Basic 200、HTML/JSON 搜索正常、App 内直接渲染搜索页。\n- APK 分 12 卷（`apk.part0` ~ `apk.part11`，合并即可），sha256 见 `apk-manifest.json`。versionCode 397。",
+  "publishedAt": "2026-12-24 23:35:00"
 }

@@ -180,6 +180,9 @@ final class Templates {
                 case "wakapi": return 16;
                 case "wallabag": return 67;
                 case "go2rtc": return 8;
+                case "shlink": return 10;
+                case "calibreweb": return 12;
+                case "searxng": return 7;
                 default: return 0;
             }
         }
@@ -1065,6 +1068,7 @@ final class Templates {
             case "picoshare": return "/login";
             case "pocketbase": return "/_/";
             case "wallabag": return "/settings";
+            case "calibreweb": return "/admin/view";
             default: return "";
         }
     }
@@ -1099,6 +1103,8 @@ final class Templates {
             case "cyberchef":
             case "pocketbase":
             case "bentopdf":
+            case "shlink":
+            case "searxng":
                 return "开发网站";
             case "adguardhome":
             case "frp":
@@ -1129,6 +1135,7 @@ final class Templates {
             case "tiddlywiki":
             case "wakapi":
             case "wallabag":
+            case "calibreweb":
                 return "备忘提醒";
             case "restic":
             case "gatus":
@@ -1202,6 +1209,9 @@ final class Templates {
             case "wakapi":
             case "wallabag":
             case "go2rtc":
+            case "shlink":
+            case "calibreweb":
+            case "searxng":
                 return true;
             default:
                 return false;
@@ -4149,6 +4159,111 @@ final class Templates {
                 "/opt/go2rtc/go2rtc.yaml",
                 "",
                 "8554 8555"));
+
+        out.add(new Tpl(
+                "shlink",
+                "Shlink 短链接",
+                "8143",
+                "/opt/shlink",
+                "自托管短链接服务：把长网址变短、看点击统计（打开 :8143 自动进入网页管理界面 /web/；"
+                        + "首次进入网页客户端填服务器地址 http://<本机IP>:8143 与下方 API Key，详情页可看可复制）",
+                proxyFirst("https://github.com/getshlink/shlink/releases/download/v4.3.1/shlink4.3.1_php8.2_dist.zip"),
+                "/opt/shlink/shlink.zip",
+                "mkdir -p /opt/shlink && cd /opt/shlink"
+                        + " && if [ -f shlink.zip ]; then unzip -o -q shlink.zip -d _dist && cp -a _dist/*/. ./ && rm -rf _dist; fi"
+                        + " && rm -rf _ws && mkdir -p _ws && unzip -o -q webclient.zip patch_sqlite.py -d _ws && python3 _ws/patch_sqlite.py && rm -rf _ws"
+                        + " && mkdir -p data/proxies data/cache data/locks data/log"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd"
+                        + " && export APP_ENV=prod DB_DRIVER=sqlite IS_HTTPS_ENABLED=false SHLINK_RUNTIME=php-s"
+                        + " && php bin/cli db:create --no-interaction"
+                        + " && php bin/cli db:migrate --no-interaction"
+                        + " && php bin/doctrine orm:generate-proxies >/dev/null"
+                        + " && php bin/cli api-key:initial \"$(cat .admin-pwd)\" --no-interaction"
+                        + " && rm -rf webclient-tmp webclient && mkdir -p webclient-tmp webclient"
+                        + " && unzip -o -q webclient.zip -d webclient-tmp"
+                        + " && cp -f webclient-tmp/router.php webclient-tmp/start.sh ."
+                        + " && cp -a webclient-tmp/webclient-dist/. webclient/"
+                        + " && rm -rf webclient-tmp"
+                        + " && sh -n start.sh && php -l router.php >/dev/null"
+                        + " && echo SHLINK-OK",
+                "curl unzip php8.2-cli php8.2-sqlite3 php8.2-intl php8.2-gd php8.2-mbstring php8.2-xml php8.2-curl php8.2-bcmath",
+                startCmd("/opt/shlink", "sh start.sh", "8143"),
+                "/opt/shlink/start.sh",
+                "",
+                "",
+                "tpl/shlink-web-client.zip",
+                "/opt/shlink/webclient.zip"));
+
+        out.add(new Tpl(
+                "calibreweb",
+                "Calibre-Web 电子书库",
+                "8144",
+                "/opt/calibre-web",
+                "个人电子书库：上传 EPUB / PDF 等电子书，在网页里在线阅读、按作者标签整理与搜索"
+                        + "（账号 admin，装时自动创建随机强密码与空书库；源码版 Python 运行，不依赖 calibre 转换工具）",
+                proxyFirst("https://github.com/janeczku/calibre-web/archive/refs/tags/0.6.28.tar.gz"),
+                "/opt/calibre-web/calibre-web.tar.gz",
+                "mkdir -p /opt/calibre-web/data /opt/calibre-web/library /opt/calibre-web/cache /opt/calibre-web/.tmp"
+                        + " && cd /opt/calibre-web"
+                        + " && unzip -o -q seed.zip"
+                        + " && if [ ! -d calibre-web-0.6.28 ]; then tar -xzf calibre-web.tar.gz; fi"
+                        + " && rm -rf venv && python3 -m venv venv"
+                        + " && venv/bin/pip install --no-cache-dir -q --retries 3 --timeout 60 -i https://pypi.tuna.tsinghua.edu.cn/simple --upgrade pip setuptools wheel"
+                        + " && venv/bin/pip install --no-cache-dir -q --retries 3 --timeout 60 --only-binary=:all: --find-links /opt/calibre-web -i https://pypi.tuna.tsinghua.edu.cn/simple -r calibre-web-0.6.28/requirements.txt"
+                        + " && P=$(python3 -c \"import secrets; print('Cw'+secrets.token_hex(8)+'!a')\")"
+                        + " && CALIBRE_PORT=8144 CALIBRE_DBPATH=/opt/calibre-web/data CACHE_DIRECTORY=/opt/calibre-web/cache TMPDIR=/opt/calibre-web/.tmp"
+                        + " venv/bin/python calibre-web-0.6.28/cps.py -p /opt/calibre-web/data/app.db -s \"admin:$P\""
+                        + " && python3 seed_metadata.py /opt/calibre-web/library"
+                        + " && python3 seed_app_settings.py 8144"
+                        + " && printf '%s' \"$P\" > .admin-pwd && chmod 600 .admin-pwd"
+                        + " && sh -n start.sh"
+                        + " && echo CALIBREWEB-OK",
+                "python3 python3-venv python3-pip libmagic1",
+                startCmd("/opt/calibre-web", "sh start.sh", "8144"),
+                "/opt/calibre-web/start.sh",
+                "",
+                "",
+                "tpl/calibre-web-seed.zip",
+                "/opt/calibre-web/seed.zip"));
+
+        out.add(new Tpl(
+                "searxng",
+                "SearXNG 元搜索",
+                "8145",
+                "/opt/searxng",
+                "隐私元搜索：聚合 Google / Bing / DuckDuckGo 等多个搜索引擎，不追踪、不画像，返回网页与 JSON 结果"
+                        + "（HTTP Basic 账号 admin，随机强密码；App 内置浏览器自动回填）",
+                proxyFirst("https://github.com/searxng/searxng/archive/83df62b08fba75f8bc54de31e44a105291cbd125.tar.gz"),
+                "/opt/searxng/searxng.tar.gz",
+                "mkdir -p /opt/searxng && cd /opt/searxng"
+                        + " && unzip -o -q seed.zip"
+                        + " && if [ ! -d searxng-83df62b08fba75f8bc54de31e44a105291cbd125 ]; then tar -xzf searxng.tar.gz; fi"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd"
+                        + " && SRC=/opt/searxng/searxng-83df62b08fba75f8bc54de31e44a105291cbd125"
+                        + " && printf '%s\\n'"
+                        + " 'VERSION_STRING = \"2026.12.23+83df62b0\"'"
+                        + " 'VERSION_TAG = \"2026.12.23+83df62b0\"'"
+                        + " 'DOCKER_TAG = \"2026.12.23-83df62b0\"'"
+                        + " 'GIT_URL = \"https://github.com/searxng/searxng\"'"
+                        + " 'GIT_BRANCH = \"master\"'"
+                        + " > \"$SRC/searx/version_frozen.py\""
+                        + " && if [ ! -x venv/bin/pip ]; then python3 -m venv venv; fi"
+                        + " && venv/bin/pip install --no-cache-dir -q --retries 3 --timeout 60 -i https://pypi.tuna.tsinghua.edu.cn/simple -r \"$SRC/requirements.txt\""
+                        + " && cp \"$SRC/searx/limiter.toml\" limiter.toml"
+                        + " && SECRET=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \\n')"
+                        + " && sed -i \"s/REPLACE_BY_AFTER_SCRIPT/$SECRET/\" settings.yml"
+                        + " && chmod +x start.sh && sh -n start.sh"
+                        + " && venv/bin/python -c \"import ast;ast.parse(open('auth_wrapper.py').read())\""
+                        + " && echo SEARXNG-OK",
+                "python3 python3-venv python3-pip",
+                startCmd("/opt/searxng", "sh start.sh", "8145"),
+                "/opt/searxng/settings.yml",
+                "",
+                "",
+                "tpl/searxng-seed.zip",
+                "/opt/searxng/seed.zip"));
 
         return out;
     }

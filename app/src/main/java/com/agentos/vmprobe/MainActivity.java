@@ -8776,6 +8776,12 @@ public class MainActivity extends Activity {
             openSiteView("http://127.0.0.1:8142/");
             return;
         }
+        /* 3.5.105：新增的 Shlink(8143) / Calibre-Web(8144) / SearXNG(8145) 也走 App 内置浏览器：
+           SearXNG 是 HTTP Basic，由 SiteView 自动回填 .admin-pwd；另外两个自带登录页 */
+        if ("8143".equals(port) || "8144".equals(port) || "8145".equals(port)) {
+            openSiteView("http://127.0.0.1:" + port + "/");
+            return;
+        }
         /* 3.4.95：内置服务开了 Caddy HTTPS 反代就优先走加密入口，App 内置浏览器自动通过 Basic Auth 与自签证书 */
         int tlsPort = httpsProxyPortForSvcPort(port);
         if (tlsPort > 0) {
@@ -12962,6 +12968,9 @@ public class MainActivity extends Activity {
             case "wakapi": return Icons.CODE;
             case "wallabag": return Icons.FILE;
             case "go2rtc": return Icons.GLOBE;
+            case "shlink": return Icons.GLOBE;
+            case "calibreweb": return Icons.FILE;
+            case "searxng": return Icons.GLOBE;
             default: return Icons.PLUG;
         }
     }
@@ -20134,6 +20143,9 @@ public class MainActivity extends Activity {
             case "wakapi": return "/opt/wakapi/.admin-pwd";
             case "wallabag": return "/opt/wallabag/.admin-pwd";
             case "go2rtc": return "/opt/go2rtc/.admin-pwd";
+            case "shlink": return "/opt/shlink/.admin-pwd";
+            case "calibreweb": return "/opt/calibre-web/.admin-pwd";
+            case "searxng": return "/opt/searxng/.admin-pwd";
             default: return "";
         }
     }
@@ -20214,6 +20226,9 @@ public class MainActivity extends Activity {
         if (dir.contains("wakapi")) return "wakapi";
         if (dir.contains("wallabag")) return "wallabag";
         if (dir.contains("go2rtc")) return "go2rtc";
+        if (dir.contains("shlink")) return "shlink";
+        if (dir.contains("calibre")) return "calibreweb";
+        if (dir.contains("searxng")) return "searxng";
         return "";
     }
 
@@ -20279,6 +20294,9 @@ public class MainActivity extends Activity {
             case "wakapi": return "Wakapi 编程统计";
             case "wallabag": return "Wallabag 稍后读";
             case "go2rtc": return "go2rtc 摄像头网关";
+            case "shlink": return "Shlink 短链接";
+            case "calibreweb": return "Calibre-Web 电子书库";
+            case "searxng": return "SearXNG 元搜索";
             default: return key;
         }
     }
@@ -21043,6 +21061,19 @@ public class MainActivity extends Activity {
             case "go2rtc":
                 title = "go2rtc 摄像头网关";
                 note = "网页 / RTSP 共用 HTTP Basic 账号密码（HTTP 入口 :8142，RTSP 入口 :8554；账号 admin，内置网页会自动回填，密码随机生成）";
+                break;
+            case "shlink":
+                title = "Shlink 短链接";
+                note = "API Key（同时作为网页客户端的 API Key；打开 /web/ 进入管理界面，服务器地址填 http://127.0.0.1:8143，也可用它创建短链与查看访问统计）";
+                acct = "API Key  ";
+                break;
+            case "calibreweb":
+                title = "Calibre-Web 电子书库";
+                note = "网页登录账号密码（HTTP 入口；账号 admin，装时已创建管理员与默认书库；登录后可上传电子书、在线阅读与管理书库）";
+                break;
+            case "searxng":
+                title = "SearXNG 元搜索";
+                note = "网页 HTTP Basic 登录账号密码（HTTP 入口；账号 admin，内置网页会自动回填；登录后即可聚合搜索网页、图片与新闻）";
                 break;
             default: return null;
         }
@@ -23544,6 +23575,9 @@ public class MainActivity extends Activity {
             case "wakapi": return new String[]{"效率", "⌨", "自托管编程时长统计，兼容 WakaTime", "", ""};
             case "wallabag": return new String[]{"效率", "▤", "稍后读与网页收藏，抓正文离线保存", "", ""};
             case "go2rtc": return new String[]{"运维", "◉", "RTSP 摄像头网关，网页预览与转发", "", "8554 8555"};
+            case "shlink": return new String[]{"效率", "⚡", "自托管短链接服务，自带网页管理界面与访问统计", "", ""};
+            case "calibreweb": return new String[]{"效率", "▤", "个人电子书库，上传、在线阅读与格式转换", "", ""};
+            case "searxng": return new String[]{"效率", "◎", "隐私元搜索，聚合多个搜索引擎且不追踪", "", ""};
             default: {
                 String d = t.note == null ? "" : t.note;
                 int cut = d.indexOf('：');

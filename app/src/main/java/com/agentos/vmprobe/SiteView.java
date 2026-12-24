@@ -191,6 +191,14 @@ public class SiteView extends Activity {
                     web.setHttpAuthUsernamePassword("localhost", "go2rtc", "admin", gp);
                 }
             }
+            /* 3.5.105：SearXNG(8145) 的 HTTP Basic（realm=SearXNG）同样在加载前预注册随机密码 */
+            if (url.contains(":8145")) {
+                String sp = readSvcPwd("rootfs/opt/searxng/.admin-pwd");
+                if (!sp.isEmpty()) {
+                    web.setHttpAuthUsernamePassword("127.0.0.1", "SearXNG", "admin", sp);
+                    web.setHttpAuthUsernamePassword("localhost", "SearXNG", "admin", sp);
+                }
+            }
         } catch (Throwable ignored) {
         }
         web.loadUrl(url);
@@ -267,9 +275,12 @@ public class SiteView extends Activity {
                         boolean kop = cur != null && cur.contains(":8139");
                         boolean g2 = (cur != null && cur.contains(":8142"))
                                 || (realm != null && realm.toLowerCase().contains("go2rtc"));
-                        String key = kop ? "kopia" : (g2 ? "go2rtc" : "caddy");
+                        boolean sx = (cur != null && cur.contains(":8145"))
+                                || (realm != null && realm.toLowerCase().contains("searxng"));
+                        String key = kop ? "kopia" : (g2 ? "go2rtc" : (sx ? "searxng" : "caddy"));
                         String rel = kop ? "rootfs/opt/kopia/.admin-pwd"
-                                : (g2 ? "rootfs/opt/go2rtc/.admin-pwd" : "rootfs/opt/caddy/.admin-pwd");
+                                : (g2 ? "rootfs/opt/go2rtc/.admin-pwd"
+                                : (sx ? "rootfs/opt/searxng/.admin-pwd" : "rootfs/opt/caddy/.admin-pwd"));
                         android.content.SharedPreferences sp = getSharedPreferences("svcauth", MODE_PRIVATE);
                         String pwd = sp.getString(key, "");
                         if (pwd.isEmpty()) {
