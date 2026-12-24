@@ -88,9 +88,11 @@
 
 | 70 | 3.5.100 | 服务商店新增 TiddlyWiki / Node-RED / GoatCounter | 服务商店扩展到 54 个模板 / 6 类：新增 TiddlyWiki 个人维基（:8126，固定兼容 Node 18 的 5.3.8，HTTP Basic `admin` 随机强密码）、Node-RED 自动化流程（:8127，4.1.20，内置 npm 10.9.2 CLI 安装避免 apt 拉 499 包与 xz-utils postinst 失败，Web 登录 `admin` 随机强密码，`/auth/token` 换 token，核心流程编辑器可用）、GoatCounter 网站统计（:8128，v2.7.0 arm64 单二进制 + SQLite，登录邮箱 `admin@goatcounter.local` 随机强密码，`/` 303、登录 303 → 带 Cookie 200）；V1986A clean 安装 3.5.100 / 392 并逐一验证三个服务运行与登录；五号机离线待回归。**已完成** |
 
+| 71 | 3.5.101 | 服务商店新增 ttyd / CyberChef / PocketBase / ddns-go | 服务商店扩展到 58 个模板 / 6 类：新增 ttyd 网页终端（:8129，固定 1.7.7 arm64，HTTP Basic `admin` 随机强密码，浏览器直接执行 Debian 命令）、CyberChef 编解码工具箱（:8130，固定 v11.7.0，PHP 8.2 + HTTP Basic，Base64/URL/哈希/加解密/JSON/CSV 等）、PocketBase 轻量后端（:8131，固定 v0.40.6 单二进制 + SQLite，自动创建超管 `admin@pocketbase.local` 随机强密码，`/api/health` 与超管登录通过）、ddns-go 动态域名（:8132，固定 v6.18.3，初始 config.yaml 写入 `admin` 随机强密码，`/` 307 → `/login` 登录成功）；修复 ttyd 日志 `lws_socket_bind` 命中过宽 `bind: ` 规则误报端口占用；五号机 `2020ba9a` 安装最终 3.5.101 / 393 并 clean 重编重装，4 个模板逐一安装运行与接口/登录验证通过。**已完成** |
+
 ## 后续候选（未开始）
 
-3.5.100 已完成，下一版本候选待规划。
+3.5.101 已完成，下一版本候选待规划。
 
 ## 延后 / 不排期
 
