@@ -1419,7 +1419,13 @@ final class Templates {
                         + " && printf '%s\\n' '#!/bin/sh'"
                         + " 'export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'"
                         + " 'cd /opt/dufs'"
-                        + " \"exec ./dufs --allow-all --auth admin:$PWDV@/:rw -b 0.0.0.0 -p 5050 /root\""
+                        /* 3.5.106：不能绑 0.0.0.0——dufs 0.48 绑通配地址会先 getifaddrs 枚举网卡，
+                           Android 11+ 的 guest 进程被系统拒绝（EACCES），报 Failed to get local interface addresses。
+                           改读 App 每次执行前写好的 /tmp/agentos-lan-ip 绑具体局域网 IP；旧安装由 App 升级迁移。 */
+                        + " 'IP=$(cat /tmp/agentos-lan-ip 2>/dev/null)'"
+                        + " 'if [ -z \"$IP\" ]; then IP=__LAN_IP__; fi'"
+                        + " 'if [ \"$IP\" = \"127.0.0.1\" ]; then BIND=127.0.0.1; else BIND=127.0.0.1,$IP; fi'"
+                        + " \"exec ./dufs --allow-all --auth admin:$PWDV@/:rw -b \\$BIND -p 5050 /root\""
                         + " > serve.sh"
                         + " && chmod +x serve.sh"
                         + " && sh -n serve.sh"
@@ -4234,7 +4240,10 @@ final class Templates {
                 "/opt/searxng",
                 "隐私元搜索：聚合 Google / Bing / DuckDuckGo 等多个搜索引擎，不追踪、不画像，返回网页与 JSON 结果"
                         + "（HTTP Basic 账号 admin，随机强密码；App 内置浏览器自动回填）",
-                proxyFirst("https://github.com/searxng/searxng/archive/83df62b08fba75f8bc54de31e44a105291cbd125.tar.gz"),
+                /* 3.5.106：改走 Gitee Release tpl 附件（国内直连），GitHub 镜像留兜底；
+                   一号机反馈「下载安装失败」，GitHub 加速镜像在个别网络会返回 200 错误页/超时。 */
+                preferGitee("searxng-83df62b0.tar.gz",
+                        "https://github.com/searxng/searxng/archive/83df62b08fba75f8bc54de31e44a105291cbd125.tar.gz"),
                 "/opt/searxng/searxng.tar.gz",
                 "mkdir -p /opt/searxng && cd /opt/searxng"
                         + " && unzip -o -q seed.zip"
@@ -4249,15 +4258,16 @@ final class Templates {
                         + " 'GIT_URL = \"https://github.com/searxng/searxng\"'"
                         + " 'GIT_BRANCH = \"master\"'"
                         + " > \"$SRC/searx/version_frozen.py\""
-                        + " && if [ ! -x venv/bin/pip ]; then python3 -m venv venv; fi"
-                        + " && venv/bin/pip install --no-cache-dir -q --retries 3 --timeout 60 -i https://pypi.tuna.tsinghua.edu.cn/simple -r \"$SRC/requirements.txt\""
+                        + " && if [ ! -x venv/bin/pip ]; then rm -rf venv; python3 -m venv venv; fi"
+                        + " && ( venv/bin/pip install --no-cache-dir -q --prefer-binary --retries 3 --timeout 60 -i https://pypi.tuna.tsinghua.edu.cn/simple -r \"$SRC/requirements.txt\""
+                        + " || venv/bin/pip install --no-cache-dir -q --prefer-binary --retries 3 --timeout 60 -i https://mirrors.aliyun.com/pypi/simple -r \"$SRC/requirements.txt\" )"
                         + " && cp \"$SRC/searx/limiter.toml\" limiter.toml"
                         + " && SECRET=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \\n')"
                         + " && sed -i \"s/REPLACE_BY_AFTER_SCRIPT/$SECRET/\" settings.yml"
                         + " && chmod +x start.sh && sh -n start.sh"
                         + " && venv/bin/python -c \"import ast;ast.parse(open('auth_wrapper.py').read())\""
                         + " && echo SEARXNG-OK",
-                "python3 python3-venv python3-pip",
+                "python3 python3-venv python3-pip unzip",
                 startCmd("/opt/searxng", "sh start.sh", "8145"),
                 "/opt/searxng/settings.yml",
                 "",

@@ -199,6 +199,15 @@ public class SiteView extends Activity {
                     web.setHttpAuthUsernamePassword("localhost", "SearXNG", "admin", sp);
                 }
             }
+            /* 3.5.106：dufs(5050) 也是 HTTP Basic（账号 admin，密码在 .dufs-pwd） */
+            if (url.contains(":5050")) {
+                String dp = readSvcPwd("rootfs/opt/dufs/.dufs-pwd");
+                if (!dp.isEmpty()) {
+                    web.setHttpAuthUsernamePassword("127.0.0.1", "dufs", "admin", dp);
+                    web.setHttpAuthUsernamePassword("127.0.0.1", "DUFS", "admin", dp);
+                    web.setHttpAuthUsernamePassword("localhost", "dufs", "admin", dp);
+                }
+            }
         } catch (Throwable ignored) {
         }
         web.loadUrl(url);
@@ -277,10 +286,13 @@ public class SiteView extends Activity {
                                 || (realm != null && realm.toLowerCase().contains("go2rtc"));
                         boolean sx = (cur != null && cur.contains(":8145"))
                                 || (realm != null && realm.toLowerCase().contains("searxng"));
-                        String key = kop ? "kopia" : (g2 ? "go2rtc" : (sx ? "searxng" : "caddy"));
+                        boolean df = (cur != null && cur.contains(":5050"))
+                                || (realm != null && realm.toLowerCase().contains("dufs"));
+                        String key = kop ? "kopia" : (g2 ? "go2rtc" : (sx ? "searxng" : (df ? "dufs" : "caddy")));
                         String rel = kop ? "rootfs/opt/kopia/.admin-pwd"
                                 : (g2 ? "rootfs/opt/go2rtc/.admin-pwd"
-                                : (sx ? "rootfs/opt/searxng/.admin-pwd" : "rootfs/opt/caddy/.admin-pwd"));
+                                : (sx ? "rootfs/opt/searxng/.admin-pwd"
+                                : (df ? "rootfs/opt/dufs/.dufs-pwd" : "rootfs/opt/caddy/.admin-pwd")));
                         android.content.SharedPreferences sp = getSharedPreferences("svcauth", MODE_PRIVATE);
                         String pwd = sp.getString(key, "");
                         if (pwd.isEmpty()) {

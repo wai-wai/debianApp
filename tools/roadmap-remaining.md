@@ -95,10 +95,11 @@
 | 74 | 3.5.104 | 服务商店新增 Wakapi / Wallabag / go2rtc 与内置浏览器 Basic 自动登录 | 已实现 Wakapi 编程统计（`:8140`，v2.20.0，SQLite，admin 随机强密码并关闭注册）、Wallabag 稍后读（`:8141`，v2.6.19，PHP + SQLite，确定性创建超级管理员并启用 OPcache，Web 登录进入快速开始）、go2rtc 摄像头网关（`:8142`，v1.11.0，额外 8554/8555，admin 随机密码同时保护 Web/RTSP）；App `openLocalUrl` 对 8139/8142 走内置 SiteView，预注册 Basic 凭据并回填 `.admin-pwd`，App 内直接进入 go2rtc Dashboard；五号机 `2020ba9a` clean 安装 3.5.104 / 396 后三个服务安装、登录与访问验证通过。**已完成** |
 
 | 75 | 3.5.105 | 服务商店新增 Shlink / Calibre-Web / SearXNG 与 Shlink 网页客户端 WebView 兼容 | 已实现 Shlink 短链接（`:8143`，v4.3.1，PHP 8.2 + SQLite，API Key 凭据卡，SQLite 3.40 `CONCAT` 迁移补丁；内置 shlink-web-client v4.2.0 + polyfill，规避 4.4.1+ Tailwind v4 在 WebView 83 的 `@layer/oklch` 无样式与 `crypto.randomUUID` 缺失，App 内置浏览器添加本机服务器后进入 Overview 面板）、Calibre-Web 电子书库（`:8144`，v0.6.28 源码 venv + 离线 wheel，自动建空书库与 `admin` 随机强密码，后台 `/admin/view`）、SearXNG 元搜索（`:8145`，固定 commit `83df62b0`，venv + 纯 wheel，零依赖 Basic Auth WSGI 包装 realm `SearXNG`，App 预注册自动回填凭据）；五号机 `2020ba9a` clean 构建 3.5.105 / 397 安装后三模板真机验证通过。**已完成** |
+| 76 | 3.5.106 | 修复 dufs 启动 Permission denied 与 SearXNG 下载安装失败 | 已修复：dufs 不再用 `-b 0.0.0.0`（Android 11+ 拒绝 guest `getifaddrs` 网卡枚举，报 `Failed to get local interface addresses / Permission denied (os error 13)`），宿主每次执行 guest 命令前把当前 WiFi IPv4 写入 `/tmp/agentos-lan-ip`，脚本显式绑定 `127.0.0.1,<局域网 IP>`，旧脚本由 `onCreate` 延时迁移；内置浏览器支持 5050 并自动回填 `.dufs-pwd` Basic 凭据；SearXNG 下载首选 Gitee `tpl` 附件 `searxng-83df62b0.tar.gz`，venv 缺 pip 先删重建、pip `--prefer-binary` 且清华源失败切阿里云源、apt 补 `unzip`；五号机 `2020ba9a` 验证 dufs 本地与 LAN 401/200、内置浏览器进目录页，SearXNG 全新安装成功（`SEARXNG-OK`）且 `engines=github` 返回 30 条结果。**已完成** |
 
 ## 后续候选（未开始）
 
-3.5.105 已完成，下一版本候选待规划。
+3.5.106 已完成，下一版本候选待规划。
 
 ## 延后 / 不排期
 

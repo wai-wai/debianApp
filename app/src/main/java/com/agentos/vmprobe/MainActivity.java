@@ -76,12 +76,39 @@ public class MainActivity extends Activity {
     static final int PTY_SLOT = 2;
 
     static String nativeExecExternal(String filesDir, String cmd, String outPath, int slot) {
+        writeGuestLanIp(filesDir);
         return nativeExec(filesDir, cmd, outPath, slot);
     }
 
     /** 给 AutoStart 用：没有界面时补自启，走 3 号槽，不跟任务/终端抢 */
     static String nativeExecAnyExternal(String filesDir, String cmd, String outPath) {
+        writeGuestLanIp(filesDir);
         return nativeExecAny(filesDir, cmd, outPath);
+    }
+
+    /**
+     * 3.5.106：把当前局域网 IPv4 落进 guest 的 /tmp/agentos-lan-ip，给需要显式绑定地址的服务脚本读。
+     * Android 11+ 上 guest 进程调 getifaddrs() 枚举网卡会被系统 seccomp/SELinux 拒绝（EACCES），
+     * 例如 dufs 绑 0.0.0.0 时会先枚举本机地址然后报「Failed to get local interface addresses」；
+     * Java 侧 NetworkInterface 可以正常拿到 wlan0 地址，启动前写文件、脚本读文件传 -b <IP> 即可绕开。
+     */
+    static void writeGuestLanIp(String filesDir) {
+        try {
+            if (filesDir == null) return;
+            String ip = lanIp();
+            if (ip == null || ip.isEmpty()) ip = "127.0.0.1";
+            File tmp = new File(filesDir, "rootfs/tmp");
+            if (!tmp.isDirectory()) {
+                //noinspection ResultOfMethodCallIgnored
+                tmp.mkdirs();
+            }
+            File f = new File(tmp, "agentos-lan-ip");
+            if (f.isFile() && ip.equals(readTextFile(f).trim())) return;
+            try (java.io.FileOutputStream fo = new java.io.FileOutputStream(f)) {
+                fo.write(ip.getBytes("UTF-8"));
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     static void nativeKillExternal(int slot) {
@@ -513,6 +540,8 @@ public class MainActivity extends Activity {
         selectTab(6);
         /* 3.5.24：旧版升级时把代理默认关闭迁移一次，必须赶在补自启之前 */
         ui.postDelayed(this::migrateMihomoPowerOnce, 1200);
+        /* 3.5.106：老版本装的 dufs serve.sh 还写着 -b 0.0.0.0（Android 11+ 会枚举网卡被拒），升级后自动改成读局域网 IP */
+        ui.postDelayed(this::migrateDufsServeOnce, 300);
         /* rootfs 起来要一会儿，晚一点再补自启，太早跑会连不上 rootfs */
         ui.postDelayed(this::autoStartServices, 2500);
         /* 3.4.4：站点一起来就挂前台服务（不等任务），否则切到浏览器就被冻 */
@@ -8778,7 +8807,8 @@ public class MainActivity extends Activity {
         }
         /* 3.5.105：新增的 Shlink(8143) / Calibre-Web(8144) / SearXNG(8145) 也走 App 内置浏览器：
            SearXNG 是 HTTP Basic，由 SiteView 自动回填 .admin-pwd；另外两个自带登录页 */
-        if ("8143".equals(port) || "8144".equals(port) || "8145".equals(port)) {
+        if ("8143".equals(port) || "8144".equals(port) || "8145".equals(port)
+                || "5050".equals(port)) {
             openSiteView("http://127.0.0.1:" + port + "/");
             return;
         }
@@ -14223,6 +14253,45 @@ public class MainActivity extends Activity {
 
     private void setMihomoPowerPref(boolean on) {
         getSharedPreferences(MIHOMO_PREF, MODE_PRIVATE).edit().putBoolean("power", on).apply();
+    }
+
+    /**
+     * 3.5.106：把旧版 dufs 的 serve.sh 迁到「显式绑定局域网 IP」。
+     * 旧脚本写死 -b 0.0.0.0，dufs 0.48 在绑通配地址时会调用 getifaddrs 枚举本机网卡；
+     * 一号机 Android 16 上该调用被系统拒绝（EACCES），服务直接退出：Failed to get local interface addresses。
+     * 新脚本改为读 App 每次启动前写好的 /tmp/agentos-lan-ip，只绑具体 IPv4，不再枚举网卡。
+     */
+    private void migrateDufsServeOnce() {
+        try {
+            writeGuestLanIp(getFilesDir().getAbsolutePath());
+            File dir = new File(getFilesDir(), "rootfs/opt/dufs");
+            File sh = new File(dir, "serve.sh");
+            if (!sh.isFile()) return;
+            String old = readTextFile(sh);
+            if (!old.contains("./dufs") || old.contains("BIND=")) return;
+            String pwd = "";
+            File pf = new File(dir, ".dufs-pwd");
+            if (pf.isFile()) pwd = readTextFile(pf).trim();
+            if (pwd.isEmpty()) {
+                java.util.regex.Matcher m = java.util.regex.Pattern
+                        .compile("admin:([^@\\s]+)@").matcher(old);
+                if (m.find()) pwd = m.group(1);
+            }
+            if (pwd.isEmpty()) return;
+            String body = "#!/bin/sh\n"
+                    + "export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n"
+                    + "cd /opt/dufs\n"
+                    + "IP=$(cat /tmp/agentos-lan-ip 2>/dev/null)\n"
+                    + "if [ -z \"$IP\" ]; then IP=127.0.0.1; fi\n"
+                    + "if [ \"$IP\" = \"127.0.0.1\" ]; then BIND=127.0.0.1; else BIND=127.0.0.1,$IP; fi\n"
+                    + "exec ./dufs --allow-all --auth admin:" + pwd + "@/:rw -b $BIND -p 5050 /root\n";
+            if (writeTextIfChanged(sh, body)) {
+                //noinspection ResultOfMethodCallIgnored
+                sh.setExecutable(true, false);
+                appendLog("dufs 启动脚本已修复：改为绑定本机局域网 IP（避开 Android 16 拦截网卡枚举）");
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     /** 3.5.27：代理总开关偏好（后台守护是否生效） */
@@ -24252,7 +24321,7 @@ public class MainActivity extends Activity {
      * 手机在局域网里的 IPv4（没连 WiFi 就返回空串）。
      * 服务跟 app 同一个网络命名空间，所以同一个 WiFi 下的电脑用这个地址也能打开。
      */
-    private String lanIp() {
+    static String lanIp() {
         try {
             java.util.Enumeration<java.net.NetworkInterface> nis = java.net.NetworkInterface.getNetworkInterfaces();
             while (nis != null && nis.hasMoreElements()) {
