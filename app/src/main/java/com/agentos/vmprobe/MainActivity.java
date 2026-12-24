@@ -12938,6 +12938,10 @@ public class MainActivity extends Activity {
             case "tiddlywiki": return Icons.FILE;
             case "nodered": return Icons.BRANCH;
             case "goatcounter": return Icons.GAUGE;
+            case "ttyd": return Icons.TERM;
+            case "cyberchef": return Icons.CODE;
+            case "pocketbase": return Icons.BOX;
+            case "ddnsgo": return Icons.GLOBE;
             default: return Icons.PLUG;
         }
     }
@@ -20082,6 +20086,10 @@ public class MainActivity extends Activity {
             case "tiddlywiki": return "/opt/tiddlywiki/.admin-pwd";
             case "nodered": return "/opt/nodered/.admin-pwd";
             case "goatcounter": return "/opt/goatcounter/.admin-pwd";
+            case "ttyd": return "/opt/ttyd/.admin-pwd";
+            case "cyberchef": return "/opt/cyberchef/.admin-pwd";
+            case "pocketbase": return "/opt/pocketbase/.admin-pwd";
+            case "ddnsgo": return "/opt/ddns-go/.admin-pwd";
             default: return "";
         }
     }
@@ -20148,6 +20156,10 @@ public class MainActivity extends Activity {
         if (dir.contains("tiddlywiki")) return "tiddlywiki";
         if (dir.contains("nodered")) return "nodered";
         if (dir.contains("goatcounter")) return "goatcounter";
+        if (dir.contains("ttyd")) return "ttyd";
+        if (dir.contains("cyberchef")) return "cyberchef";
+        if (dir.contains("pocketbase")) return "pocketbase";
+        if (dir.contains("ddns-go") || dir.contains("ddnsgo")) return "ddnsgo";
         return "";
     }
 
@@ -20199,6 +20211,10 @@ public class MainActivity extends Activity {
             case "tiddlywiki": return "TiddlyWiki 个人维基";
             case "nodered": return "Node-RED 自动化流程";
             case "goatcounter": return "GoatCounter 网站统计";
+            case "ttyd": return "ttyd 网页终端";
+            case "cyberchef": return "CyberChef 编解码工具箱";
+            case "pocketbase": return "PocketBase 轻量后端";
+            case "ddnsgo": return "ddns-go 动态域名";
             default: return key;
         }
     }
@@ -20906,6 +20922,23 @@ public class MainActivity extends Activity {
                 note = "网页后台登录邮箱与密码（HTTP 入口；登录邮箱 admin@goatcounter.local，装时已创建管理员）";
                 acct = "邮箱  admin@goatcounter.local　密码  ";
                 break;
+            case "ttyd":
+                title = "ttyd 网页终端";
+                note = "网页 HTTP Basic 登录账号密码（HTTP 入口；账号 admin，登录后直接进入 Debian 终端）";
+                break;
+            case "cyberchef":
+                title = "CyberChef 编解码工具箱";
+                note = "网页 HTTP Basic 登录账号密码（HTTP 入口；账号 admin，支持 Base64 / 哈希 / 加解密 / 格式转换）";
+                break;
+            case "pocketbase":
+                title = "PocketBase 轻量后端";
+                note = "管理后台登录邮箱与密码（HTTP 入口；地址 /_/ ，登录邮箱 admin@pocketbase.local，装时已创建超级管理员）";
+                acct = "邮箱  admin@pocketbase.local　密码  ";
+                break;
+            case "ddnsgo":
+                title = "ddns-go 动态域名";
+                note = "网页管理后台登录账号密码（HTTP 入口；账号 admin，登录后在页面里配置 DNS 服务商与域名）";
+                break;
             default: return null;
         }
         final String pwd = authPwdOf(key);
@@ -20935,7 +20968,9 @@ public class MainActivity extends Activity {
         box.addView(tv);
         final String acctCopy = (acct.startsWith("管理令牌") || acct.startsWith("管理口令")) ? pwd
                 : ("shiori".equals(key) ? ("shiori\n" + pwd)
-                : ("linkace".equals(key) ? ("admin@example.com\n" + pwd) : ("admin\n" + pwd)));
+                : ("linkace".equals(key) ? ("admin@example.com\n" + pwd)
+                : ("pocketbase".equals(key) ? ("admin@pocketbase.local\n" + pwd)
+                : ("admin\n" + pwd))));
         TextView cp = ghostBtn("复制账号密码", ACCENT, v -> {
             copyText("账号密码", acctCopy);
         });
@@ -23389,6 +23424,10 @@ public class MainActivity extends Activity {
             case "tiddlywiki": return new String[]{"效率", "✎", "个人维基笔记，双向链接与标签整理", "", ""};
             case "nodered": return new String[]{"运维", "⇄", "拖拽式自动化流程，把定时、HTTP 与通知连起来", "", ""};
             case "goatcounter": return new String[]{"运维", "◉", "轻量网站访问统计，不用 Cookie 与个人画像", "", ""};
+            case "ttyd": return new String[]{"运维", ">_", "浏览器里的 Debian 终端，执行命令与看日志", "", ""};
+            case "cyberchef": return new String[]{"效率", "⚙", "编解码、哈希、加解密与格式转换工具箱", "", ""};
+            case "pocketbase": return new String[]{"开发", "◈", "轻量数据库与 REST 后端，自带管理后台", "", ""};
+            case "ddnsgo": return new String[]{"运维", "⇄", "动态 DNS 自动更新，支持常见 DNS 服务商", "", ""};
             default: {
                 String d = t.note == null ? "" : t.note;
                 int cut = d.indexOf('：');
@@ -28386,7 +28425,6 @@ public class MainActivity extends Activity {
     private static final String[][] SVC_ERR_RULES = {
             {"address already in use", "端口被别的程序占着", "收掉占端口的再重启", "reclaim"},
             {"failed to bind", "端口被别的程序占着", "收掉占端口的再重启", "reclaim"},
-            {"bind: ", "端口被别的程序占着", "收掉占端口的再重启", "reclaim"},
             {"text file busy", "程序文件正被旧进程占着", "收掉旧进程再重启", "reclaim"},
             {"connection refused", "端口上没人接（多半是自己连自己）", "先把这条服务拉起来", "restart"},
             {"failed to connect", "端口上没人接（多半是自己连自己）", "先把这条服务拉起来", "restart"},

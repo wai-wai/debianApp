@@ -166,6 +166,10 @@ final class Templates {
                 case "tiddlywiki": return 20;
                 case "nodered": return 30;
                 case "goatcounter": return 13;
+                case "ttyd": return 2;
+                case "cyberchef": return 85;
+                case "pocketbase": return 12;
+                case "ddnsgo": return 5;
                 default: return 0;
             }
         }
@@ -1056,11 +1060,14 @@ final class Templates {
             case "adminer":
             case "ittools":
             case "mailpit":
+            case "cyberchef":
+            case "pocketbase":
                 return "开发网站";
             case "adguardhome":
             case "frp":
             case "mihomo":
             case "vaultwarden":
+            case "ddnsgo":
                 return "网络安全";
             case "memos":
             case "shiori":
@@ -1094,6 +1101,7 @@ final class Templates {
             case "statping":
             case "nodered":
             case "goatcounter":
+            case "ttyd":
                 return "监控运维";
             default:
                 return "其他";
@@ -1136,6 +1144,10 @@ final class Templates {
             case "tiddlywiki":
             case "nodered":
             case "goatcounter":
+            case "ttyd":
+            case "cyberchef":
+            case "pocketbase":
+            case "ddnsgo":
                 return true;
             default:
                 return false;
@@ -3377,6 +3389,136 @@ final class Templates {
                 "",
                 startCmd("/opt/goatcounter", "sh start.sh", "8128"),
                 "/opt/goatcounter/start.sh",
+                ""));
+
+        out.add(new Tpl(
+                "ttyd",
+                "ttyd 网页终端",
+                "8129",
+                "/opt/ttyd",
+                "浏览器里的 Debian 终端：网页执行命令、看日志、改文件，HTTP Basic 随机强密码（账号 admin）",
+                proxyFirst("https://github.com/tsl0922/ttyd/releases/download/1.7.7/ttyd.aarch64"),
+                "/opt/ttyd/ttyd",
+                "mkdir -p /opt/ttyd && cd /opt/ttyd"
+                        + " && chmod +x ttyd"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd"
+                        + " && printf '%s\\n'"
+                        + " '#!/bin/sh'"
+                        + " 'export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'"
+                        + " 'export HOME=/root'"
+                        + " 'export TERM=xterm-256color'"
+                        + " 'P=$(cat /opt/ttyd/.admin-pwd)'"
+                        + " 'exec /opt/ttyd/ttyd -p 8129 -i 0.0.0.0 -c \"admin:$P\" -t disableLeaveAlert=true -t fontSize=15 /bin/bash'"
+                        + " > start.sh"
+                        + " && chmod +x start.sh"
+                        + " && sh -n start.sh"
+                        + " && test -x ttyd"
+                        + " && echo TTYD-OK",
+                "",
+                startCmd("/opt/ttyd", "sh start.sh", "8129"),
+                "/opt/ttyd/start.sh",
+                ""));
+
+        out.add(new Tpl(
+                "cyberchef",
+                "CyberChef 编解码工具箱",
+                "8130",
+                "/opt/cyberchef",
+                "浏览器里的数据处理神器：Base64、URL、哈希、加解密、JSON/CSV 转换与正则提取，HTTP Basic 随机强密码（账号 admin）",
+                proxyFirst("https://github.com/gchq/CyberChef/releases/download/v11.7.0/CyberChef_2380912b8dc8bff57db7bee5826f03ce1ea9cbba.zip"),
+                "/opt/cyberchef/cyberchef.zip",
+                "mkdir -p /opt/cyberchef && cd /opt/cyberchef"
+                        + " && unzip -qo cyberchef.zip"
+                        + " && rm -f cyberchef.zip"
+                        + " && test -f CyberChef_v11.7.0.html"
+                        + " && cp -f CyberChef_v11.7.0.html index.html"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd"
+                        + " && printf '%s\\n'"
+                        + " '<?php'"
+                        + " '$pwd = trim(@file_get_contents(__DIR__ . \"/.admin-pwd\"));'"
+                        + " '$u = isset($_SERVER[\"PHP_AUTH_USER\"]) ? $_SERVER[\"PHP_AUTH_USER\"] : \"\";'"
+                        + " '$p = isset($_SERVER[\"PHP_AUTH_PW\"]) ? $_SERVER[\"PHP_AUTH_PW\"] : \"\";'"
+                        + " 'if ($u === \"\" && !empty($_SERVER[\"HTTP_AUTHORIZATION\"]) && preg_match(\"/^Basic\\\\s+(.+)$/i\", $_SERVER[\"HTTP_AUTHORIZATION\"], $m)) {'"
+                        + " '    $d = base64_decode($m[1]);'"
+                        + " '    if (strpos($d, \":\") !== false) { list($u, $p) = explode(\":\", $d, 2); }'"
+                        + " '}'"
+                        + " 'if ($pwd === \"\" || $u !== \"admin\" || !hash_equals($pwd, $p)) {'"
+                        + " '    header(\"WWW-Authenticate: Basic realm=\\\"CyberChef\\\"\");'"
+                        + " '    http_response_code(401);'"
+                        + " '    echo \"Authentication required\";'"
+                        + " '    exit;'"
+                        + " '}'"
+                        + " '$uri = urldecode(parse_url($_SERVER[\"REQUEST_URI\"], PHP_URL_PATH));'"
+                        + " 'if ($uri === \"/\" || is_file(__DIR__ . $uri)) { return false; }'"
+                        + " 'http_response_code(404); echo \"Not found\"; exit;'"
+                        + " > router.php"
+                        + " && php -l router.php >/dev/null"
+                        + " && test -s index.html"
+                        + " && echo CYBERCHEF-OK",
+                "unzip php8.2-cli",
+                startCmd("/opt/cyberchef", "php -S 0.0.0.0:8130 -t /opt/cyberchef /opt/cyberchef/router.php", "8130"),
+                "/opt/cyberchef/router.php",
+                ""));
+
+        out.add(new Tpl(
+                "pocketbase",
+                "PocketBase 轻量后端",
+                "8131",
+                "/opt/pocketbase",
+                "单文件数据库 + REST API + 管理后台：SQLite 存储、表结构可视化设计，适合做小工具后端（登录邮箱 admin@pocketbase.local）",
+                proxyFirst("https://github.com/pocketbase/pocketbase/releases/download/v0.40.6/pocketbase_0.40.6_linux_arm64.zip"),
+                "/opt/pocketbase/pocketbase.zip",
+                "mkdir -p /opt/pocketbase/pb_data && cd /opt/pocketbase"
+                        + " && unzip -qo pocketbase.zip"
+                        + " && rm -f pocketbase.zip"
+                        + " && chmod +x pocketbase"
+                        + " && ./pocketbase --version"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd"
+                        + " && P=$(cat .admin-pwd)"
+                        + " && if [ ! -f .admin-created ]; then ./pocketbase superuser create admin@pocketbase.local \"$P\" --dir /opt/pocketbase/pb_data && touch .admin-created; fi"
+                        + " && printf '%s\\n'"
+                        + " '#!/bin/sh'"
+                        + " 'export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'"
+                        + " 'exec /opt/pocketbase/pocketbase serve --http=0.0.0.0:8131 --dir=/opt/pocketbase/pb_data'"
+                        + " > start.sh"
+                        + " && chmod +x start.sh"
+                        + " && sh -n start.sh"
+                        + " && echo POCKETBASE-OK",
+                "unzip",
+                startCmd("/opt/pocketbase", "sh start.sh", "8131"),
+                "/opt/pocketbase/start.sh",
+                ""));
+
+        out.add(new Tpl(
+                "ddnsgo",
+                "ddns-go 动态域名",
+                "8132",
+                "/opt/ddns-go",
+                "把家里宽带的动态公网 IP 自动同步到域名：支持阿里云、腾讯云、Cloudflare、DNSPod 等常见 DNS，网页登录账号 admin 随机强密码",
+                proxyFirst("https://github.com/jeessy2/ddns-go/releases/download/v6.18.3/ddns-go_6.18.3_linux_arm64.tar.gz"),
+                "/opt/ddns-go/ddns-go.tar.gz",
+                "mkdir -p /opt/ddns-go && cd /opt/ddns-go"
+                        + " && tar xzf ddns-go.tar.gz ddns-go"
+                        + " && chmod +x ddns-go"
+                        + " && ./ddns-go -v"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd"
+                        + " && if [ ! -s config.yaml ]; then printf 'Username: admin\\nPassword: %s\\nNotAllowWanAccess: false\\nLang: zh\\n' \"$(cat .admin-pwd)\" > config.yaml; fi"
+                        + " && chmod 600 config.yaml"
+                        + " && printf '%s\\n'"
+                        + " '#!/bin/sh'"
+                        + " 'export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'"
+                        + " 'exec /opt/ddns-go/ddns-go -l :8132 -f 300 -c /opt/ddns-go/config.yaml'"
+                        + " > start.sh"
+                        + " && chmod +x start.sh"
+                        + " && sh -n start.sh"
+                        + " && echo DDNSGO-OK",
+                "",
+                startCmd("/opt/ddns-go", "sh start.sh", "8132"),
+                "/opt/ddns-go/config.yaml",
                 ""));
 
         return out;
