@@ -3,7 +3,7 @@
 ## 基本信息
 
 - 版本：`versionName 3.5.103` / `versionCode 395`
-- Gitee Release：`https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.103`
+- Gitee Release：`https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.103`（Release ID `1505630`，13 个附件：`apk.part0` ~ `apk.part11` + `apk-manifest.json`；自动源码包 2 个）
 - 构建：`v3.5.103`，clean 离线构建，`app-debug.apk` 191,163,005 B，SHA-256 `7b82fd80457bbdf4c43fe83c2463559218ffdc560317c1ecbf7675729a71efcc`
 - 在线验证机：五号机 `2020ba9a`（vivo V1921A，Android 10，IP `192.168.0.5`），最终 clean 包安装 3.5.103 / 395，lastUpdateTime `2026-12-24 13:58:58`
 - 模板资源：Uptime Kuma 离线 bundle 已上传到 Gitee `tpl` release（Release ID `1486914`）：`https://gitee.com/smalleryuan/debian-app/releases/download/tpl/uptime-kuma-1.23.16-bundle.tar.gz`（12,422,858 B，SHA-256 `6b2c04d118d31ba7f5319bb80fc6c80e054e28e4ca253534df59a9e1a7aaa41f`）
