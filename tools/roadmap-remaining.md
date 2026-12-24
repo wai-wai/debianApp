@@ -92,10 +92,11 @@
 
 | 72 | 3.5.102 | 服务商店新增 OliveTin / Gopeed / BentoPDF / SSHwifty，服务详情增加后台管理直达 | 服务商店扩展到 62 个模板 / 6 类：新增 OliveTin 网页运维面板（:8133，固定 3000.24.3，admin + 随机强密码，6 个运维按钮，补生成空 sessions.yaml 消除告警）、Gopeed 全能下载器（:8134，v2.0.0，HTTP/HTTPS/FTP/HLS/BT/磁力）、BentoPDF 本地 PDF 工具箱（:8135，2.8.12，php -S + router.php 静态服务，HTTP Basic、COOP/COEP、WASM MIME 正确、禁止 router.php 与点文件访问）、SSHwifty 网页 SSH 客户端（:8136，0.4.15-beta，访问口令随机强密码）；服务详情页对 15 个带后台模板显示「后台管理」行，点一下在内置网页视图直达（实测 PocketBase / maccms / Gitea / SFTPGo / Baikal / Cloudreve / Gokapi / DokuWiki / PicoShare）；`probe.c` 增加 `inotify_add_watch` 路径翻译修复 Go fsnotify 监听 guest 配置报 ENOENT；`guestRun()` 在 3 号槽被开机自启占用时退到空闲槽；五号机 `2020ba9a` 安装最终 3.5.102 / 394（11:41:07），4 个模板逐一安装运行并验证鉴权、响应头、日志与后台入口。**已完成** |
 | 73 | 3.5.103 | 服务商店新增 Uptime Kuma / Rclone / Kopia | 已实现 Uptime Kuma 网站监控（`:8137`，1.23.16 离线 bundle 自动创建 admin）、Rclone 云盘传输（`:8138`，网页自动登录 18138 Dashboard）、Kopia 备份恢复（`:8139`，本机加密仓库 + Basic Auth 自动回填）；五号机 clean 安装 3.5.103 / 395 真机验证三个服务运行正常。**已完成** |
+| 74 | 3.5.104 | 服务商店新增 Wakapi / Wallabag / go2rtc 与内置浏览器 Basic 自动登录 | 已实现 Wakapi 编程统计（`:8140`，v2.20.0，SQLite，admin 随机强密码并关闭注册）、Wallabag 稍后读（`:8141`，v2.6.19，PHP + SQLite，确定性创建超级管理员并启用 OPcache，Web 登录进入快速开始）、go2rtc 摄像头网关（`:8142`，v1.11.0，额外 8554/8555，admin 随机密码同时保护 Web/RTSP）；App `openLocalUrl` 对 8139/8142 走内置 SiteView，预注册 Basic 凭据并回填 `.admin-pwd`，App 内直接进入 go2rtc Dashboard；五号机 `2020ba9a` clean 安装 3.5.104 / 396 后三个服务安装、登录与访问验证通过。**已完成** |
 
 ## 后续候选（未开始）
 
-3.5.103 已完成，下一版本候选待规划。
+3.5.104 已完成，下一版本候选待规划。
 
 ## 延后 / 不排期
 

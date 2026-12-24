@@ -177,6 +177,9 @@ final class Templates {
                 case "uptimekuma": return 14;
                 case "rclone": return 28;
                 case "kopia": return 16;
+                case "wakapi": return 16;
+                case "wallabag": return 67;
+                case "go2rtc": return 8;
                 default: return 0;
             }
         }
@@ -1061,6 +1064,7 @@ final class Templates {
             case "dokuwiki": return "/doku.php?id=start&do=admin";
             case "picoshare": return "/login";
             case "pocketbase": return "/_/";
+            case "wallabag": return "/settings";
             default: return "";
         }
     }
@@ -1123,6 +1127,8 @@ final class Templates {
             case "linkace":
             case "rssbridge":
             case "tiddlywiki":
+            case "wakapi":
+            case "wallabag":
                 return "备忘提醒";
             case "restic":
             case "gatus":
@@ -1139,6 +1145,7 @@ final class Templates {
             case "olivetin":
             case "uptimekuma":
             case "kopia":
+            case "go2rtc":
                 return "监控运维";
             default:
                 return "其他";
@@ -1192,6 +1199,9 @@ final class Templates {
             case "uptimekuma":
             case "rclone":
             case "kopia":
+            case "wakapi":
+            case "wallabag":
+            case "go2rtc":
                 return true;
             default:
                 return false;
@@ -3962,6 +3972,183 @@ final class Templates {
                 startCmd("/opt/kopia", "sh start.sh", "8139"),
                 "/opt/kopia/start.sh",
                 ""));
+
+        out.add(new Tpl(
+                "wakapi",
+                "Wakapi 编程统计",
+                "8140",
+                "/opt/wakapi",
+                "自托管 WakaTime 兼容编程统计：记录各项目与语言的编码时长，网页查看日报、周报与排行"
+                        + "（账号 admin，装时自动创建随机强密码并关闭后续注册）",
+                proxyFirst("https://github.com/muety/wakapi/releases/download/2.20.0/wakapi_linux_arm64.zip"),
+                "/opt/wakapi/wakapi.zip",
+                "mkdir -p /opt/wakapi/data && cd /opt/wakapi"
+                        + " && if [ ! -x wakapi ] || [ ! -f config.yml ]; then unzip -qo wakapi.zip && rm -f wakapi.zip; fi"
+                        + " && chmod +x wakapi"
+                        + " && ./wakapi -version | head -n 1"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd"
+                        + " && if [ ! -s .salt ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .salt; fi"
+                        + " && chmod 600 .salt"
+                        + " && P=$(cat .admin-pwd) && S=$(cat .salt)"
+                        + " && sed -i \"s/^  listen_ipv4:.*/  listen_ipv4: 0.0.0.0/; s/^  listen_ipv6:.*/  listen_ipv6: ''/; s/^  port: 3000.*/  port: 8140/; s|^  name: wakapi_db.db.*|  name: /opt/wakapi/data/wakapi.db|; s/^  password_salt:.*/  password_salt: $S/; s/^  allow_signup:.*/  allow_signup: true/; s/^  invite_codes:.*/  invite_codes: false/\" config.yml"
+                        + " && if [ ! -f data/.admin-ready ]; then"
+                        + " ./wakapi -config /opt/wakapi/config.yml > .boot.log 2>&1 & BP=$!;"
+                        + " i=0; while [ $i -lt 40 ]; do curl -fsS http://127.0.0.1:8140/api/health >/dev/null 2>&1 && break; sleep 1; i=$((i+1)); done;"
+                        + " if [ $i -ge 40 ]; then echo 'Wakapi 临时启动超时'; tail -n 30 .boot.log; kill $BP 2>/dev/null; exit 1; fi;"
+                        + " CODE=$(curl -sS -o .signup.out -w '%{http_code}' -X POST --data-urlencode \"username=admin\" --data-urlencode \"email=\" --data-urlencode \"password=$P\" --data-urlencode \"password_repeat=$P\" http://127.0.0.1:8140/signup || true);"
+                        + " if [ \"$CODE\" != \"302\" ] && [ \"$CODE\" != \"409\" ] && [ \"$CODE\" != \"200\" ]; then echo \"Wakapi 管理员创建失败 HTTP $CODE\"; head -c 500 .signup.out; echo; tail -n 25 .boot.log; kill $BP 2>/dev/null; exit 1; fi;"
+                        + " kill $BP 2>/dev/null; sleep 1; rm -f .signup.out .boot.log;"
+                        + " touch data/.admin-ready;"
+                        + " fi"
+                        + " && sed -i \"s/^  allow_signup:.*/  allow_signup: false/; s/^  invite_codes:.*/  invite_codes: false/\" config.yml"
+                        + " && chmod 600 config.yml"
+                        + " && printf '%s\\n'"
+                        + " '#!/bin/sh'"
+                        + " 'export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'"
+                        + " 'export HOME=/root'"
+                        + " 'cd /opt/wakapi'"
+                        + " 'exec /opt/wakapi/wakapi -config /opt/wakapi/config.yml'"
+                        + " > start.sh"
+                        + " && chmod +x start.sh"
+                        + " && sh -n start.sh"
+                        + " && echo WAKAPI-OK",
+                "curl unzip",
+                startCmd("/opt/wakapi", "sh start.sh", "8140"),
+                "/opt/wakapi/config.yml",
+                ""));
+
+        out.add(new Tpl(
+                "wallabag",
+                "Wallabag 稍后读",
+                "8141",
+                "/opt/wallabag",
+                "自托管稍后读与网页收藏：一键抓取文章正文、去广告并离线保存，支持标签、全文搜索与阅读列表"
+                        + "（账号 admin，装时自动创建随机强密码并关闭注册）",
+                proxyFirst("https://github.com/wallabag/wallabag/releases/download/2.6.19/wallabag-2.6.19.tar.gz"),
+                "/opt/wallabag/wallabag.tar.gz",
+                "mkdir -p /opt/wallabag/data/db /opt/wallabag/var/cache /opt/wallabag/var/logs /opt/wallabag/var/sessions && cd /opt/wallabag"
+                        + " && if [ ! -f .extracted ]; then rm -rf app bin src templates translations vendor web wallabag-2.6.19 && tar xzf wallabag.tar.gz --strip-components=1 && rm -f wallabag.tar.gz && touch .extracted; fi"
+                        + " && test -f web/app.php && test -f bin/console"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd"
+                        + " && if [ ! -s .secret ]; then od -An -N16 -tx1 /dev/urandom | tr -d ' \\n' > .secret; fi"
+                        + " && chmod 600 .secret"
+                        + " && P=$(cat .admin-pwd) && S=$(cat .secret)"
+                        + " && if [ ! -f app/config/parameters.yml ] || ! grep -q 'database_path: \"%kernel.project_dir%/data/db/wallabag.sqlite\"' app/config/parameters.yml; then printf '%s\\n'"
+                        + " 'parameters:'"
+                        + " '    database_driver: pdo_sqlite'"
+                        + " '    database_host: 127.0.0.1'"
+                        + " '    database_port: null'"
+                        + " '    database_name: wallabag'"
+                        + " '    database_user: root'"
+                        + " '    database_password: null'"
+                        + " '    database_path: \"%kernel.project_dir%/data/db/wallabag.sqlite\"'"
+                        + " '    database_table_prefix: wallabag_'"
+                        + " '    database_socket: null'"
+                        + " '    database_charset: utf8'"
+                        + " '    domain_name: http://127.0.0.1:8141'"
+                        + " '    server_name: Wallabag'"
+                        + " '    mailer_dsn: smtp://127.0.0.1'"
+                        + " '    locale: zh'"
+                        + " '    secret: CHANGE_ME'"
+                        + " '    twofactor_sender: no-reply@wallabag.org'"
+                        + " '    fosuser_registration: false'"
+                        + " '    fosuser_confirmation: false'"
+                        + " '    fos_oauth_server_access_token_lifetime: 3600'"
+                        + " '    fos_oauth_server_refresh_token_lifetime: 1209600'"
+                        + " '    from_email: no-reply@wallabag.org'"
+                        + " '    rss_limit: 50'"
+                        + " '    rabbitmq_host: localhost'"
+                        + " '    rabbitmq_port: 5672'"
+                        + " '    rabbitmq_user: guest'"
+                        + " '    rabbitmq_password: guest'"
+                        + " '    rabbitmq_prefetch_count: 10'"
+                        + " '    redis_scheme: redis'"
+                        + " '    redis_host: localhost'"
+                        + " '    redis_port: 6379'"
+                        + " '    redis_path: null'"
+                        + " '    redis_password: null'"
+                        + " '    sentry_dsn: null'"
+                        + " > app/config/parameters.yml"
+                        + " && sed -i \"s/^    secret:.*/    secret: $S/\" app/config/parameters.yml; fi"
+                        + " && if [ ! -f data/db/wallabag.sqlite ]; then php bin/console wallabag:install --env=prod --no-interaction > .install.log 2>&1 || { echo 'Wallabag 建库失败'; tail -n 50 .install.log; exit 1; }; fi"
+                        + " && php bin/console fos:user:create admin admin@wallabag.local \"$P\" --super-admin --env=prod --no-interaction >> .install.log 2>&1 || true"
+                        + " && php bin/console fos:user:deactivate wallabag --env=prod --no-interaction >> .install.log 2>&1 || true"
+                        + " && php bin/console fos:user:promote admin ROLE_SUPER_ADMIN --env=prod --no-interaction >> .install.log 2>&1 || true"
+                        + " && php -r '$p=new PDO(\"sqlite:/opt/wallabag/data/db/wallabag.sqlite\"); exit((int)$p->query(\"SELECT COUNT(*) FROM wallabag_user WHERE username=char(97,100,109,105,110) AND enabled=1\")->fetchColumn()>0?0:1);'"
+                        + " || { echo 'Wallabag 管理员校验失败'; tail -n 30 .install.log; exit 1; }"
+                        + " && rm -f .install.log"
+                        + " && printf '%s\\n'"
+                        + " '<?php'"
+                        + " '$path = parse_url($_SERVER[\"REQUEST_URI\"], PHP_URL_PATH);'"
+                        + " '$file = __DIR__ . \"/web\" . $path;'"
+                        + " 'if ($path !== \"/\" && is_file($file) && substr($file, -4) !== \".php\") {'"
+                        + " '    return false;'"
+                        + " '}'"
+                        + " 'require __DIR__ . \"/web/app.php\";'"
+                        + " > router.php"
+                        + " && php -l router.php >/dev/null"
+                        + " && printf '%s\\n'"
+                        + " '#!/bin/sh'"
+                        + " 'export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'"
+                        + " 'export HOME=/root'"
+                        + " 'cd /opt/wallabag'"
+                        + " 'exec php -d opcache.enable_cli=1 -d opcache.memory_consumption=64 -d opcache.validate_timestamps=0 -d opcache.max_accelerated_files=20000 -S 0.0.0.0:8141 -t /opt/wallabag/web /opt/wallabag/router.php'"
+                        + " > start.sh"
+                        + " && chmod +x start.sh"
+                        + " && sh -n start.sh"
+                        + " && echo WALLABAG-OK",
+                "tar php8.2-tidy",
+                startCmd("/opt/wallabag", "sh start.sh", "8141"),
+                "/opt/wallabag/start.sh",
+                ""));
+
+        out.add(new Tpl(
+                "go2rtc",
+                "go2rtc 摄像头网关",
+                "8142",
+                "/opt/go2rtc",
+                "把 RTSP 摄像头接入浏览器、Home Assistant 或播放器：多协议转发与网页预览"
+                        + "（账号 admin，随机密码同时保护网页与 RTSP；额外端口 8554 / 8555）",
+                proxyFirst("https://github.com/AlexxIT/go2rtc/releases/download/v1.11.0/go2rtc_linux_arm64.tar.gz"),
+                "/opt/go2rtc/go2rtc.tar.gz",
+                "mkdir -p /opt/go2rtc && cd /opt/go2rtc"
+                        + " && if [ ! -x go2rtc ]; then tar xzf go2rtc.tar.gz && chmod +x go2rtc_linux_arm64 && mv -f go2rtc_linux_arm64 go2rtc && rm -f go2rtc.tar.gz; fi"
+                        + " && chmod +x go2rtc"
+                        + " && ./go2rtc -version | head -n 1"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd"
+                        + " && P=$(cat .admin-pwd)"
+                        + " && if [ ! -s go2rtc.yaml ]; then printf '%s\\n'"
+                        + " 'api:'"
+                        + " '  listen: 0.0.0.0:8142'"
+                        + " '  username: admin'"
+                        + " \"  password: $P\""
+                        + " '  local_auth: true'"
+                        + " 'rtsp:'"
+                        + " '  listen: 0.0.0.0:8554'"
+                        + " '  username: admin'"
+                        + " \"  password: $P\""
+                        + " 'webrtc:'"
+                        + " \"  listen: ':8555'\""
+                        + " > go2rtc.yaml; fi"
+                        + " && chmod 600 go2rtc.yaml"
+                        + " && printf '%s\\n'"
+                        + " '#!/bin/sh'"
+                        + " 'export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'"
+                        + " 'export HOME=/root'"
+                        + " 'cd /opt/go2rtc'"
+                        + " 'exec /opt/go2rtc/go2rtc -config /opt/go2rtc/go2rtc.yaml'"
+                        + " > start.sh"
+                        + " && chmod +x start.sh"
+                        + " && sh -n start.sh"
+                        + " && echo GO2RTC-OK",
+                "tar",
+                startCmd("/opt/go2rtc", "sh start.sh", "8142"),
+                "/opt/go2rtc/go2rtc.yaml",
+                "",
+                "8554 8555"));
 
         return out;
     }

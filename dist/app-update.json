@@ -1,7 +1,7 @@
 {
-  "versionName": "3.5.103",
-  "versionCode": 395,
-  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.103",
-  "notes": "## 3.5.103 · 服务商店新增 Uptime Kuma / Rclone / Kopia\n\n- 服务商店扩展到 65 个模板 / 6 类，新增「Uptime Kuma 网站监控」（:8137）、「Rclone 云盘传输」（:8138）、「Kopia 备份恢复」（:8139）。\n- Uptime Kuma：固定 1.23.16（兼容 Node 18），12 MB 离线 bundle 含前端与 npm 10.9.2、预编译 node_sqlite3；安装后自动创建 admin 随机强密码并跳过首次安装向导，网页直接登录管理。\n- Rclone：固定 v1.76.1，网页管理 40 多种云盘/对象存储；内置 Python 管理脚本拉起 rclone gui 并在 :8138 自动跳转登录 :18138 Dashboard，无需手工填 API 地址。\n- Kopia：固定 v0.23.1，自动创建本机加密 filesystem 仓库，admin 随机密码同时用于加密仓库；网页 Basic Auth 自动回填。\n- 三个模板凭据均写入详情页「登录与安全」卡片；真机五号机 2020ba9a clean 安装 3.5.103 / 395 后逐一安装、登录与访问验证通过。\n- APK 分 12 卷（apk.part0 ~ apk.part11，合并即可），sha256 见 apk-manifest.json。versionCode 395。",
-  "publishedAt": "2026-12-24 14:08:00"
+  "versionName": "3.5.104",
+  "versionCode": 396,
+  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.104",
+  "notes": "## 3.5.104 · 服务商店新增 Wakapi / Wallabag / go2rtc\n\n- 服务商店扩展到 68 个模板 / 6 类，新增「Wakapi 编程统计」（:8140）、「Wallabag 稍后读」（:8141）、「go2rtc 摄像头网关」（:8142，额外 8554/8555）。\n- Wakapi：v2.20.0 单二进制 + SQLite，安装时自动创建 admin 随机强密码并关闭后续注册，电脑端登录进入统计面板。\n- Wallabag：v2.6.19，PHP 8.2 + SQLite，确定性创建 admin 超级管理员并停用安装器默认账号，启用 OPcache，网页登录后进入快速开始页。\n- go2rtc：v1.11.0，admin 随机密码同时保护 Web Basic 与 RTSP；App 内置浏览器打开详情「本机地址」自动回填凭据并直接进入 Dashboard，不弹系统登录框。\n- 三个模板凭据均写入详情页「登录与安全」卡片，后台管理入口可在详情页直达；五号机 2020ba9a clean 安装 3.5.104 / 396 后三个服务访问、登录与 App 内打开验证通过。\n- APK 分 12 卷（apk.part0 ~ apk.part11，合并即可），sha256 见 apk-manifest.json。versionCode 396。",
+  "publishedAt": "2026-12-24 16:30:00"
 }

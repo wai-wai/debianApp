@@ -181,7 +181,33 @@ public class SiteView extends Activity {
 
         setupWeb();
         setContentView(root);
+        /* 3.5.104：go2rtc 走 HTTP Basic（realm=go2rtc）；加载前先把随机密码注册给 WebView，
+           避免 Android 10 上首次挑战时回调时机不稳而弹系统登录框 */
+        try {
+            if (url.contains(":8142")) {
+                String gp = readSvcPwd("rootfs/opt/go2rtc/.admin-pwd");
+                if (!gp.isEmpty()) {
+                    web.setHttpAuthUsernamePassword("127.0.0.1", "go2rtc", "admin", gp);
+                    web.setHttpAuthUsernamePassword("localhost", "go2rtc", "admin", gp);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
         web.loadUrl(url);
+    }
+
+    private String readSvcPwd(String rel) {
+        try {
+            java.io.File f = new java.io.File(getFilesDir(), rel);
+            if (!f.isFile()) return "";
+            try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
+                byte[] b = new byte[128];
+                int n = in.read(b);
+                return n > 0 ? new String(b, 0, n, "UTF-8").trim() : "";
+            }
+        } catch (Throwable ignored) {
+            return "";
+        }
     }
 
     private void setupWeb() {
@@ -233,24 +259,22 @@ public class SiteView extends Activity {
                             || host.startsWith("10.") || host.startsWith("192.168.") || host.startsWith("172."));
                     if (local) {
                         /* 3.5.103：Kopia 网页走 HTTP Basic（端口 8139），用 Kopia 自己的随机密码；
+                           3.5.104：go2rtc 网页同理走 Basic（端口 8142），用 go2rtc 自己的随机密码；
                            其余本机 Basic 入口仍按 Caddy 门户密码回填 */
                         String cur = v == null ? null : v.getUrl();
+                        /* 3.5.104：首次 Basic 挑战时 WebView 的 getUrl() 可能还没填上，退回打开时的入口地址 */
+                        if (cur == null || cur.isEmpty() || cur.equals("about:blank")) cur = home;
                         boolean kop = cur != null && cur.contains(":8139");
-                        String key = kop ? "kopia" : "caddy";
-                        String rel = kop ? "rootfs/opt/kopia/.admin-pwd" : "rootfs/opt/caddy/.admin-pwd";
+                        boolean g2 = (cur != null && cur.contains(":8142"))
+                                || (realm != null && realm.toLowerCase().contains("go2rtc"));
+                        String key = kop ? "kopia" : (g2 ? "go2rtc" : "caddy");
+                        String rel = kop ? "rootfs/opt/kopia/.admin-pwd"
+                                : (g2 ? "rootfs/opt/go2rtc/.admin-pwd" : "rootfs/opt/caddy/.admin-pwd");
                         android.content.SharedPreferences sp = getSharedPreferences("svcauth", MODE_PRIVATE);
                         String pwd = sp.getString(key, "");
                         if (pwd.isEmpty()) {
-                            java.io.File f = new java.io.File(getFilesDir(), rel);
-                            if (f.isFile()) {
-                                try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
-                                    byte[] b = new byte[128];
-                                    int n = in.read(b);
-                                    if (n > 0) pwd = new String(b, 0, n, "UTF-8").trim();
-                                } catch (Throwable ignored) {
-                                }
-                                if (!pwd.isEmpty()) sp.edit().putString(key, pwd).apply();
-                            }
+                            pwd = readSvcPwd(rel);
+                            if (!pwd.isEmpty()) sp.edit().putString(key, pwd).apply();
                         }
                         if (!pwd.isEmpty()) {
                             handler.proceed("admin", pwd);

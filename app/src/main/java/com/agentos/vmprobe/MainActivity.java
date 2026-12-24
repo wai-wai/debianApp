@@ -8766,6 +8766,16 @@ public class MainActivity extends Activity {
             openSiteView("https://127.0.0.1:8448/");
             return;
         }
+        /* 3.5.104：Kopia(8139) 与 go2rtc(8142) 自带 HTTP Basic；走 App 内置浏览器，
+           由 SiteView 自动回填各自 .admin-pwd，免得弹系统登录框还得手抄密码 */
+        if ("8139".equals(port)) {
+            openSiteView("http://127.0.0.1:8139/");
+            return;
+        }
+        if ("8142".equals(port)) {
+            openSiteView("http://127.0.0.1:8142/");
+            return;
+        }
         /* 3.4.95：内置服务开了 Caddy HTTPS 反代就优先走加密入口，App 内置浏览器自动通过 Basic Auth 与自签证书 */
         int tlsPort = httpsProxyPortForSvcPort(port);
         if (tlsPort > 0) {
@@ -12949,6 +12959,9 @@ public class MainActivity extends Activity {
             case "uptimekuma": return Icons.GAUGE;
             case "rclone": return Icons.BRANCH;
             case "kopia": return Icons.SAVE;
+            case "wakapi": return Icons.CODE;
+            case "wallabag": return Icons.FILE;
+            case "go2rtc": return Icons.GLOBE;
             default: return Icons.PLUG;
         }
     }
@@ -20118,6 +20131,9 @@ public class MainActivity extends Activity {
             case "uptimekuma": return "/opt/uptime-kuma/.admin-pwd";
             case "rclone": return "/opt/rclone/.admin-pwd";
             case "kopia": return "/opt/kopia/.admin-pwd";
+            case "wakapi": return "/opt/wakapi/.admin-pwd";
+            case "wallabag": return "/opt/wallabag/.admin-pwd";
+            case "go2rtc": return "/opt/go2rtc/.admin-pwd";
             default: return "";
         }
     }
@@ -20195,6 +20211,9 @@ public class MainActivity extends Activity {
         if (dir.contains("uptime-kuma") || dir.contains("uptimekuma")) return "uptimekuma";
         if (dir.contains("rclone")) return "rclone";
         if (dir.contains("kopia")) return "kopia";
+        if (dir.contains("wakapi")) return "wakapi";
+        if (dir.contains("wallabag")) return "wallabag";
+        if (dir.contains("go2rtc")) return "go2rtc";
         return "";
     }
 
@@ -20257,6 +20276,9 @@ public class MainActivity extends Activity {
             case "uptimekuma": return "Uptime Kuma 网站监控";
             case "rclone": return "Rclone 云盘传输";
             case "kopia": return "Kopia 备份恢复";
+            case "wakapi": return "Wakapi 编程统计";
+            case "wallabag": return "Wallabag 稍后读";
+            case "go2rtc": return "go2rtc 摄像头网关";
             default: return key;
         }
     }
@@ -21009,6 +21031,18 @@ public class MainActivity extends Activity {
             case "kopia":
                 title = "Kopia 备份恢复";
                 note = "网页 HTTP Basic 登录账号密码（HTTP 入口；账号 admin；该密码同时用于加密备份仓库，请妥善保存）";
+                break;
+            case "wakapi":
+                title = "Wakapi 编程统计";
+                note = "网页登录账号密码（HTTP 入口；账号 admin，装时已自动创建管理员并关闭注册；登录后可在设置里生成 API Key 接入编辑器插件）";
+                break;
+            case "wallabag":
+                title = "Wallabag 稍后读";
+                note = "网页登录账号密码（HTTP 入口；账号 admin，装时已自动创建管理员并关闭注册；登录后即可收藏网页与查看阅读列表）";
+                break;
+            case "go2rtc":
+                title = "go2rtc 摄像头网关";
+                note = "网页 / RTSP 共用 HTTP Basic 账号密码（HTTP 入口 :8142，RTSP 入口 :8554；账号 admin，内置网页会自动回填，密码随机生成）";
                 break;
             default: return null;
         }
@@ -23507,6 +23541,9 @@ public class MainActivity extends Activity {
             case "uptimekuma": return new String[]{"运维", "◉", "可视化网站与服务监控，宕机告警", "", ""};
             case "rclone": return new String[]{"文件与网盘", "⇄", "多云盘同步与传输的网页图形界面", "", ""};
             case "kopia": return new String[]{"运维", "◈", "加密增量备份、快照与恢复", "", ""};
+            case "wakapi": return new String[]{"效率", "⌨", "自托管编程时长统计，兼容 WakaTime", "", ""};
+            case "wallabag": return new String[]{"效率", "▤", "稍后读与网页收藏，抓正文离线保存", "", ""};
+            case "go2rtc": return new String[]{"运维", "◉", "RTSP 摄像头网关，网页预览与转发", "", "8554 8555"};
             default: {
                 String d = t.note == null ? "" : t.note;
                 int cut = d.indexOf('：');
