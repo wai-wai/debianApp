@@ -3,5 +3,5 @@
   "versionCode": 398,
   "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.106",
   "notes": "## 3.5.106 · 修复 dufs 启动 Permission denied 与 SearXNG 下载安装失败\n\n- 修复 dufs 启动失败：根据用户日志（一号机 vivo V2338A / Android 16），dufs 用 `-b 0.0.0.0` 启动时会先用 `getifaddrs` 枚举本机网卡地址，在 Android 11+ 上 guest 调用被系统拒绝，报 `Failed to get local interface addresses / Permission denied (os error 13)`。宿主现在每次执行 guest 命令前把当前 WiFi IPv4 写入 `/tmp/agentos-lan-ip`（无 WiFi 写 `127.0.0.1`），dufs 启动脚本改为显式绑定 `127.0.0.1,<当前局域网 IP>`，不再绑定通配地址；旧版已装脚本在 App 启动后自动迁移并记录「dufs 启动脚本已修复…」。\n- App 内置浏览器支持 5050 并自动回填 `.dufs-pwd` 的 HTTP Basic 凭据，打开 dufs 直接进入目录页、不再弹登录框。\n- 修复 SearXNG 下载安装失败：下载首选 Gitee `tpl` Release 附件 `searxng-83df62b0.tar.gz`（7,000,639 B），避开 GitHub 加速镜像偶发超时/返回错误页；after 步骤 apt 补 `unzip`，venv 缺 `pip` 时先 `rm -rf venv` 重建，pip 加 `--prefer-binary` 且清华源失败自动切换阿里云源。\n- 五号机 `2020ba9a` clean 构建 3.5.106 / 398 验证：旧 dufs 脚本自动迁移后监听 `127.0.0.1:5050` 与 `192.168.0.5:5050`，本地与局域网匿名 401、Basic 200，内置浏览器正常显示 Dufs 目录页；删 `/opt/searxng` 后全新安装成功（`SEARXNG-OK` / `__TPL_RC__=0`），8145 匿名 401、Basic 200，`engines=github` 返回 30 条结果，内置浏览器正常渲染搜索页。\n- APK 分 12 卷（`apk.part0` ~ `apk.part11`，合并即可），sha256 见 `apk-manifest.json`。versionCode 398。",
-  "publishedAt": "2026-12-25 05:55:00"
+  "publishedAt": "2026-12-25 05:47:00"
 }

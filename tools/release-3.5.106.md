@@ -3,7 +3,7 @@
 ## 基本信息
 
 - 版本：`versionName 3.5.106` / `versionCode 398`
-- Gitee Release：`https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.106`（Release ID `__RELEASE_ID__`，13 个附件：`apk.part0` ~ `apk.part11` + `apk-manifest.json`；自动源码包 2 个）
+- Gitee Release：`https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.106`（Release ID `1509863`，13 个附件：`apk.part0` ~ `apk.part11` + `apk-manifest.json`；自动源码包 2 个）
 - 构建：`v3.5.106`，clean 离线构建，`app-debug.apk` 191,865,949 B，SHA-256 `217c42fae971c00c99b9e805897642b3f79ee882e8fd1520f6e852ca9977fd2f`
 - 在线验证机：五号机 `2020ba9a`（vivo V1921A，Android 10，IP `192.168.0.5`），最终 clean 包安装 3.5.106 / 398，lastUpdateTime `2026-12-25 05:38:51`
 
