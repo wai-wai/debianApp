@@ -1297,6 +1297,8 @@ static int rewrite_exec(pid_t pid, struct user_pt_regs *rg, rep *r, int idx) {
 /* 需要翻译路径的 syscall 表：{nr, 参数下标1, 参数下标2}，-1 表示没有 */
 static const int PATHTAB[][3] = {
         {56,  1,  -1}, /* openat(dirfd, path, ...) */
+        {27,  1,  -1}, /* inotify_add_watch(fd, path, mask)：Go fsnotify 监控配置文件走这条，
+                         漏了会拿 guest 路径问 Android 内核返回 ENOENT（OliveTin 等） */
         {79,  1,  -1}, /* newfstatat */
         {78,  1,  -1}, /* readlinkat */
         {48,  1,  -1}, /* faccessat */

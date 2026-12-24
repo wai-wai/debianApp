@@ -12942,6 +12942,10 @@ public class MainActivity extends Activity {
             case "cyberchef": return Icons.CODE;
             case "pocketbase": return Icons.BOX;
             case "ddnsgo": return Icons.GLOBE;
+            case "olivetin": return Icons.WRENCH;
+            case "gopeed": return Icons.SAVE;
+            case "bentopdf": return Icons.FILE;
+            case "sshwifty": return Icons.CMD;
             default: return Icons.PLUG;
         }
     }
@@ -17675,6 +17679,13 @@ public class MainActivity extends Activity {
         out.delete();
         try {
             String ret = MainActivity.nativeExecAnyExternal(getFilesDir().getAbsolutePath(), cmd, out.getAbsolutePath());
+            /* 3.5.102：界面内部命令原先把 3 号槽当专用槽，但开机自启（AutoStart）也用 3 号槽。
+               自启还在补服务时，模板安装的 apt 阶段会被「[繁忙]」打断，连等一分钟都缓不过来。
+               3 号槽被占就退到任意空闲槽（0/1/2），不和自启排队；真的全占满才把繁忙原文返回。 */
+            if (ret != null && ret.contains("繁忙")) {
+                out.delete();
+                ret = MainActivity.nativeExecExternal(getFilesDir().getAbsolutePath(), cmd, out.getAbsolutePath(), -1);
+            }
             String fileOut = readTextFile(out);
             /* 槽被自启占住时 native 直接返回「[繁忙]…」，没有打开输出文件；把这句话带回去给
                runAfterToLog 识别并等待重试，不能再读空文件把它吞掉。 */
@@ -18937,6 +18948,13 @@ public class MainActivity extends Activity {
                         ? "https://127.0.0.1:" + tlsPort + "/ · HTTPS 加密 + Basic Auth"
                         : "http://127.0.0.1:" + port + "/", ACCENT,
                 v -> openLocalUrl(port)));
+        final Templates.Tpl adminTpl = tplOfService(s);
+        final String adminPath = adminTpl == null ? "" : Templates.adminPathOf(adminTpl.key);
+        if (!adminPath.isEmpty()) {
+            final String adminUrl = (tlsPort > 0 ? "https://127.0.0.1:" + tlsPort : "http://127.0.0.1:" + port) + adminPath;
+            svcBody.addView(svcLine("后台管理", adminPath + " · 点一下直达（账号密码见下方登录卡）", ACCENT,
+                    v -> openSiteView(adminUrl)));
+        }
         /* 3.4.29：影视站给一个明确的「App 内看片」入口，省得用户去点地址那行还以为是外开 */
         if ("8091".equals(port)) {
             svcBody.addView(svcLine("看片（App 内播放）",
@@ -20090,6 +20108,10 @@ public class MainActivity extends Activity {
             case "cyberchef": return "/opt/cyberchef/.admin-pwd";
             case "pocketbase": return "/opt/pocketbase/.admin-pwd";
             case "ddnsgo": return "/opt/ddns-go/.admin-pwd";
+            case "olivetin": return "/opt/olivetin/.admin-pwd";
+            case "gopeed": return "/opt/gopeed/.admin-pwd";
+            case "bentopdf": return "/opt/bentopdf/.admin-pwd";
+            case "sshwifty": return "/opt/sshwifty/.admin-pwd";
             default: return "";
         }
     }
@@ -20160,6 +20182,10 @@ public class MainActivity extends Activity {
         if (dir.contains("cyberchef")) return "cyberchef";
         if (dir.contains("pocketbase")) return "pocketbase";
         if (dir.contains("ddns-go") || dir.contains("ddnsgo")) return "ddnsgo";
+        if (dir.contains("olivetin")) return "olivetin";
+        if (dir.contains("gopeed")) return "gopeed";
+        if (dir.contains("bentopdf")) return "bentopdf";
+        if (dir.contains("sshwifty")) return "sshwifty";
         return "";
     }
 
@@ -20215,6 +20241,10 @@ public class MainActivity extends Activity {
             case "cyberchef": return "CyberChef 编解码工具箱";
             case "pocketbase": return "PocketBase 轻量后端";
             case "ddnsgo": return "ddns-go 动态域名";
+            case "olivetin": return "OliveTin 网页运维面板";
+            case "gopeed": return "Gopeed 全能下载器";
+            case "bentopdf": return "BentoPDF 本地 PDF 工具箱";
+            case "sshwifty": return "SSHwifty 网页 SSH 客户端";
             default: return key;
         }
     }
@@ -20939,6 +20969,23 @@ public class MainActivity extends Activity {
                 title = "ddns-go 动态域名";
                 note = "网页管理后台登录账号密码（HTTP 入口；账号 admin，登录后在页面里配置 DNS 服务商与域名）";
                 break;
+            case "olivetin":
+                title = "OliveTin 网页运维面板";
+                note = "网页登录账号密码（HTTP 入口；账号 admin，登录后可直接点按钮查看磁盘、内存、系统信息、IP、进程与生成随机密码）";
+                break;
+            case "gopeed":
+                title = "Gopeed 全能下载器";
+                note = "网页登录账号密码（HTTP 入口；账号 admin，支持 HTTP/HTTPS、FTP、HLS、BitTorrent 与磁力链接下载）";
+                break;
+            case "bentopdf":
+                title = "BentoPDF 本地 PDF 工具箱";
+                note = "网页 HTTP Basic 登录账号密码（HTTP 入口；账号 admin，支持 PDF 合并、拆分、压缩、转换、水印与权限设置）";
+                break;
+            case "sshwifty":
+                title = "SSHwifty 网页 SSH 客户端";
+                acct = "访问口令  ";
+                note = "网页访问口令（HTTP 入口；首次打开输入该口令，再填写要连接的 SSH/Telnet 主机地址与账号）";
+                break;
             default: return null;
         }
         final String pwd = authPwdOf(key);
@@ -20970,7 +21017,8 @@ public class MainActivity extends Activity {
                 : ("shiori".equals(key) ? ("shiori\n" + pwd)
                 : ("linkace".equals(key) ? ("admin@example.com\n" + pwd)
                 : ("pocketbase".equals(key) ? ("admin@pocketbase.local\n" + pwd)
-                : ("admin\n" + pwd))));
+                : ("sshwifty".equals(key) ? pwd
+                : ("admin\n" + pwd)))));
         TextView cp = ghostBtn("复制账号密码", ACCENT, v -> {
             copyText("账号密码", acctCopy);
         });
@@ -23428,6 +23476,10 @@ public class MainActivity extends Activity {
             case "cyberchef": return new String[]{"效率", "⚙", "编解码、哈希、加解密与格式转换工具箱", "", ""};
             case "pocketbase": return new String[]{"开发", "◈", "轻量数据库与 REST 后端，自带管理后台", "", ""};
             case "ddnsgo": return new String[]{"运维", "⇄", "动态 DNS 自动更新，支持常见 DNS 服务商", "", ""};
+            case "olivetin": return new String[]{"运维", "⚙", "常用运维命令做成网页按钮，点一下执行并看结果", "", ""};
+            case "gopeed": return new String[]{"下载", "⇩", "全能下载器，支持 HTTP / BT / 磁力 / HLS 与网页管理", "", ""};
+            case "bentopdf": return new String[]{"效率", "▤", "浏览器里合并、拆分、压缩与转换 PDF，本地处理", "", ""};
+            case "sshwifty": return new String[]{"网络", ">_", "浏览器连接远程 SSH / Telnet，手机也能当跳板", "", ""};
             default: {
                 String d = t.note == null ? "" : t.note;
                 int cut = d.indexOf('：');

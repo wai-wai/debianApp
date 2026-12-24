@@ -170,6 +170,10 @@ final class Templates {
                 case "cyberchef": return 85;
                 case "pocketbase": return 12;
                 case "ddnsgo": return 5;
+                case "olivetin": return 8;
+                case "gopeed": return 52;
+                case "bentopdf": return 128;
+                case "sshwifty": return 15;
                 default: return 0;
             }
         }
@@ -1035,6 +1039,29 @@ final class Templates {
     /** 服务商店分类顺序；{@link #catOf(String)} 必须都落在这里的某一项里 */
     static final String[] CATS = {"文件同步", "影音下载", "开发网站", "网络安全", "备忘提醒", "监控运维"};
 
+    /** 独立后台入口路径：没有独立后台（或本身就是一个管理界面）返回空串 */
+    static String adminPathOf(String key) {
+        if (key == null) return "";
+        switch (key) {
+            case "openlist": return "/@manage";
+            case "filebrowser": return "/settings";
+            case "gitea": return "/-/admin";
+            case "maccms": return "/admin8.php";
+            case "vaultwarden": return "/admin";
+            case "sftpgo": return "/web/admin";
+            case "baikal": return "/admin/";
+            case "statping": return "/dashboard";
+            case "cloudreve": return "/admin";
+            case "gokapi": return "/admin";
+            case "linkace": return "/dashboard";
+            case "shaarli": return "/admin";
+            case "dokuwiki": return "/doku.php?id=start&do=admin";
+            case "picoshare": return "/login";
+            case "pocketbase": return "/_/";
+            default: return "";
+        }
+    }
+
     /** 3.5.86：给每个模板归一个用途分类，商店里能按类筛，不用在二十多个卡片里翻 */
     static String catOf(String key) {
         if (key == null) return "其他";
@@ -1054,6 +1081,7 @@ final class Templates {
             case "aria2":
             case "navidrome":
             case "qbittorrent":
+            case "gopeed":
                 return "影音下载";
             case "gitea":
             case "caddy":
@@ -1062,12 +1090,14 @@ final class Templates {
             case "mailpit":
             case "cyberchef":
             case "pocketbase":
+            case "bentopdf":
                 return "开发网站";
             case "adguardhome":
             case "frp":
             case "mihomo":
             case "vaultwarden":
             case "ddnsgo":
+            case "sshwifty":
                 return "网络安全";
             case "memos":
             case "shiori":
@@ -1102,6 +1132,7 @@ final class Templates {
             case "nodered":
             case "goatcounter":
             case "ttyd":
+            case "olivetin":
                 return "监控运维";
             default:
                 return "其他";
@@ -1148,6 +1179,10 @@ final class Templates {
             case "cyberchef":
             case "pocketbase":
             case "ddnsgo":
+            case "olivetin":
+            case "gopeed":
+            case "bentopdf":
+            case "sshwifty":
                 return true;
             default:
                 return false;
@@ -3519,6 +3554,236 @@ final class Templates {
                 "",
                 startCmd("/opt/ddns-go", "sh start.sh", "8132"),
                 "/opt/ddns-go/config.yaml",
+                ""));
+
+        out.add(new Tpl(
+                "olivetin",
+                "OliveTin 网页运维面板",
+                "8133",
+                "/opt/olivetin",
+                "把常用运维命令做成网页按钮：查看磁盘、内存、系统信息、IP、进程与生成随机密码，点一下直接执行，登录账号 admin 随机强密码",
+                proxyFirst("https://github.com/OliveTin/OliveTin/releases/download/3000.24.3/OliveTin-linux-arm64.tar.gz"),
+                "/opt/olivetin/olivetin.tar.gz",
+                "mkdir -p /opt/olivetin && cd /opt/olivetin && rm -rf OliveTin-linux-arm64 webui"
+                        + " && tar xzf olivetin.tar.gz OliveTin-linux-arm64/OliveTin OliveTin-linux-arm64/webui"
+                        + " && rm -f olivetin.tar.gz"
+                        + " && mv -f OliveTin-linux-arm64/OliveTin OliveTin"
+                        + " && mv -f OliveTin-linux-arm64/webui webui"
+                        + " && rm -rf OliveTin-linux-arm64"
+                        + " && chmod +x OliveTin"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd"
+                        + " && P=$(cat .admin-pwd)"
+                        + " && rm -rf .boot && mkdir -p .boot"
+                        + " && printf 'listenAddressSingleHTTPFrontend: 127.0.0.1:8133\\nlogLevel: \"WARN\"\\nactions: []\\n' > .boot/config.yaml"
+                        + "; ./OliveTin -configdir .boot >/opt/olivetin/.boot.log 2>&1 & LP=$!"
+                        + "; printf '{\"password\":\"%s\"}' \"$P\" > .boot/pw.json"
+                        + "; i=0; H=''"
+                        + "; while [ $i -lt 20 ] && [ -z \"$H\" ]; do sleep 1"
+                        + "; R=$(curl -sS --max-time 10 -H 'Content-Type: application/json' --data-binary @.boot/pw.json http://127.0.0.1:8133/api/PasswordHash 2>/dev/null)"
+                        + "; H=$(printf '%s' \"$R\" | sed -n 's/.*\"hash\":\"\\([^\"]*\\)\".*/\\1/p')"
+                        + "; i=$((i+1)); done"
+                        + "; kill $LP 2>/dev/null; wait $LP 2>/dev/null"
+                        + "; case \"$H\" in \\$argon2id\\$*) rm -rf .boot .boot.log ;; *) echo OLIVETIN-HASH-FAIL; tail -n 5 .boot.log 2>/dev/null; exit 1;; esac"
+                        + " && printf '%s\\n'"
+                        + " 'listenAddressSingleHTTPFrontend: 0.0.0.0:8133'"
+                        + " 'logLevel: \"INFO\"'"
+                        + " 'authRequireGuestsToLogin: true'"
+                        + " 'authLocalUsers:'"
+                        + " '  enabled: true'"
+                        + " '  users:'"
+                        + " '    - username: \"admin\"'"
+                        + " '      usergroup: \"admins\"'"
+                        + " \"      password: \\\"$H\\\"\""
+                        + " 'defaultPermissions:'"
+                        + " '  view: false'"
+                        + " '  exec: false'"
+                        + " '  logs: false'"
+                        + " '  kill: false'"
+                        + " 'accessControlLists:'"
+                        + " '  - name: admin_acl'"
+                        + " '    matchUsergroups: [\"admins\"]'"
+                        + " '    addToEveryAction: true'"
+                        + " '    policy:'"
+                        + " '      showDiagnostics: true'"
+                        + " '      showLogList: true'"
+                        + " '    permissions:'"
+                        + " '      view: true'"
+                        + " '      exec: true'"
+                        + " '      logs: true'"
+                        + " '      kill: true'"
+                        + " 'actions:'"
+                        + " '  - title: \"查看磁盘空间\"'"
+                        + " '    icon: \"disk\"'"
+                        + " '    onclick: execution-dialog'"
+                        + " '    shell: \"df -h / /opt 2>/dev/null | head -n 8\"'"
+                        + " '  - title: \"查看内存占用\"'"
+                        + " '    icon: \"logs\"'"
+                        + " '    onclick: execution-dialog'"
+                        + " '    shell: \"free -h 2>/dev/null || head -n 5 /proc/meminfo\"'"
+                        + " '  - title: \"查看系统信息\"'"
+                        + " '    icon: \"logs\"'"
+                        + " '    onclick: execution-dialog'"
+                        + " '    shell: \"uname -a; uptime\"'"
+                        + " '  - title: \"查看本机 IP\"'"
+                        + " '    icon: \"ping\"'"
+                        + " '    onclick: execution-dialog'"
+                        + " '    shell: \"hostname -I 2>/dev/null || ip -4 addr show 2>/dev/null | grep inet\"'"
+                        + " '  - title: \"查看前 12 个进程\"'"
+                        + " '    icon: \"logs\"'"
+                        + " '    onclick: execution-dialog'"
+                        + " '    shell: \"ps aux 2>/dev/null | head -n 12 || ls /proc | head -n 20\"'"
+                        + " '  - title: \"生成随机密码\"'"
+                        + " '    icon: \"backup\"'"
+                        + " '    onclick: execution-dialog'"
+                        + " '    shell: \"head -c 12 /dev/urandom | base64\"'"
+                        + " '  - title: \"查看 /opt 占用\"'"
+                        + " '    icon: \"disk\"'"
+                        + " '    onclick: execution-dialog'"
+                        + " '    shell: \"du -sh /opt/* 2>/dev/null | sort -h | tail -n 10\"'"
+                        + " > config.yaml"
+                        + " && chmod 600 config.yaml"
+                        + " && test -s config.yaml"
+                        + " && printf '%s\\n'"
+                        + " '#!/bin/sh'"
+                        + " 'export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'"
+                        + " 'cd /opt/olivetin'"
+                        + " '[ -s /opt/olivetin/sessions.yaml ] || printf \"{}\\n\" > /opt/olivetin/sessions.yaml'"
+                        + " 'exec /opt/olivetin/OliveTin -configdir /opt/olivetin'"
+                        + " > start.sh"
+                        + " && chmod +x start.sh"
+                        + " && sh -n start.sh"
+                        + " && test -x OliveTin"
+                        + " && echo OLIVETIN-OK",
+                "curl",
+                startCmd("/opt/olivetin", "sh start.sh", "8133"),
+                "/opt/olivetin/config.yaml",
+                ""));
+
+        out.add(new Tpl(
+                "gopeed",
+                "Gopeed 全能下载器",
+                "8134",
+                "/opt/gopeed",
+                "手机里的全能下载机：支持 HTTP/HTTPS、FTP、HLS、BitTorrent 与磁力链接，网页管理任务与进度，登录账号 admin 随机强密码",
+                proxyFirst("https://github.com/GopeedLab/gopeed/releases/download/v2.0.0/gopeed-web-v2.0.0-linux-arm64.zip"),
+                "/opt/gopeed/gopeed.zip",
+                "mkdir -p /opt/gopeed/data /root/Downloads && cd /opt/gopeed"
+                        + " && unzip -qo gopeed.zip"
+                        + " && rm -f gopeed.zip"
+                        + " && mv -f gopeed-web-v2.0.0-linux-arm64/gopeed ./gopeed"
+                        + " && rm -rf gopeed-web-v2.0.0-linux-arm64"
+                        + " && chmod +x gopeed"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd"
+                        + " && printf '%s\\n'"
+                        + " '#!/bin/sh'"
+                        + " 'export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'"
+                        + " 'export HOME=/root'"
+                        + " 'P=$(cat /opt/gopeed/.admin-pwd)'"
+                        + " 'exec /opt/gopeed/gopeed -A 0.0.0.0 -P 8134 -u admin -p \"$P\" -d /opt/gopeed/data'"
+                        + " > start.sh"
+                        + " && chmod +x start.sh"
+                        + " && sh -n start.sh"
+                        + " && test -x gopeed"
+                        + " && echo GOPEED-OK",
+                "unzip",
+                startCmd("/opt/gopeed", "sh start.sh", "8134"),
+                "/opt/gopeed/start.sh",
+                ""));
+
+        out.add(new Tpl(
+                "bentopdf",
+                "BentoPDF 本地 PDF 工具箱",
+                "8135",
+                "/opt/bentopdf",
+                "浏览器里处理 PDF：合并、拆分、压缩、转换、加水印、加页码与权限设置，文件只在本机浏览器处理，HTTP Basic 随机强密码（账号 admin）",
+                proxyFirst("https://github.com/alam00000/bentopdf/releases/download/v2.8.12/dist-simple-2.8.12.zip"),
+                "/opt/bentopdf/bentopdf.zip",
+                "mkdir -p /opt/bentopdf && cd /opt/bentopdf"
+                        + " && unzip -qo bentopdf.zip"
+                        + " && rm -f bentopdf.zip"
+                        + " && test -f index.html"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd"
+                        + " && printf '%s\\n'"
+                        + " '<?php'"
+                        + " '$pwd = trim(@file_get_contents(__DIR__ . \"/.admin-pwd\"));'"
+                        + " '$u = isset($_SERVER[\"PHP_AUTH_USER\"]) ? $_SERVER[\"PHP_AUTH_USER\"] : \"\";'"
+                        + " '$p = isset($_SERVER[\"PHP_AUTH_PW\"]) ? $_SERVER[\"PHP_AUTH_PW\"] : \"\";'"
+                        + " 'if ($u === \"\" && !empty($_SERVER[\"HTTP_AUTHORIZATION\"]) && preg_match(\"/^Basic\\\\s+(.+)$/i\", $_SERVER[\"HTTP_AUTHORIZATION\"], $m)) {'"
+                        + " '    $d = base64_decode($m[1]);'"
+                        + " '    if (strpos($d, \":\") !== false) { list($u, $p) = explode(\":\", $d, 2); }'"
+                        + " '}'"
+                        + " 'if ($pwd === \"\" || $u !== \"admin\" || !hash_equals($pwd, $p)) {'"
+                        + " '    header(\"WWW-Authenticate: Basic realm=\\\"BentoPDF\\\"\");'"
+                        + " '    http_response_code(401);'"
+                        + " '    echo \"Authentication required\";'"
+                        + " '    exit;'"
+                        + " '}'"
+                        + " 'header(\"Cross-Origin-Opener-Policy: same-origin\");'"
+                        + " 'header(\"Cross-Origin-Embedder-Policy: credentialless\");'"
+                        + " '$uri = urldecode(parse_url($_SERVER[\"REQUEST_URI\"], PHP_URL_PATH));'"
+                        + " 'if ($uri === \"/router.php\" || strpos($uri, \"..\") !== false || strpos($uri, \"/.\") !== false) { http_response_code(404); echo \"Not found\"; exit; }'"
+                        + " '$path = __DIR__ . $uri;'"
+                        + " 'if ($uri === \"/\") { $path = __DIR__ . \"/index.html\"; }'"
+                        + " 'if (is_dir($path)) { $path = rtrim($path, \"/\") . \"/index.html\"; }'"
+                        + " 'if (!is_file($path)) {'"
+                        + " '    if (is_file(__DIR__ . $uri . \".html\")) { $path = __DIR__ . $uri . \".html\"; }'"
+                        + " '    elseif (is_file(__DIR__ . rtrim($uri, \"/\") . \"/index.html\")) { $path = __DIR__ . rtrim($uri, \"/\") . \"/index.html\"; }'"
+                        + " '    else {'"
+                        + " '        http_response_code(404);'"
+                        + " '        if (is_file(__DIR__ . \"/404.html\")) { header(\"Content-Type: text/html; charset=utf-8\"); readfile(__DIR__ . \"/404.html\"); } else { echo \"Not found\"; }'"
+                        + " '        exit;'"
+                        + " '    }'"
+                        + " '}'"
+                        + " '$ext = strtolower(pathinfo($path, PATHINFO_EXTENSION));'"
+                        + " '$mime = array(\"html\" => \"text/html; charset=utf-8\", \"htm\" => \"text/html; charset=utf-8\", \"js\" => \"text/javascript; charset=utf-8\", \"mjs\" => \"text/javascript; charset=utf-8\", \"css\" => \"text/css; charset=utf-8\", \"json\" => \"application/json; charset=utf-8\", \"map\" => \"application/json\", \"svg\" => \"image/svg+xml\", \"png\" => \"image/png\", \"jpg\" => \"image/jpeg\", \"jpeg\" => \"image/jpeg\", \"gif\" => \"image/gif\", \"webp\" => \"image/webp\", \"ico\" => \"image/x-icon\", \"wasm\" => \"application/wasm\", \"woff\" => \"font/woff\", \"woff2\" => \"font/woff2\", \"ttf\" => \"font/ttf\", \"otf\" => \"font/otf\", \"pdf\" => \"application/pdf\", \"txt\" => \"text/plain; charset=utf-8\", \"xml\" => \"application/xml\", \"webmanifest\" => \"application/manifest+json\", \"zip\" => \"application/zip\", \"gz\" => \"application/gzip\", \"mp4\" => \"video/mp4\", \"webm\" => \"video/webm\", \"mp3\" => \"audio/mpeg\", \"wav\" => \"audio/wav\");'"
+                        + " 'header(\"Content-Type: \" . (isset($mime[$ext]) ? $mime[$ext] : \"application/octet-stream\"));'"
+                        + " 'header(\"Content-Length: \" . filesize($path));'"
+                        + " 'header(\"X-Content-Type-Options: nosniff\");'"
+                        + " 'header($ext === \"html\" ? \"Cache-Control: no-cache\" : \"Cache-Control: public, max-age=86400\");'"
+                        + " 'readfile($path);'"
+                        + " 'exit;'"
+                        + " > router.php"
+                        + " && php -l router.php >/dev/null"
+                        + " && test -x /usr/bin/php"
+                        + " && echo BENTOPDF-OK",
+                "unzip php8.2-cli",
+                startCmd("/opt/bentopdf", "php -S 0.0.0.0:8135 -t /opt/bentopdf /opt/bentopdf/router.php", "8135"),
+                "/opt/bentopdf/router.php",
+                ""));
+
+        out.add(new Tpl(
+                "sshwifty",
+                "SSHwifty 网页 SSH 客户端",
+                "8136",
+                "/opt/sshwifty",
+                "浏览器里连接远程 SSH/Telnet：不用装终端 App，网页输入访问口令后即可连服务器或其他手机，访问口令随机生成",
+                proxyFirst("https://github.com/nirui/sshwifty/releases/download/0.4.15-beta-release-prebuild/sshwifty_0.4.15-beta-release_linux_arm64.tar.gz"),
+                "/opt/sshwifty/sshwifty.tar.gz",
+                "mkdir -p /opt/sshwifty && cd /opt/sshwifty"
+                        + " && tar xzf sshwifty.tar.gz sshwifty_linux_arm64"
+                        + " && rm -f sshwifty.tar.gz"
+                        + " && mv -f sshwifty_linux_arm64 sshwifty"
+                        + " && chmod +x sshwifty"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd"
+                        + " && if [ ! -s sshwifty.conf.json ]; then P=$(cat .admin-pwd); printf '{\"HostName\":\"\",\"SharedKey\":\"%s\",\"DialTimeout\":10,\"Socks5\":\"\",\"Socks5User\":\"\",\"Socks5Password\":\"\",\"Hooks\":{\"before_connecting\":[]},\"HookTimeout\":30,\"PinnedSSHFingerprints\":{},\"Servers\":[{\"ListenInterface\":\"0.0.0.0\",\"ListenPort\":8136,\"InitialTimeout\":10,\"ReadTimeout\":120,\"WriteTimeout\":120,\"HeartbeatTimeout\":15,\"ReadDelay\":10,\"WriteDelay\":10,\"AllowedOrigins\":\"\",\"TLSCertificateFile\":\"\",\"TLSCertificateKeyFile\":\"\",\"ServerMessage\":\"\"}],\"Presets\":[],\"OnlyAllowPresetRemotes\":false}' \"$P\" > sshwifty.conf.json; fi"
+                        + " && chmod 600 sshwifty.conf.json"
+                        + " && printf '%s\\n'"
+                        + " '#!/bin/sh'"
+                        + " 'export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'"
+                        + " 'export SSHWIFTY_CONFIG=/opt/sshwifty/sshwifty.conf.json'"
+                        + " 'exec /opt/sshwifty/sshwifty'"
+                        + " > start.sh"
+                        + " && chmod +x start.sh"
+                        + " && sh -n start.sh"
+                        + " && test -x sshwifty"
+                        + " && echo SSHWIFTY-OK",
+                "",
+                startCmd("/opt/sshwifty", "sh start.sh", "8136"),
+                "/opt/sshwifty/sshwifty.conf.json",
                 ""));
 
         return out;
