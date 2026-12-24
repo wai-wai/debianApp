@@ -174,6 +174,9 @@ final class Templates {
                 case "gopeed": return 52;
                 case "bentopdf": return 128;
                 case "sshwifty": return 15;
+                case "uptimekuma": return 14;
+                case "rclone": return 28;
+                case "kopia": return 16;
                 default: return 0;
             }
         }
@@ -1076,6 +1079,7 @@ final class Templates {
             case "gokapi":
             case "microbin":
             case "miniserve":
+            case "rclone":
                 return "文件同步";
             case "maccms":
             case "aria2":
@@ -1133,6 +1137,8 @@ final class Templates {
             case "goatcounter":
             case "ttyd":
             case "olivetin":
+            case "uptimekuma":
+            case "kopia":
                 return "监控运维";
             default:
                 return "其他";
@@ -1183,6 +1189,9 @@ final class Templates {
             case "gopeed":
             case "bentopdf":
             case "sshwifty":
+            case "uptimekuma":
+            case "rclone":
+            case "kopia":
                 return true;
             default:
                 return false;
@@ -3784,6 +3793,174 @@ final class Templates {
                 "",
                 startCmd("/opt/sshwifty", "sh start.sh", "8136"),
                 "/opt/sshwifty/sshwifty.conf.json",
+                ""));
+
+        out.add(new Tpl(
+                "uptimekuma",
+                "Uptime Kuma 网站监控",
+                "8137",
+                "/opt/uptime-kuma",
+                "可视化网站与服务监控：HTTP、TCP、Ping、DNS 与证书到期监测，宕机可发告警通知，网页管理"
+                        + "（账号 admin，装时自动创建随机强密码并跳过首次安装向导）",
+                new String[]{
+                        /* 3.5.103：源码 + 前端 dist + npm 10.9.2 + arm64 sqlite 预编译打成一个包传到 Gitee tpl，
+                           手机端只下这一个文件，再本地 npm install，不依赖 GitHub */
+                        "https://gitee.com/smalleryuan/debian-app/releases/download/tpl/uptime-kuma-1.23.16-bundle.tar.gz"
+                },
+                "/opt/uptime-kuma/bundle.tar.gz",
+                "mkdir -p /opt/uptime-kuma && cd /opt/uptime-kuma"
+                        + " && if [ ! -f app/server/server.js ] || [ ! -f app/dist/index.html ] || [ ! -f npm/package/bin/npm-cli.js ] || [ ! -f prebuilt/node_sqlite3.node ]; then rm -rf app npm prebuilt && tar xzf bundle.tar.gz; fi"
+                        + " && test -f app/server/server.js && test -f app/dist/index.html && test -f npm/package/bin/npm-cli.js && test -f prebuilt/node_sqlite3.node"
+                        + " && if [ ! -f app/node_modules/@louislam/sqlite3/package.json ]; then (cd app && npm_config_cache=/opt/uptime-kuma/.npm node ../npm/package/bin/npm-cli.js install --omit=dev --ignore-scripts --no-audit --no-fund --registry=https://registry.npmmirror.com); fi"
+                        + " && rm -rf /opt/uptime-kuma/.npm"
+                        + " && mkdir -p app/node_modules/@louislam/sqlite3/lib/binding/napi-v6-linux-arm64"
+                        + " && cp -f prebuilt/node_sqlite3.node app/node_modules/@louislam/sqlite3/lib/binding/napi-v6-linux-arm64/node_sqlite3.node"
+                        + " && (cd app && node -e 'var s=require(\"@louislam/sqlite3\");var d=new s.Database(\":memory:\");d.close();')"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd"
+                        + " && P=$(cat .admin-pwd)"
+                        + " && printf '%s\\n'"
+                        + " 'const { io } = require(\"/opt/uptime-kuma/app/node_modules/socket.io-client\");'"
+                        + " 'const P = process.argv[2];'"
+                        + " 'const s = io(\"http://127.0.0.1:8137\", { transports: [\"websocket\"], reconnection: false, timeout: 8000 });'"
+                        + " 'let done = false;'"
+                        + " 'function fin(n) { if (done) return; done = true; try { s.close(); } catch (e) {} process.exit(n); }'"
+                        + " 's.on(\"connect\", () => {'"
+                        + " '  s.emit(\"setup\", \"admin\", P, (r) => {'"
+                        + " '    if (r && r.ok) { console.log(\"ADMIN-CREATED\"); fin(0); return; }'"
+                        + " '    s.emit(\"login\", { username: \"admin\", password: P, token: \"\" }, (r2) => {'"
+                        + " '      if (r2 && r2.ok) { console.log(\"ADMIN-EXISTS\"); fin(0); }'"
+                        + " '      else { console.error(\"SETUP-FAIL\", JSON.stringify(r), JSON.stringify(r2 && r2.msg)); fin(1); }'"
+                        + " '    });'"
+                        + " '  });'"
+                        + " '});'"
+                        + " 's.on(\"connect_error\", (e) => { console.error(\"CONNECT-FAIL\", e.message); fin(2); });'"
+                        + " 'setTimeout(() => { console.error(\"TIMEOUT\"); fin(3); }, 15000);'"
+                        + " > setup-admin.js"
+                        + " && node --check setup-admin.js"
+                        + " && if [ ! -f app/data/kuma.db ]; then"
+                        + " ( cd app && PORT=8137 UPTIME_KUMA_PORT=8137 exec node /opt/uptime-kuma/app/server/server.js > /opt/uptime-kuma/.boot.log 2>&1 ) & echo $! > /opt/uptime-kuma/.boot.pid;"
+                        + " i=0; while [ $i -lt 40 ]; do node -e 'var h=require(\"http\");var q=h.get(\"http://127.0.0.1:8137/\",function(r){process.exit(r.statusCode<500?0:1);});q.on(\"error\",function(){process.exit(1);});q.setTimeout(1500,function(){process.exit(1);});' && break; sleep 1; i=$((i+1)); done;"
+                        + " if [ $i -ge 40 ]; then echo 'Uptime Kuma 临时启动超时'; tail -n 20 /opt/uptime-kuma/.boot.log; kill $(cat /opt/uptime-kuma/.boot.pid) 2>/dev/null; exit 1; fi;"
+                        + " node setup-admin.js \"$P\" || { echo '管理员初始化失败'; tail -n 20 /opt/uptime-kuma/.boot.log; kill $(cat /opt/uptime-kuma/.boot.pid) 2>/dev/null; exit 1; };"
+                        + " kill $(cat /opt/uptime-kuma/.boot.pid) 2>/dev/null; sleep 1; rm -f /opt/uptime-kuma/.boot.pid;"
+                        + " fi"
+                        + " && printf '%s\\n'"
+                        + " '#!/bin/sh'"
+                        + " 'export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'"
+                        + " 'cd /opt/uptime-kuma/app'"
+                        + " 'export PORT=8137'"
+                        + " 'export UPTIME_KUMA_PORT=8137'"
+                        + " 'export NODE_ENV=production'"
+                        + " 'exec node /opt/uptime-kuma/app/server/server.js'"
+                        + " > start.sh"
+                        + " && chmod +x start.sh"
+                        + " && sh -n start.sh"
+                        + " && echo UPTIMEKUMA-OK",
+                "nodejs curl",
+                startCmd("/opt/uptime-kuma", "sh start.sh", "8137"),
+                "/opt/uptime-kuma/start.sh",
+                ""));
+
+        out.add(new Tpl(
+                "rclone",
+                "Rclone 云盘传输",
+                "8138",
+                "/opt/rclone",
+                "网页管理 40 多种云盘与对象存储：同步、复制、校验与挂载，图形界面配置远程与任务"
+                        + "（账号 admin，密码随机生成；网页自动登录，无需手工填 API 地址）",
+                proxyFirst("https://github.com/rclone/rclone/releases/download/v1.76.1/rclone-v1.76.1-linux-arm64.zip"),
+                "/opt/rclone/rclone.zip",
+                "mkdir -p /opt/rclone/config /opt/rclone/cache && cd /opt/rclone"
+                        + " && if [ ! -x rclone ]; then unzip -qo rclone.zip && mv -f rclone-v1.76.1-linux-arm64/rclone ./rclone && rm -rf rclone-v1.76.1-linux-arm64 && rm -f rclone.zip; fi"
+                        + " && chmod +x rclone"
+                        + " && ln -sf /opt/rclone/rclone /opt/rclone/rclone-8138"
+                        + " && ./rclone version | head -n 1"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd"
+                        + " && if [ ! -s rclone.conf ]; then : > rclone.conf; fi"
+                        + " && chmod 600 rclone.conf"
+                        + " && printf '%s\\n'"
+                        + " '#!/usr/bin/env python3'"
+                        + " 'import os, sys, subprocess, threading'"
+                        + " 'from http.server import BaseHTTPRequestHandler, HTTPServer'"
+                        + " 'from urllib.parse import quote'"
+                        + " ''"
+                        + " 'def main():'"
+                        + " '    pwd = open(\"/opt/rclone/.admin-pwd\").read().strip()'"
+                        + " '    proc = subprocess.Popen([\"/opt/rclone/rclone-8138\", \"gui\", \"--config\", \"/opt/rclone/rclone.conf\", \"--addr\", \"0.0.0.0:18138\", \"--api-addr\", \"0.0.0.0:5572\", \"--no-open-browser\", \"--user\", \"admin\", \"--pass\", pwd])'"
+                        + " '    def watch():'"
+                        + " '        proc.wait()'"
+                        + " '        os._exit(1)'"
+                        + " '    threading.Thread(target=watch, daemon=True).start()'"
+                        + " '    class H(BaseHTTPRequestHandler):'"
+                        + " '        def log_message(self, *a):'"
+                        + " '            pass'"
+                        + " '        def do_GET(self):'"
+                        + " '            host = (self.headers.get(\"Host\") or \"127.0.0.1:8138\").split(\":\")[0]'"
+                        + " '            if not host or host == \"0.0.0.0\":'"
+                        + " '                host = \"127.0.0.1\"'"
+                        + " '            api = \"http://%s:5572/\" % host'"
+                        + " '            loc = \"http://%s:18138/login?user=admin&pass=%s&url=%s\" % (host, quote(pwd, safe=\"\"), quote(api, safe=\"\"))'"
+                        + " '            self.send_response(302)'"
+                        + " '            self.send_header(\"Location\", loc)'"
+                        + " '            self.send_header(\"Cache-Control\", \"no-store\")'"
+                        + " '            self.end_headers()'"
+                        + " '        do_POST = do_GET'"
+                        + " '    HTTPServer((\"0.0.0.0\", 8138), H).serve_forever()'"
+                        + " ''"
+                        + " 'if __name__ == \"__main__\":'"
+                        + " '    main()'"
+                        + " > gui-8138.py"
+                        + " && python3 -c 'import ast;ast.parse(open(\"/opt/rclone/gui-8138.py\").read());print(\"GUI-PY-OK\")'"
+                        + " && printf '%s\\n'"
+                        + " '#!/bin/sh'"
+                        + " 'export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'"
+                        + " 'export HOME=/root'"
+                        + " 'export XDG_CONFIG_HOME=/opt/rclone/config'"
+                        + " 'export XDG_CACHE_HOME=/opt/rclone/cache'"
+                        + " 'exec python3 /opt/rclone/gui-8138.py'"
+                        + " > start.sh"
+                        + " && chmod +x start.sh"
+                        + " && sh -n start.sh"
+                        + " && echo RCLONE-OK",
+                "unzip python3",
+                startCmd("/opt/rclone", "sh start.sh", "8138"),
+                "/opt/rclone/rclone.conf",
+                "",
+                "5572 18138"));
+
+        out.add(new Tpl(
+                "kopia",
+                "Kopia 备份恢复",
+                "8139",
+                "/opt/kopia",
+                "网页管理加密增量备份：快照、保留策略与恢复，备份仓库保存在手机本机目录，网页带随机强密码"
+                        + "（账号 admin；该密码同时用于加密备份仓库，请妥善保存）",
+                proxyFirst("https://github.com/kopia/kopia/releases/download/v0.23.1/kopia-0.23.1-linux-arm64.tar.gz"),
+                "/opt/kopia/kopia.tar.gz",
+                "mkdir -p /opt/kopia/repo /opt/kopia/config /opt/kopia/cache && cd /opt/kopia"
+                        + " && if [ ! -x kopia ]; then tar xzf kopia.tar.gz kopia-0.23.1-linux-arm64/kopia && mv -f kopia-0.23.1-linux-arm64/kopia ./kopia && rm -rf kopia-0.23.1-linux-arm64 && rm -f kopia.tar.gz; fi"
+                        + " && chmod +x kopia"
+                        + " && ./kopia --version | head -n 1"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd"
+                        + " && P=$(cat .admin-pwd)"
+                        + " && if [ ! -f config/repository.config ]; then ./kopia repository create filesystem --path=/opt/kopia/repo --config-file=/opt/kopia/config/repository.config --cache-directory=/opt/kopia/cache --password=\"$P\" --override-hostname=agentos --override-username=admin; fi"
+                        + " && test -f config/repository.config"
+                        + " && printf '%s\\n'"
+                        + " '#!/bin/sh'"
+                        + " 'export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'"
+                        + " 'export HOME=/root'"
+                        + " 'P=$(cat /opt/kopia/.admin-pwd)'"
+                        + " 'exec /opt/kopia/kopia server start --insecure --address=http://0.0.0.0:8139 --server-username=admin --server-password=\"$P\" --config-file=/opt/kopia/config/repository.config --cache-directory=/opt/kopia/cache --password=\"$P\"'"
+                        + " > start.sh"
+                        + " && chmod +x start.sh"
+                        + " && sh -n start.sh"
+                        + " && echo KOPIA-OK",
+                "tar",
+                startCmd("/opt/kopia", "sh start.sh", "8139"),
+                "/opt/kopia/start.sh",
                 ""));
 
         return out;

@@ -12946,6 +12946,9 @@ public class MainActivity extends Activity {
             case "gopeed": return Icons.SAVE;
             case "bentopdf": return Icons.FILE;
             case "sshwifty": return Icons.CMD;
+            case "uptimekuma": return Icons.GAUGE;
+            case "rclone": return Icons.BRANCH;
+            case "kopia": return Icons.SAVE;
             default: return Icons.PLUG;
         }
     }
@@ -20112,6 +20115,9 @@ public class MainActivity extends Activity {
             case "gopeed": return "/opt/gopeed/.admin-pwd";
             case "bentopdf": return "/opt/bentopdf/.admin-pwd";
             case "sshwifty": return "/opt/sshwifty/.admin-pwd";
+            case "uptimekuma": return "/opt/uptime-kuma/.admin-pwd";
+            case "rclone": return "/opt/rclone/.admin-pwd";
+            case "kopia": return "/opt/kopia/.admin-pwd";
             default: return "";
         }
     }
@@ -20186,6 +20192,9 @@ public class MainActivity extends Activity {
         if (dir.contains("gopeed")) return "gopeed";
         if (dir.contains("bentopdf")) return "bentopdf";
         if (dir.contains("sshwifty")) return "sshwifty";
+        if (dir.contains("uptime-kuma") || dir.contains("uptimekuma")) return "uptimekuma";
+        if (dir.contains("rclone")) return "rclone";
+        if (dir.contains("kopia")) return "kopia";
         return "";
     }
 
@@ -20245,6 +20254,9 @@ public class MainActivity extends Activity {
             case "gopeed": return "Gopeed 全能下载器";
             case "bentopdf": return "BentoPDF 本地 PDF 工具箱";
             case "sshwifty": return "SSHwifty 网页 SSH 客户端";
+            case "uptimekuma": return "Uptime Kuma 网站监控";
+            case "rclone": return "Rclone 云盘传输";
+            case "kopia": return "Kopia 备份恢复";
             default: return key;
         }
     }
@@ -20985,6 +20997,18 @@ public class MainActivity extends Activity {
                 title = "SSHwifty 网页 SSH 客户端";
                 acct = "访问口令  ";
                 note = "网页访问口令（HTTP 入口；首次打开输入该口令，再填写要连接的 SSH/Telnet 主机地址与账号）";
+                break;
+            case "uptimekuma":
+                title = "Uptime Kuma 网站监控";
+                note = "网页登录账号密码（HTTP 入口；账号 admin，装时已自动创建管理员并跳过首次安装向导）";
+                break;
+            case "rclone":
+                title = "Rclone 云盘传输";
+                note = "网页登录账号密码（HTTP 入口；账号 admin，网页会自动登录；登录后在页面里添加云盘/对象存储并同步复制）";
+                break;
+            case "kopia":
+                title = "Kopia 备份恢复";
+                note = "网页 HTTP Basic 登录账号密码（HTTP 入口；账号 admin；该密码同时用于加密备份仓库，请妥善保存）";
                 break;
             default: return null;
         }
@@ -23480,6 +23504,9 @@ public class MainActivity extends Activity {
             case "gopeed": return new String[]{"下载", "⇩", "全能下载器，支持 HTTP / BT / 磁力 / HLS 与网页管理", "", ""};
             case "bentopdf": return new String[]{"效率", "▤", "浏览器里合并、拆分、压缩与转换 PDF，本地处理", "", ""};
             case "sshwifty": return new String[]{"网络", ">_", "浏览器连接远程 SSH / Telnet，手机也能当跳板", "", ""};
+            case "uptimekuma": return new String[]{"运维", "◉", "可视化网站与服务监控，宕机告警", "", ""};
+            case "rclone": return new String[]{"文件与网盘", "⇄", "多云盘同步与传输的网页图形界面", "", ""};
+            case "kopia": return new String[]{"运维", "◈", "加密增量备份、快照与恢复", "", ""};
             default: {
                 String d = t.note == null ? "" : t.note;
                 int cut = d.indexOf('：');

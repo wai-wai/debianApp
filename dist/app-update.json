@@ -1,7 +1,7 @@
 {
-  "versionName": "3.5.102",
-  "versionCode": 394,
-  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.102",
-  "notes": "## 3.5.102 · 服务商店新增 OliveTin / Gopeed / BentoPDF / SSHwifty，服务详情增加「后台管理」直达\n\n- 服务商店扩展到 62 个模板 / 6 类，新增「OliveTin 网页运维面板」（:8133）、「Gopeed 全能下载器」（:8134）、「BentoPDF 本地 PDF 工具箱」（:8135）与「SSHwifty 网页 SSH 客户端」（:8136）。\n- OliveTin 运维面板：固定 3000.24.3，admin + 随机强密码，6 个网页按钮查看磁盘/内存/系统信息/IP/进程与生成随机密码；自动生成 sessions.yaml 消除日志告警。\n- Gopeed 全能下载器：固定 v2.0.0，支持 HTTP/HTTPS/FTP/HLS/BitTorrent 与磁力链接，admin + 随机强密码。\n- BentoPDF 本地 PDF 工具箱：固定 2.8.12，php -S + router.php，HTTP Basic、COOP/COEP、WASM MIME、禁止 router.php 与点文件访问。\n- SSHwifty 网页 SSH 客户端：固定 0.4.15-beta，访问口令随机强密码，浏览器连接 SSH/Telnet。\n- 服务详情页对 15 个带后台模板新增「后台管理」行，点一下直达（PocketBase / maccms / Gitea / SFTPGo / Baikal / Cloudreve / Gokapi / DokuWiki / PicoShare 已实测）。\n- 修复 Go fsnotify 监听 guest 配置路径报 ENOENT（probe.c 补 inotify_add_watch 路径翻译）；修复安装命令被开机自启占用 3 号槽时报「繁忙」。\n- 真机验证：五号机 2020ba9a 安装最终 3.5.102 / 394（11:41:07），4 个模板逐一安装运行并验证鉴权/响应头/日志。\n- APK 分 12 卷（apk.part0 ~ apk.part11，合并即可），sha256 见 apk-manifest.json。versionCode 394。",
-  "publishedAt": "2026-12-24 11:57:13"
+  "versionName": "3.5.103",
+  "versionCode": 395,
+  "apkUrl": "https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.103",
+  "notes": "## 3.5.103 · 服务商店新增 Uptime Kuma / Rclone / Kopia\n\n- 服务商店扩展到 65 个模板 / 6 类，新增「Uptime Kuma 网站监控」（:8137）、「Rclone 云盘传输」（:8138）、「Kopia 备份恢复」（:8139）。\n- Uptime Kuma：固定 1.23.16（兼容 Node 18），12 MB 离线 bundle 含前端与 npm 10.9.2、预编译 node_sqlite3；安装后自动创建 admin 随机强密码并跳过首次安装向导，网页直接登录管理。\n- Rclone：固定 v1.76.1，网页管理 40 多种云盘/对象存储；内置 Python 管理脚本拉起 rclone gui 并在 :8138 自动跳转登录 :18138 Dashboard，无需手工填 API 地址。\n- Kopia：固定 v0.23.1，自动创建本机加密 filesystem 仓库，admin 随机密码同时用于加密仓库；网页 Basic Auth 自动回填。\n- 三个模板凭据均写入详情页「登录与安全」卡片；真机五号机 2020ba9a clean 安装 3.5.103 / 395 后逐一安装、登录与访问验证通过。\n- APK 分 12 卷（apk.part0 ~ apk.part11，合并即可），sha256 见 apk-manifest.json。versionCode 395。",
+  "publishedAt": "2026-12-24 14:08:00"
 }

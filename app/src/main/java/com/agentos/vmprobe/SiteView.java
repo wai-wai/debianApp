@@ -232,10 +232,16 @@ public class SiteView extends Activity {
                     boolean local = host != null && (host.equals("localhost") || host.startsWith("127.")
                             || host.startsWith("10.") || host.startsWith("192.168.") || host.startsWith("172."));
                     if (local) {
+                        /* 3.5.103：Kopia 网页走 HTTP Basic（端口 8139），用 Kopia 自己的随机密码；
+                           其余本机 Basic 入口仍按 Caddy 门户密码回填 */
+                        String cur = v == null ? null : v.getUrl();
+                        boolean kop = cur != null && cur.contains(":8139");
+                        String key = kop ? "kopia" : "caddy";
+                        String rel = kop ? "rootfs/opt/kopia/.admin-pwd" : "rootfs/opt/caddy/.admin-pwd";
                         android.content.SharedPreferences sp = getSharedPreferences("svcauth", MODE_PRIVATE);
-                        String pwd = sp.getString("caddy", "");
+                        String pwd = sp.getString(key, "");
                         if (pwd.isEmpty()) {
-                            java.io.File f = new java.io.File(getFilesDir(), "rootfs/opt/caddy/.admin-pwd");
+                            java.io.File f = new java.io.File(getFilesDir(), rel);
                             if (f.isFile()) {
                                 try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
                                     byte[] b = new byte[128];
@@ -243,7 +249,7 @@ public class SiteView extends Activity {
                                     if (n > 0) pwd = new String(b, 0, n, "UTF-8").trim();
                                 } catch (Throwable ignored) {
                                 }
-                                if (!pwd.isEmpty()) sp.edit().putString("caddy", pwd).apply();
+                                if (!pwd.isEmpty()) sp.edit().putString(key, pwd).apply();
                             }
                         }
                         if (!pwd.isEmpty()) {
