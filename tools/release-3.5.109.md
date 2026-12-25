@@ -1,4 +1,16 @@
-## 3.5.109 · 新增 Jellyfin / Owncast / MediaMTX 影音模板，修复 .NET 程序路径翻译
+# Release 3.5.109 · 新增 Jellyfin / Owncast / MediaMTX 影音模板，修复 .NET 程序路径翻译
+
+## 基本信息
+
+- 版本：`versionName 3.5.109` / `versionCode 401`
+- Gitee Release：`https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.109`（Release ID `1513256`，13 个附件：`apk.part0` ~ `apk.part11` + `apk-manifest.json`）
+- 发版提交：`8c2a927`（tag `v3.5.109`，master 已推送）
+- 构建：clean 离线构建 `app-debug.apk`，191,900,679 B，SHA-256 `86c6a642a7db460a890211471009933c21b39e42981fb3ad8ebfa838097f3261`
+- 在线验证机：五号机 `2020ba9a`（vivo V1921A，Android 10，IP `192.168.0.5`），clean 包安装 3.5.109 / 401，lastUpdateTime `2026-12-25 17:12:42`
+- 附件校验：`apk-manifest.json` 与本地逐字节一致；12 个分卷合计 191,900,679 B，逐卷 SHA-256 与 manifest 一致，拼接后 SHA-256 等于全量 APK SHA-256（`ALL OK`）
+- 旧附件清理：v3.5.108 的 13 个分卷附件已删除（Gitee 附件配额 1 GB，当前仅保留 3.5.109 全量分卷；`rootfs` / `tpl` / `lib` 模板资源 Release 未动）
+
+## 变更内容
 
 - **三个中性影音模板（服务商店「影音下载」分类，均带 ★ 推荐）**
   - **Jellyfin 影音媒体中心**（`:8149`，目录 `/opt/jellyfin`，约 469 MB）：官方 `jellyfin 12.4-arm64` + 便携 `jellyfin-ffmpeg 8.1.3`（NYIST 镜像优先、官方 repo 兜底）；`after` 脚本写 `network.xml`，启动后自动调用 `GET/POST /Startup/User` → `POST /Startup/Complete` 完成首次向导，创建 `admin` + 随机强密码，并调用 `POST /Users/AuthenticateByName` 校验登录（`Authorization: MediaBrowser Client="AgentOS", Device="vivo", DeviceId="agentos", Version="1.0"`）；凭据卡显示账号/密码并可复制；App 内置浏览器走 `SiteView` 打开本机 8149。

@@ -1,6 +1,6 @@
 # AgentOS 投屏 1.0.0（3.5.110 独立投屏接收端）
 
-> 本版本为独立 APK，不并入 `com.agentos.vmprobe` 主 App，也不作为主 App 分卷附件上传；建议单独 `castreceiver-v1.0.0` tag/Release 发布。
+> 本版本为独立 APK，不并入 `com.agentos.vmprobe` 主 App，也不作为主 App 分卷附件上传。发布方案：在 `D:\work\virtual` 建独立 tag/Release `castreceiver-v1.0.0` 单独挂载 `AgentOS-CastReceiver-1.0.0.apk`（5,471,670 B，SHA-256 42b24cc68d55a2c9ed57afc1eac7f83d9721f3d917ff8ac51e776d3e9cd2d37d）与说明，不占用主 App 的 `apk.part*` 分卷；因 Gitee 附件配额 1 GB（v3.5.109 全量分卷已占用约 192 MB，且静态 `tpl`/`rootfs`/`lib` 资源占大头），独立 Release 前需确认配额或改存其他位置。**当前状态：待确认，尚未上传**。
 
 ## 功能
 
