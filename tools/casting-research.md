@@ -129,13 +129,13 @@
 
 **推荐路线（3.5.110 已执行，原「仅规划」状态解除）**：
 1. **验证（已完成）**：五号机 `2020ba9a` 安装 LeanCast 原版 `v0.3.9-beta.1`（`app.solocraft.leancast`）作为 DMR，用 `tools/e2e_control_point.py` 对本地 MP4 跑通 SSDP 发现 → desc.xml → SCPD → SetAVTransportURI → Play → GetPositionInfo → Seek 1:00 → Pause → Resume → Stop（E2E PASS，记录见 `artifacts/_cast110/e2e_leancast.log`）。
-2. **自建接收端（已完成）**：基于 LeanCast 的 Apache-2.0 `domain/` 协议核心（保留 LICENSE、新增 NOTICE 与改动说明）构建独立 APK `com.agentos.castreceiver`，应用名「AgentOS 投屏」，纯 Kotlin 无原生库、全 ABI 单包（release 5,471,670 B）；自建 `ControlServer`/`SsdpAgent`/`ReceiverService`（前台服务 + MediaSession + 通知）、Media3/ExoPlayer 播放 HLS/MP4/MKV、中文 TV 遥控器 UI、可改投屏名、开机自启（默认开）、Leanback 入口、遥控器 OSD、设备准入（默认关；开启后新发送端 IP 在 TV 上允许/拒绝，60s 超时拒绝，白名单管理）、诊断日志（内存环形缓冲查看/复制/清空）；已去除 LeanCast 品牌与更新外链，不引入 CastBay/Screenatic/YAACC 等 GPL 源码。
+2. **自建接收端（已完成）**：基于 LeanCast 的 Apache-2.0 `domain/` 协议核心（保留 LICENSE、新增 NOTICE 与改动说明）构建独立 APK `com.agentos.castreceiver`，应用名「AgentOS 投屏」，纯 Kotlin 无原生库、全 ABI 单包（release 5,472,204 B）；自建 `ControlServer`/`SsdpAgent`/`ReceiverService`（前台服务 + MediaSession + 通知）、Media3/ExoPlayer 播放 HLS/MP4/MKV、中文 TV 遥控器 UI、可改投屏名、开机自启（默认开）、Leanback 入口、遥控器 OSD、设备准入（默认关；开启后新发送端 IP 在 TV 上允许/拒绝，60s 超时拒绝，白名单管理）、诊断日志（内存环形缓冲查看/复制/清空）；已去除 LeanCast 品牌与更新外链，不引入 CastBay/Screenatic/YAACC 等 GPL 源码。
 3. **AirPlay 需求**：直接推荐 CastBay APK（GPL-3.0，独立分发），或另行评估 UxPlay；不要在非 GPL 主工程里拷 GPL 代码。
 4. **不要从零写 SSDP/SOAP/GENA**：真实兼容坑集中在各发送端非标准 SOAP/DIDL 转义、MulticastLock/AP 隔离、GENA LastChange、`127.0.0.1` 代理地址在盒子侧不可达与 HLS 相对分片/密钥重写。
 
 ### 4.4 3.5.110 接收端实现与验证结论（2026-12-25）
 
-- **产物**：`artifacts/cast110-receiver/AgentOS-CastReceiver-1.0.0.apk`（= `app-release.apk`，5,471,670 B；`app-debug.apk` 7,462,691 B）；源码工程 `D:\work\virtual\cast-receiver\`；构建/实现说明 `artifacts/cast110-receiver/RECEIVER_BUILD.md`、验证记录 `artifacts/cast110-receiver/VERIFY.md`；截图 `screenshot_home2.png`（运行态）、`screenshot_playing.png`（播放态）。
+- **产物**：`artifacts/cast110-receiver/AgentOS-CastReceiver-1.0.0.apk`（= `app-release.apk`，5,472,204 B；`app-debug.apk` 7,462,691 B）；源码工程 `D:\work\virtual\cast-receiver\`（独立辅助仓 `https://gitee.com/smalleryuan/debian-app-cast-receiver`，Release `castreceiver-v1.0.0` / ID `1515318`，APK 直链 `https://gitee.com/smalleryuan/debian-app-cast-receiver/releases/download/castreceiver-v1.0.0/AgentOS-CastReceiver-1.0.0.apk`）；构建/实现说明 `artifacts/cast110-receiver/RECEIVER_BUILD.md`、验证记录 `artifacts/cast110-receiver/VERIFY.md`；截图 `screenshot_home2.png`（运行态）、`screenshot_playing.png`（播放态）。
 - **控制点 E2E**：在五号机 `2020ba9a`（vivo V1921A / Android 10，Wi-Fi 192.168.0.5）上使用 `tools/e2e_control_point.py` 的 LAN 适配版（Windows 多网卡时必须 `setsockopt(IP_MULTICAST_IF, 192.168.0.63)`，否则组播从 vEthernet 出导致收不到 M-SEARCH 回复）：
   - MP4 `http://192.168.0.63:8765/cast-test.mp4`：`E2E PASS`（SetAVTransportURI/Play 200，TrackDuration=0:01:20，Seek 1:00 后 RelTime=0:01:00，Pause→PAUSED_PLAYBACK，Resume→PLAYING，Stop→STOPPED，未知动作返回 500/errorCode 401）；日志 `e2e_mp4_final.log`。
   - HLS `http://192.168.0.63:8765/cast-test.m3u8`：`E2E PASS`（Seek 后 RelTime=0:01:01）；日志 `e2e_hls.log`。

@@ -6,7 +6,7 @@
 
 ## 1. 产物
 
-- `AgentOS-CastReceiver-1.0.0.apk` / `app-release.apk`：5,471,670 B（`com.agentos.castreceiver`，versionName 1.0.0 / versionCode 1，debug 证书签名）
+- `AgentOS-CastReceiver-1.0.0.apk` / `app-release.apk`：5,472,204 B（`com.agentos.castreceiver`，versionName 1.0.0 / versionCode 1，debug 证书签名）
 - `app-debug.apk`：7,462,691 B
 - 源码工程：`D:\work\virtual\cast-receiver\`（Apache-2.0 LICENSE + NOTICE；上游 `addozhang/leancast` tag `v0.3.9-beta.1`，commit `b4c4f946e81723ec161f4ae018176b244e58664b`）
 - 构建日志：`build.log`、`build2.log`、`build3.log`

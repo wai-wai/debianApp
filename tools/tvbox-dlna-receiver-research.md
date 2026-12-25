@@ -188,6 +188,7 @@ LeanCast 的仓库结构非常适合“拿来主义”：
 ## 8. 3.5.110 实施与验证结果（2026-12-25）
 
 - **LeanCast 原版基线**：`v0.3.9-beta.1` APK（`app.solocraft.leancast`，5,532,637 B，SHA-256 `0c98243fd05103495bc0c3b5abe93f5451a250e4e96c7d4f64783cb1d4c88008`）安装五号机 `2020ba9a`，`tools/e2e_control_point.py` 对本地 MP4 全链路 `E2E PASS`（SSDP/desc/SCPD/SetAVTransportURI/Play/Seek 1:00/Pause/Resume/Stop；证据 `artifacts/_cast110/e2e_leancast.log`、`leancast_playback.png`）。
-- **自建独立 APK**：工程 `D:\work\virtual\cast-receiver\`，产物 `artifacts/cast110-receiver/AgentOS-CastReceiver-1.0.0.apk`（`com.agentos.castreceiver`，versionName 1.0.0 / versionCode 1，5,471,670 B，纯 Kotlin 无原生库）。功能：完整 DMR、中文 TV UI、可改投屏名、开机自启默认开、Leanback 入口、遥控器 OSD、前台服务 + MediaSession、设备准入允许/拒绝（默认关）、诊断日志；保留 Apache-2.0 LICENSE + NOTICE。
+- **自建独立 APK**：工程 `D:\work\virtual\cast-receiver\`，产物 `artifacts/cast110-receiver/AgentOS-CastReceiver-1.0.0.apk`（`com.agentos.castreceiver`，versionName 1.0.0 / versionCode 1，5,472,204 B，纯 Kotlin 无原生库）。功能：完整 DMR、中文 TV UI、可改投屏名、开机自启默认开、Leanback 入口、遥控器 OSD、前台服务 + MediaSession、设备准入允许/拒绝（默认关）、诊断日志；保留 Apache-2.0 LICENSE + NOTICE。
 - **自建 APK 五号机验证**：MP4 与 HLS（本地 `cast-test.mp4` / `cast-test.m3u8`）均 `E2E PASS`（证据 `artifacts/cast110-receiver/e2e_mp4_final.log`、`e2e_hls.log`）；截图 `screenshot_home2.png`、`screenshot_playing.png`；`dumpsys media_session` 显示 `AgentOSCastReceiver` active。
-- **下一步**：独立 APK 发布位置（建议单独 `castreceiver-v1.0.0` tag/Release，不并入主 App 分卷附件）；后续再做手机侧 DLNA 发送端 UI 集成与 maccms 播放页投屏代理。
+- **发布**：已开独立辅助仓 `https://gitee.com/smalleryuan/debian-app-cast-receiver`（初始提交 `920da81`），Release `castreceiver-v1.0.0`（Release ID `1515318`），APK 直链 `https://gitee.com/smalleryuan/debian-app-cast-receiver/releases/download/castreceiver-v1.0.0/AgentOS-CastReceiver-1.0.0.apk`（5,472,204 B，SHA-256 `42b24cc68d55a2c9ed57afc1eac7f83d9721f3d917ff8ac51e776d3e9cd2d37d`），匿名下载校验通过。
+- **下一步**：后续再做手机侧 DLNA 发送端 UI 集成与 maccms 播放页投屏代理。
