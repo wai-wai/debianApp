@@ -3,7 +3,7 @@
 ## 基本信息
 
 - 版本：`versionName 3.5.108` / `versionCode 400`
-- Gitee Release：`https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.108`（Release ID `__RELEASE_ID__`，13 个附件：`apk.part0` ~ `apk.part11` + `apk-manifest.json`）
+- Gitee Release：`https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.108`（Release ID `1510717`，13 个附件：`apk.part0` ~ `apk.part11` + `apk-manifest.json`）
 - 构建：clean 离线构建 `app-debug.apk`，191,884,155 B，SHA-256 `991a2057f74d8dbf0a392ff911980b9f4fcb5c46abd180131ddcac159803090`
 - 在线验证机：五号机 `2020ba9a`（vivo V1921A，Android 10，IP `192.168.0.5`），clean 包安装 3.5.108 / 400，lastUpdateTime `2026-12-25 10:45:02`
 
