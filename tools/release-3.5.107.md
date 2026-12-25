@@ -3,7 +3,7 @@
 ## 基本信息
 
 - 版本：`versionName 3.5.107` / `versionCode 399`
-- Gitee Release：`https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.107`（Release ID `__RELEASE_ID__`，13 个附件：`apk.part0` ~ `apk.part11` + `apk-manifest.json`）
+- Gitee Release：`https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.107`（Release ID `1510236`，13 个附件：`apk.part0` ~ `apk.part11` + `apk-manifest.json`）
 - 构建：clean 离线构建，`app-debug.apk` 191,867,771 B，SHA-256 `2e17b7d2175ffa86a79c6f1a02e330ffc4b555a421954a322c8209354a604fa1`
 - 在线验证机：五号机 `2020ba9a`（vivo V1921A，Android 10，IP `192.168.0.5`），最终 clean 包安装 3.5.107 / 399，lastUpdateTime `2026-12-25 09:16:35`
 
