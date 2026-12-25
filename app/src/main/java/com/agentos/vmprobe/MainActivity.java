@@ -8807,8 +8807,10 @@ public class MainActivity extends Activity {
         }
         /* 3.5.105：新增的 Shlink(8143) / Calibre-Web(8144) / SearXNG(8145) 也走 App 内置浏览器：
            SearXNG 是 HTTP Basic，由 SiteView 自动回填 .admin-pwd；另外两个自带登录页 */
+        /* 3.5.107：PairDrop(8146) / Draw.io(8147) / RustDesk 状态页(8148) 同样走内置浏览器 */
         if ("8143".equals(port) || "8144".equals(port) || "8145".equals(port)
-                || "5050".equals(port)) {
+                || "5050".equals(port) || "8146".equals(port) || "8147".equals(port)
+                || "8148".equals(port)) {
             openSiteView("http://127.0.0.1:" + port + "/");
             return;
         }
@@ -13001,6 +13003,9 @@ public class MainActivity extends Activity {
             case "shlink": return Icons.GLOBE;
             case "calibreweb": return Icons.FILE;
             case "searxng": return Icons.GLOBE;
+            case "pairdrop": return Icons.GLOBE;
+            case "drawio": return Icons.CODE;
+            case "rustdesk": return Icons.GLOBE;
             default: return Icons.PLUG;
         }
     }
@@ -20215,6 +20220,7 @@ public class MainActivity extends Activity {
             case "shlink": return "/opt/shlink/.admin-pwd";
             case "calibreweb": return "/opt/calibre-web/.admin-pwd";
             case "searxng": return "/opt/searxng/.admin-pwd";
+            case "rustdesk": return "/opt/rustdesk/.admin-pwd";
             default: return "";
         }
     }
@@ -20298,6 +20304,9 @@ public class MainActivity extends Activity {
         if (dir.contains("shlink")) return "shlink";
         if (dir.contains("calibre")) return "calibreweb";
         if (dir.contains("searxng")) return "searxng";
+        if (dir.contains("pairdrop")) return "pairdrop";
+        if (dir.contains("drawio")) return "drawio";
+        if (dir.contains("rustdesk")) return "rustdesk";
         return "";
     }
 
@@ -20366,6 +20375,9 @@ public class MainActivity extends Activity {
             case "shlink": return "Shlink 短链接";
             case "calibreweb": return "Calibre-Web 电子书库";
             case "searxng": return "SearXNG 元搜索";
+            case "pairdrop": return "PairDrop 局域网互传";
+            case "drawio": return "Draw.io 离线流程图";
+            case "rustdesk": return "RustDesk 远程中继";
             default: return key;
         }
     }
@@ -21144,6 +21156,11 @@ public class MainActivity extends Activity {
                 title = "SearXNG 元搜索";
                 note = "网页 HTTP Basic 登录账号密码（HTTP 入口；账号 admin，内置网页会自动回填；登录后即可聚合搜索网页、图片与新闻）";
                 break;
+            case "rustdesk":
+                title = "RustDesk 远程中继";
+                note = "RustDesk 服务端公钥 Key（客户端「网络 → ID/中继服务器」的 Key 填这里；ID/中继服务器地址填本机局域网 IP，端口 21115-21119，8148 状态页也会显示）";
+                acct = "公钥  ";
+                break;
             default: return null;
         }
         final String pwd = authPwdOf(key);
@@ -21171,14 +21188,17 @@ public class MainActivity extends Activity {
         tv.setTextColor(TEXT);
         tv.setLineSpacing(dp(2), 1f);
         box.addView(tv);
-        final String acctCopy = (acct.startsWith("管理令牌") || acct.startsWith("管理口令")) ? pwd
-                : ("shiori".equals(key) ? ("shiori\n" + pwd)
-                : ("linkace".equals(key) ? ("admin@example.com\n" + pwd)
-                : ("pocketbase".equals(key) ? ("admin@pocketbase.local\n" + pwd)
-                : ("sshwifty".equals(key) ? pwd
-                : ("admin\n" + pwd)))));
-        TextView cp = ghostBtn("复制账号密码", ACCENT, v -> {
-            copyText("账号密码", acctCopy);
+        final boolean rdKey = "rustdesk".equals(key);
+        final String acctCopy;
+        if (rdKey) acctCopy = pwd;
+        else if (acct.startsWith("管理令牌") || acct.startsWith("管理口令")) acctCopy = pwd;
+        else if ("shiori".equals(key)) acctCopy = "shiori\n" + pwd;
+        else if ("linkace".equals(key)) acctCopy = "admin@example.com\n" + pwd;
+        else if ("pocketbase".equals(key)) acctCopy = "admin@pocketbase.local\n" + pwd;
+        else if ("sshwifty".equals(key)) acctCopy = pwd;
+        else acctCopy = "admin\n" + pwd;
+        TextView cp = ghostBtn(rdKey ? "复制公钥" : "复制账号密码", ACCENT, v -> {
+            copyText(rdKey ? "公钥" : "账号密码", acctCopy);
         });
         box.addView(cp);
         return box;
@@ -23647,6 +23667,9 @@ public class MainActivity extends Activity {
             case "shlink": return new String[]{"效率", "⚡", "自托管短链接服务，自带网页管理界面与访问统计", "", ""};
             case "calibreweb": return new String[]{"效率", "▤", "个人电子书库，上传、在线阅读与格式转换", "", ""};
             case "searxng": return new String[]{"效率", "◎", "隐私元搜索，聚合多个搜索引擎且不追踪", "", ""};
+            case "pairdrop": return new String[]{"文件与网盘", "⇄", "局域网设备互传，手机电脑浏览器点对点收发文件", "", ""};
+            case "drawio": return new String[]{"效率", "✎", "离线流程图与架构图，浏览器里拖拽绘制并导出", "", ""};
+            case "rustdesk": return new String[]{"运维", "◉", "RustDesk 远程桌面中继，自建 ID 与打洞服务器", "", ""};
             default: {
                 String d = t.note == null ? "" : t.note;
                 int cut = d.indexOf('：');
@@ -25896,7 +25919,7 @@ public class MainActivity extends Activity {
                 .append(" 有人听，但不是登记的进程——pid 文件里的 $p 是别的程序，端口被占了")
                 .append("; else echo ✗ 端口 ").append(s[1])
                 .append(" 有人听，但不是登记的进程——要么 pid 文件过期了，要么端口被别的程序占了; fi")
-                .append("; else if [ -n \"$p\" ] && kill -0 $p 2>/dev/null; then echo ✗ 端口 ").append(s[1])
+                .append("; elif [ -n \"$p\" ] && kill -0 $p 2>/dev/null; then echo ✗ 端口 ").append(s[1])
                 .append(" 没通，但 pid $p 还活着（进程僵住，或者还没 bind 上端口）")
                 .append("; else echo ✗ 端口 ").append(s[1]).append(" 没通（服务没起来，菜单里点「重新启动」）; fi; fi");
         sb.append("; if [ -n \"$p\" ]; then if kill -0 $p 2>/dev/null; then"
@@ -25960,8 +25983,8 @@ public class MainActivity extends Activity {
                 + " kill -9 $i 2>/dev/null;; esac; done");
         sb.append("; sleep 1; if python3 -c \"import socket;socket.create_connection(('127.0.0.1',")
                 .append(port).append("),1).close()\" 2>/dev/null; then"
-                + " else echo '· 端口还被占着——如果是 nginx 这类把端口写配置里的服务，App 认不出也收不掉，只能「改端口」换一个空端口';"
-                + " else echo '✓ 端口空了，接着重新启动'; fi");
+                + " echo '✓ 端口空了，接着重新启动';"
+                + " else echo '· 端口还被占着——如果是 nginx 这类把端口写配置里的服务，App 认不出也收不掉，只能「改端口」换一个空端口'; fi");
         return sb.toString();
     }
 

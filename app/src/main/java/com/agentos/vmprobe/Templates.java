@@ -1088,6 +1088,7 @@ final class Templates {
             case "microbin":
             case "miniserve":
             case "rclone":
+            case "pairdrop":
                 return "文件同步";
             case "maccms":
             case "aria2":
@@ -1112,6 +1113,7 @@ final class Templates {
             case "vaultwarden":
             case "ddnsgo":
             case "sshwifty":
+            case "rustdesk":
                 return "网络安全";
             case "memos":
             case "shiori":
@@ -1136,6 +1138,7 @@ final class Templates {
             case "wakapi":
             case "wallabag":
             case "calibreweb":
+            case "drawio":
                 return "备忘提醒";
             case "restic":
             case "gatus":
@@ -1212,6 +1215,9 @@ final class Templates {
             case "shlink":
             case "calibreweb":
             case "searxng":
+            case "pairdrop":
+            case "drawio":
+            case "rustdesk":
                 return true;
             default:
                 return false;
@@ -1714,8 +1720,7 @@ final class Templates {
                 "手机当 BT / 磁力下载机：网页版 qBittorrent，能挂种子、磁力链接和普通下载链接；"
                         + "单文件静态包，不用装别的依赖（http://<本机IP>:8085，账号 admin，密码装的时候随机生成，"
                         + "详情页可看可复制）。下载的文件存在 /opt/qbittorrent/downloads",
-                preferGitee("qbittorrent-nox-5.3.1-arm64",
-                        "https://github.com/userdocs/qbittorrent-nox-static/releases/download/release-5.3.1_v2.1.3/aarch64-qbittorrent-nox"),
+                proxyFirst("https://github.com/userdocs/qbittorrent-nox-static/releases/download/release-5.3.1_v2.1.3/aarch64-qbittorrent-nox"),
                 "/opt/qbittorrent/qbittorrent.pkg",
                 "cd /opt/qbittorrent"
                         + " && cp -f qbittorrent.pkg qbittorrent-nox"
@@ -4274,6 +4279,89 @@ final class Templates {
                 "",
                 "tpl/searxng-seed.zip",
                 "/opt/searxng/seed.zip"));
+
+
+        out.add(new Tpl(
+                "pairdrop",
+                "PairDrop 局域网互传",
+                "8146",
+                "/opt/pairdrop",
+                "局域网设备互传：手机、电脑打开同一页面就能互相发现，拖拽文件或文字点对点直传（WebRTC，文件不经过服务器）",
+                preferGitee("pairdrop-1.11.5-bundle.tar.gz",
+                        "https://github.com/schlagmichdoch/PairDrop/archive/refs/tags/v1.11.5.tar.gz"),
+                "/opt/pairdrop/pairdrop.tar.gz",
+                "mkdir -p /opt/pairdrop && cd /opt/pairdrop"
+                        + " && if [ ! -f pairdrop/server/index.js ]; then rm -rf pairdrop; tar xzf pairdrop.tar.gz; fi"
+                        + " && test -f pairdrop/server/index.js"
+                        + " && test -f pairdrop/node_modules/express/package.json"
+                        + " && test -f pairdrop/node_modules/ws/package.json"
+                        + " && printf '%s\\n'"
+                        + " '#!/bin/sh'"
+                        + " 'export PATH=" + SVC_PATH + "'"
+                        + " 'cd /opt/pairdrop/pairdrop || exit 1'"
+                        + " 'PORT=8146 exec node server/index.js'"
+                        + " > start.sh && chmod +x start.sh && sh -n start.sh"
+                        + " && echo PAIRDROP-OK",
+                "nodejs",
+                startCmd("/opt/pairdrop", "sh start.sh", "8146"),
+                "/opt/pairdrop/start.sh",
+                "",
+                "",
+                "",
+                ""));
+
+        out.add(new Tpl(
+                "drawio",
+                "Draw.io 离线流程图",
+                "8147",
+                "/opt/drawio",
+                "离线流程图与架构图：浏览器里拖拽画流程图、架构图、UML、ER 图，支持导出 PNG/SVG/PDF，装完断网也能用",
+                proxyFirst("https://github.com/jgraph/drawio/releases/download/v21.6.8/draw.war"),
+                "/opt/drawio/drawio.zip",
+                "mkdir -p /opt/drawio && cd /opt/drawio"
+                        + " && if [ ! -f web/index.html ] || [ ! -f .version ] || [ \"$(cat .version)\" != \"21.6.8\" ]; then rm -rf web; mkdir -p web; unzip -q -o drawio.zip -d web; echo 21.6.8 > .version; fi"
+                        + " && test -f web/index.html && test -f web/js/app.min.js"
+                        + " && printf '%s\\n'"
+                        + " '#!/bin/sh'"
+                        + " 'export PATH=" + SVC_PATH + "'"
+                        + " 'exec php -S 0.0.0.0:8147 -t /opt/drawio/web'"
+                        + " > start.sh && chmod +x start.sh && sh -n start.sh"
+                        + " && echo DRAWIO-OK",
+                "php8.2-cli unzip",
+                startCmd("/opt/drawio", "sh start.sh", "8147"),
+                "/opt/drawio/start.sh",
+                "",
+                "",
+                "",
+                ""));
+
+        out.add(new Tpl(
+                "rustdesk",
+                "RustDesk 远程中继",
+                "8148",
+                "/opt/rustdesk",
+                "RustDesk 服务端 hbbs+hbbr：自建 ID/打洞与中继，8148 状态页显示服务器地址和公钥，客户端使用 21115-21119 端口",
+                preferGitee("rustdesk-server-linux-arm64v8.zip",
+                        "https://github.com/rustdesk/rustdesk-server/releases/download/1.1.16/rustdesk-server-linux-arm64v8.zip"),
+                "/opt/rustdesk/rustdesk.zip",
+                "mkdir -p /opt/rustdesk && cd /opt/rustdesk"
+                        + " && unzip -o -q seed.zip"
+                        + " && unzip -o -q rustdesk.zip"
+                        + " && cp -f arm64v8/hbbs arm64v8/hbbr . && chmod +x hbbs hbbr start.sh"
+                        + " && rm -rf arm64v8 rustdesk-utils rustdesk.zip"
+                        + " && ( ./hbbs -p 21116 > /tmp/agentos-tpl-rdkey.log 2>&1 & echo $! > .keygen.pid )"
+                        + " && sleep 2 && ( kill $(cat .keygen.pid) 2>/dev/null; rm -f .keygen.pid )"
+                        + " && if [ -s id_ed25519.pub ]; then cp -f id_ed25519.pub .admin-pwd && chmod 600 .admin-pwd; fi"
+                        + " && test -x hbbs && test -x hbbr && test -s id_ed25519.pub && test -s .admin-pwd"
+                        + " && sh -n start.sh && php -l web/index.php >/dev/null"
+                        + " && echo RUSTDESK-OK",
+                "php8.2-cli unzip",
+                startCmd("/opt/rustdesk", "sh start.sh", "8148"),
+                "/opt/rustdesk/start.sh",
+                "",
+                "21115 21116 21117 21118 21119",
+                "tpl/rustdesk-seed.zip",
+                "/opt/rustdesk/seed.zip"));
 
         return out;
     }
