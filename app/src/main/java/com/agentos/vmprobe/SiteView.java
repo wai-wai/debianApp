@@ -208,6 +208,21 @@ public class SiteView extends Activity {
                     web.setHttpAuthUsernamePassword("localhost", "dufs", "admin", dp);
                 }
             }
+            /* 3.5.109：Owncast(8150) 后台与 MediaMTX(8159) 网页管理同为 HTTP Basic，预注册随机密码 */
+            if (url.contains(":8150")) {
+                String op = readSvcPwd("rootfs/opt/owncast/.admin-pwd");
+                if (!op.isEmpty()) {
+                    web.setHttpAuthUsernamePassword("127.0.0.1", "Owncast Authenticated Request", "admin", op);
+                    web.setHttpAuthUsernamePassword("localhost", "Owncast Authenticated Request", "admin", op);
+                }
+            }
+            if (url.contains(":8159")) {
+                String mp = readSvcPwd("rootfs/opt/mediamtx/.admin-pwd");
+                if (!mp.isEmpty()) {
+                    web.setHttpAuthUsernamePassword("127.0.0.1", "mediamtx", "admin", mp);
+                    web.setHttpAuthUsernamePassword("localhost", "mediamtx", "admin", mp);
+                }
+            }
         } catch (Throwable ignored) {
         }
         web.loadUrl(url);
@@ -288,11 +303,19 @@ public class SiteView extends Activity {
                                 || (realm != null && realm.toLowerCase().contains("searxng"));
                         boolean df = (cur != null && cur.contains(":5050"))
                                 || (realm != null && realm.toLowerCase().contains("dufs"));
-                        String key = kop ? "kopia" : (g2 ? "go2rtc" : (sx ? "searxng" : (df ? "dufs" : "caddy")));
+                        boolean oc = (cur != null && cur.contains(":8150"))
+                                || (realm != null && realm.toLowerCase().contains("owncast"));
+                        boolean mt = (cur != null && cur.contains(":8159"))
+                                || (realm != null && realm.toLowerCase().contains("mediamtx"));
+                        String key = kop ? "kopia" : (g2 ? "go2rtc" : (sx ? "searxng" : (df ? "dufs"
+                                : (oc ? "owncast" : (mt ? "mediamtx" : "caddy")))));
                         String rel = kop ? "rootfs/opt/kopia/.admin-pwd"
                                 : (g2 ? "rootfs/opt/go2rtc/.admin-pwd"
                                 : (sx ? "rootfs/opt/searxng/.admin-pwd"
-                                : (df ? "rootfs/opt/dufs/.dufs-pwd" : "rootfs/opt/caddy/.admin-pwd")));
+                                : (df ? "rootfs/opt/dufs/.dufs-pwd"
+                                : (oc ? "rootfs/opt/owncast/.admin-pwd"
+                                : (mt ? "rootfs/opt/mediamtx/.admin-pwd"
+                                : "rootfs/opt/caddy/.admin-pwd")))));
                         android.content.SharedPreferences sp = getSharedPreferences("svcauth", MODE_PRIVATE);
                         String pwd = sp.getString(key, "");
                         if (pwd.isEmpty()) {

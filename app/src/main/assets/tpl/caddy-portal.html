@@ -160,7 +160,7 @@
   ITEMS.forEach(function(it){ grid.appendChild(tile(it)); });
   main.appendChild(grid);
   function tile(it){
-    var useTls = isTlsPage && !!it.tls;
+    var useTls = !!it.tls && (isTlsPage || !!it.forceTls);
     var portNo = useTls ? it.tls : it.p;
     var href = (useTls ? 'https://' : 'http://') + host + ':' + portNo + (it.path || '/');
     var a = document.createElement('a'); a.className = 'tile'; a.href = href;

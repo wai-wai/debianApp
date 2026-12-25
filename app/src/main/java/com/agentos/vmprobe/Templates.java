@@ -183,6 +183,9 @@ final class Templates {
                 case "shlink": return 10;
                 case "calibreweb": return 12;
                 case "searxng": return 7;
+                case "jellyfin": return 145;
+                case "owncast": return 30;
+                case "mediamtx": return 35;
                 default: return 0;
             }
         }
@@ -1069,6 +1072,8 @@ final class Templates {
             case "pocketbase": return "/_/";
             case "wallabag": return "/settings";
             case "calibreweb": return "/admin/view";
+            case "owncast": return "/admin";
+            case "mediamtx": return "/";
             default: return "";
         }
     }
@@ -1095,6 +1100,9 @@ final class Templates {
             case "navidrome":
             case "qbittorrent":
             case "gopeed":
+            case "jellyfin":
+            case "owncast":
+            case "mediamtx":
                 return "影音下载";
             case "gitea":
             case "caddy":
@@ -1218,6 +1226,9 @@ final class Templates {
             case "pairdrop":
             case "drawio":
             case "rustdesk":
+            case "jellyfin":
+            case "owncast":
+            case "mediamtx":
                 return true;
             default:
                 return false;
@@ -4362,6 +4373,141 @@ final class Templates {
                 "21115 21116 21117 21118 21119",
                 "tpl/rustdesk-seed.zip",
                 "/opt/rustdesk/seed.zip"));
+
+        /* 3.5.109：影音三条线——Jellyfin 媒体库 / Owncast 直播 / MediaMTX 流媒体网关。
+           Jellyfin 12.4 需要 ffmpeg 8，模板用南阳理工镜像下载便携 ffmpeg；首次安装自动完成向导并设随机管理员密码。 */
+        out.add(new Tpl(
+                "jellyfin",
+                "Jellyfin 影音媒体中心",
+                "8149",
+                "/opt/jellyfin",
+                "家庭影音媒体库：电影、剧集、音乐集中管理与网页播放，支持手机/电脑/TV 客户端（账号 admin，随机强密码，装时自动完成首次向导；内置 ffmpeg 转码）",
+                new String[]{
+                        "https://mirror4.nyist.edu.cn/jellyfin/files/server/linux/stable/v12.4/arm64/jellyfin_12.4-arm64.tar.xz",
+                        "https://repo.jellyfin.org/files/server/linux/latest-stable/arm64/jellyfin_12.4-arm64.tar.xz"
+                },
+                "/opt/jellyfin/jellyfin.tar.xz",
+                "mkdir -p /opt/jellyfin/data /opt/jellyfin/cache /opt/jellyfin/config /opt/jellyfin/log /opt/jellyfin/media/movies /opt/jellyfin/media/music /opt/jellyfin/media/tv"
+                        + " && cd /opt/jellyfin"
+                        + " && if [ ! -f jellyfin/jellyfin.dll ]; then tar -xJf jellyfin.tar.xz && rm -f jellyfin.tar.xz; fi"
+                        + " && if [ ! -x ffmpeg/ffmpeg ]; then"
+                        + " ( curl -fL --retry 2 --connect-timeout 20 -A 'AgentOS/1.0 (Android)' -o ffmpeg.tar.xz 'https://mirror4.nyist.edu.cn/jellyfin/ffmpeg/linux/8.x/8.1.3-2/arm64/jellyfin-ffmpeg_8.1.3-2_portable_linuxarm64-gpl.tar.xz'"
+                        + " || curl -fL --retry 2 --connect-timeout 20 -A 'curl/8.0' -o ffmpeg.tar.xz 'https://repo.jellyfin.org/files/ffmpeg/linux/latest-8.x/arm64/jellyfin-ffmpeg_8.1.3-2_portable_linuxarm64-gpl.tar.xz' )"
+                        + " && mkdir -p ffmpeg && tar -xJf ffmpeg.tar.xz -C ffmpeg && rm -f ffmpeg.tar.xz"
+                        + " && find ffmpeg -maxdepth 2 -type f -name 'ff*' -exec chmod +x {} \\;; fi"
+                        + " && chmod +x jellyfin/jellyfin"
+                        + " && test -x ffmpeg/ffmpeg && test -x ffmpeg/ffprobe"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd && P=$(cat .admin-pwd)"
+                        + " && if [ ! -f config/network.xml ]; then printf '%s\\n'"
+                        + " '<?xml version=\"1.0\" encoding=\"utf-8\"?>'"
+                        + " '<NetworkConfiguration xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\">'"
+                        + " '  <RequireHttps>false</RequireHttps>' '  <InternalHttpPort>8149</InternalHttpPort>' '  <PublicPort>8149</PublicPort>'"
+                        + " '  <EnableHttps>false</EnableHttps>' '  <EnableIPV6>false</EnableIPV6>' '  <EnableIPV4>true</EnableIPV4>'"
+                        + " '  <AutoDiscovery>false</AutoDiscovery>' '  <EnableUPnP>false</EnableUPnP>' '  <EnableRemoteAccess>false</EnableRemoteAccess>'"
+                        + " '</NetworkConfiguration>' > config/network.xml; fi"
+                        + " && printf '%s\\n' 'import ctypes, os, sys' 'base = \"/opt/jellyfin\"' 'jdir = os.path.join(base, \"jellyfin\")'"
+                        + " 'lib = ctypes.CDLL(os.path.join(jdir, \"libhostfxr.so\"))' 'lib.hostfxr_main.argtypes = [ctypes.c_int, ctypes.POINTER(ctypes.c_char_p)]'"
+                        + " 'lib.hostfxr_main.restype = ctypes.c_int' 'args = [b\"dotnet\", os.path.join(jdir, \"jellyfin.dll\").encode(\"utf-8\")] + [a.encode(\"utf-8\") for a in sys.argv[1:]]'"
+                        + " 'arr = (ctypes.c_char_p * len(args))(*args)' 'rc = lib.hostfxr_main(len(args), arr)' 'sys.exit(rc)' > jf-launch.py"
+                        + " && python3 -c 'import ast; ast.parse(open(\"/opt/jellyfin/jf-launch.py\").read())'"
+                        + " && printf '%s\\n' '#!/bin/sh' 'export HOME=/opt/jellyfin' 'export PATH=/opt/jellyfin/ffmpeg:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'"
+                        + " 'exec python3 /opt/jellyfin/jf-launch.py -d /opt/jellyfin/data -C /opt/jellyfin/cache -c /opt/jellyfin/config -l /opt/jellyfin/log' > start.sh"
+                        + " && chmod +x start.sh && sh -n start.sh"
+                        + " && if [ -f data/.admin-ready ]; then echo JELLYFIN-OK; exit 0; fi"
+                        + " && ( sh start.sh > .boot.log 2>&1 & echo $! > .boot.pid )"
+                        + " && i=0; while [ $i -lt 240 ]; do curl -fsS http://127.0.0.1:8149/Startup/User >/dev/null 2>&1 && break; sleep 1; i=$((i+1)); done"
+                        + " && if [ $i -ge 240 ]; then echo 'Jellyfin 启动超时'; tail -n 30 .boot.log; kill $(cat .boot.pid) 2>/dev/null; exit 1; fi"
+                        + " && CODE=$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8149/Startup/User || true)"
+                        + " && if [ \"$CODE\" = \"200\" ]; then"
+                        + " curl -fsS -X POST -H 'Content-Type: application/json' --data-binary \"{\\\"Name\\\":\\\"admin\\\",\\\"Password\\\":\\\"$P\\\"}\" http://127.0.0.1:8149/Startup/User >/dev/null"
+                        + " && curl -fsS -X POST http://127.0.0.1:8149/Startup/Complete >/dev/null; fi"
+                        + " && AUTH=$(curl -sS -o .auth.json -w '%{http_code}' -X POST -H 'Content-Type: application/json'"
+                        + " -H 'Authorization: MediaBrowser Client=\"AgentOS\", Device=\"vivo\", DeviceId=\"agentos\", Version=\"1.0\"'"
+                        + " --data-binary \"{\\\"Username\\\":\\\"admin\\\",\\\"Pw\\\":\\\"$P\\\"}\" http://127.0.0.1:8149/Users/AuthenticateByName || true)"
+                        + " && if [ \"$AUTH\" != \"200\" ]; then echo \"Jellyfin 管理员初始化失败 HTTP $AUTH\"; head -c 400 .auth.json; echo; tail -n 30 .boot.log; kill $(cat .boot.pid) 2>/dev/null; exit 1; fi"
+                        + " && kill $(cat .boot.pid) 2>/dev/null; sleep 2; kill -9 $(cat .boot.pid) 2>/dev/null || true"
+                        + " && rm -f .boot.pid .boot.log .auth.json && touch data/.admin-ready"
+                        + " && echo JELLYFIN-OK",
+                "tar xz-utils python3 curl ca-certificates",
+                startCmd("/opt/jellyfin", "sh start.sh", "8149"),
+                "/opt/jellyfin/start.sh",
+                "",
+                "",
+                "",
+                "/opt/jellyfin/jellyfin.tar.xz"));
+
+        out.add(new Tpl(
+                "owncast",
+                "Owncast 直播服务器",
+                "8150",
+                "/opt/owncast",
+                "自建直播与互动聊天：OBS 推流到 RTMP 1935，观众用网页看直播（后台 /admin，账号 admin，随机强密码；推流密钥在凭据卡；需 ffmpeg）",
+                preferGitee("owncast-0.3.0-linux-arm64.zip",
+                        "https://github.com/owncast/owncast/releases/download/v0.3.0/owncast-0.3.0-linux-arm64.zip"),
+                "/opt/owncast/owncast.zip",
+                "mkdir -p /opt/owncast/data /opt/owncast/log && cd /opt/owncast"
+                        + " && if [ ! -x owncast ]; then unzip -qo owncast.zip && rm -f owncast.zip && chmod +x owncast; fi"
+                        + " && if [ ! -s .admin-pwd ]; then printf 'Ow%s!a' \"$(od -An -N8 -tx1 /dev/urandom | tr -d ' \\n')\" > .admin-pwd; fi"
+                        + " && if [ ! -s .stream-key ]; then printf 'St%s' \"$(od -An -N8 -tx1 /dev/urandom | tr -d ' \\n')\" > .stream-key; fi"
+                        + " && chmod 600 .admin-pwd .stream-key"
+                        + " && test -f data/owncast.db || rm -f data/.admin-ready"
+                        + " && printf '%s\\n' '#!/bin/sh' 'export HOME=/opt/owncast' 'export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'"
+                        + " 'exec /opt/owncast/owncast --webserverport 8150 --rtmpport 1935 --database /opt/owncast/data/owncast.db --logdir /opt/owncast/log' > start.sh"
+                        + " && chmod +x start.sh && sh -n start.sh"
+                        + " && if [ -f data/.admin-ready ]; then echo OWNCAST-OK; exit 0; fi"
+                        + " && P=$(cat .admin-pwd) && K=$(cat .stream-key)"
+                        + " && ( ./owncast --webserverport 8150 --rtmpport 1935 --adminpassword \"$P\" --database /opt/owncast/data/owncast.db --logdir /opt/owncast/log > .boot.log 2>&1 & echo $! > .boot.pid )"
+                        + " && i=0; while [ $i -lt 30 ]; do curl -fsS http://127.0.0.1:8150/api/status >/dev/null 2>&1 && break; sleep 1; i=$((i+1)); done"
+                        + " && if [ $i -ge 30 ]; then echo 'Owncast 启动超时'; tail -n 30 .boot.log; kill $(cat .boot.pid) 2>/dev/null; exit 1; fi"
+                        + " && CODE=$(curl -sS -o .keys.json -w '%{http_code}' -u \"admin:$P\" -H 'Content-Type: application/json' -X POST"
+                        + " --data-binary \"{\\\"value\\\":[{\\\"key\\\":\\\"$K\\\",\\\"comment\\\":\\\"默认推流密钥\\\"}]}\" http://127.0.0.1:8150/api/admin/config/streamkeys || true)"
+                        + " && if [ \"$CODE\" != \"200\" ]; then echo \"Owncast 推流密钥设置失败 HTTP $CODE\"; cat .keys.json; echo; tail -n 30 .boot.log; kill $(cat .boot.pid) 2>/dev/null; exit 1; fi"
+                        + " && kill $(cat .boot.pid) 2>/dev/null; sleep 2; kill -9 $(cat .boot.pid) 2>/dev/null || true"
+                        + " && rm -f .boot.pid .boot.log .keys.json && touch data/.admin-ready"
+                        + " && echo OWNCAST-OK",
+                "unzip curl ffmpeg",
+                startCmd("/opt/owncast", "sh start.sh", "8150"),
+                "/opt/owncast/start.sh",
+                "",
+                "1935",
+                "",
+                "/opt/owncast/owncast.zip"));
+
+        out.add(new Tpl(
+                "mediamtx",
+                "MediaMTX 流媒体网关",
+                "8159",
+                "/opt/mediamtx",
+                "RTMP/RTSP 转 HLS 的轻量流媒体网关：OBS 或摄像头推流，浏览器/HLS 播放；网页管理 https://手机IP:8159（账号 admin，随机强密码），推流需同账号密码，HLS 播放公开",
+                preferGitee("mediamtx_v1.23.0_linux_arm64.tar.gz",
+                        "https://github.com/bluenviron/mediamtx/releases/download/v1.23.0/mediamtx_v1.23.0_linux_arm64.tar.gz"),
+                "/opt/mediamtx/mediamtx.tar.gz",
+                "mkdir -p /opt/mediamtx && cd /opt/mediamtx"
+                        + " && if [ ! -x mediamtx ]; then tar xzf mediamtx.tar.gz && rm -f mediamtx.tar.gz && chmod +x mediamtx; fi"
+                        + " && mkdir -p /etc/nginx/agentos-tls"
+                        + " && if [ ! -f /etc/nginx/agentos-tls/site.crt ] || [ ! -f /etc/nginx/agentos-tls/site.key ]; then openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj '/CN=agentos' -keyout /etc/nginx/agentos-tls/site.key -out /etc/nginx/agentos-tls/site.crt >/dev/null 2>&1 || true; fi"
+                        + " && if [ ! -s .admin-pwd ]; then od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > .admin-pwd; fi"
+                        + " && chmod 600 .admin-pwd && P=$(cat .admin-pwd)"
+                        + " && printf '%s\\n' 'logLevel: info' 'api: true' 'apiAddress: 0.0.0.0:8156' 'metrics: false'"
+                        + " 'pprof: true' 'pprofAddress: 127.0.0.1:8157' 'playback: true' 'playbackAddress: 127.0.0.1:8158'"
+                        + " 'ui: true' 'uiAddress: 0.0.0.0:8159' 'uiServerKey: /etc/nginx/agentos-tls/site.key' 'uiServerCert: /etc/nginx/agentos-tls/site.crt' 'uiLiveProtocol: hls'"
+                        + " 'rtsp: true' 'rtspTransports: [tcp]' 'rtspAddress: 0.0.0.0:8153' 'rtmp: true' 'rtmpAddress: 0.0.0.0:8154'"
+                        + " 'hls: true' 'hlsAddress: 0.0.0.0:8151' 'hlsAllowOrigins: [\"*\"]' 'webrtc: false' 'srt: false' 'moq: false'"
+                        + " 'authMethod: internal' 'authInternalUsers:' '  - user: any' '    pass:' '    ips: []' '    permissions:' '      - action: read' '      - action: playback'"
+                        + " '  - user: admin' '    pass: '$P'' '    ips: []' '    permissions:' '      - action: publish' '      - action: read' '      - action: playback'"
+                        + " '      - action: api' '      - action: metrics' '      - action: pprof' '      - action: ui' 'paths:' '  all_others:' > mediamtx.yml"
+                        + " && chmod 600 mediamtx.yml"
+                        + " && printf '%s\\n' '#!/bin/sh' 'export HOME=/opt/mediamtx' 'exec /opt/mediamtx/mediamtx /opt/mediamtx/mediamtx.yml' > start.sh"
+                        + " && chmod +x start.sh && sh -n start.sh && test -x mediamtx && test -f mediamtx.yml"
+                        + " && echo MEDIAMTX-OK",
+                "tar curl openssl",
+                startCmd("/opt/mediamtx", "sh start.sh", "8159"),
+                "/opt/mediamtx/mediamtx.yml",
+                "",
+                "8151 8153 8154 8156",
+                "",
+                "/opt/mediamtx/mediamtx.tar.gz"));
 
         return out;
     }

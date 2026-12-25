@@ -884,7 +884,13 @@ static int translate_path(const char *in, char *out, size_t cap) {
         return 1;
     }
     if (is_pfx(in, "/proc") || is_pfx(in, "/sys") || is_pfx(in, "/dev")) return 0;
+    /* /proc/self/exe 等内核返回的是物理路径（/data/data/…），而 g_root 可能走
+       /data/user/0/… 软链；两种前缀都算 rootfs 内，别再加一层 rootfs 前缀。
+       .NET hostfxr / CoreCLR 初始化会读 /proc/self/exe 定位当前可执行文件，
+       漏掉这里会报 "Failed to resolve full path of the current executable []"。 */
+    ensure_root_real();
     if (is_pfx(in, g_root)) return 0;
+    if (g_root_real[0] && is_pfx(in, g_root_real)) return 0;
     snprintf(out, cap, "%s%s", g_root, in);
     return 1;
 }

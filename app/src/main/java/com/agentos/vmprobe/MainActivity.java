@@ -9445,8 +9445,13 @@ public class MainActivity extends Activity {
         /* 3.5.107：PairDrop(8146) / Draw.io(8147) / RustDesk 状态页(8148) 同样走内置浏览器 */
         if ("8143".equals(port) || "8144".equals(port) || "8145".equals(port)
                 || "5050".equals(port) || "8146".equals(port) || "8147".equals(port)
-                || "8148".equals(port)) {
+                || "8148".equals(port) || "8149".equals(port) || "8150".equals(port)) {
             openSiteView("http://127.0.0.1:" + port + "/");
+            return;
+        }
+        /* 3.5.109：MediaMTX(8159) 网页管理强制 HTTPS（复用本机自签证书，SiteView 按指纹放行并自动回填 Basic Auth） */
+        if ("8159".equals(port)) {
+            openSiteView("https://127.0.0.1:8159/");
             return;
         }
         /* 3.4.95：内置服务开了 Caddy HTTPS 反代就优先走加密入口，App 内置浏览器自动通过 Basic Auth 与自签证书 */
@@ -13655,6 +13660,9 @@ public class MainActivity extends Activity {
             case "pairdrop": return Icons.GLOBE;
             case "drawio": return Icons.CODE;
             case "rustdesk": return Icons.GLOBE;
+            case "jellyfin": return Icons.GLOBE;
+            case "owncast": return Icons.GLOBE;
+            case "mediamtx": return Icons.GLOBE;
             default: return Icons.PLUG;
         }
     }
@@ -20887,6 +20895,9 @@ public class MainActivity extends Activity {
             case "calibreweb": return "/opt/calibre-web/.admin-pwd";
             case "searxng": return "/opt/searxng/.admin-pwd";
             case "rustdesk": return "/opt/rustdesk/.admin-pwd";
+            case "jellyfin": return "/opt/jellyfin/.admin-pwd";
+            case "owncast": return "/opt/owncast/.admin-pwd";
+            case "mediamtx": return "/opt/mediamtx/.admin-pwd";
             default: return "";
         }
     }
@@ -20973,6 +20984,9 @@ public class MainActivity extends Activity {
         if (dir.contains("pairdrop")) return "pairdrop";
         if (dir.contains("drawio")) return "drawio";
         if (dir.contains("rustdesk")) return "rustdesk";
+        if (dir.contains("jellyfin")) return "jellyfin";
+        if (dir.contains("owncast")) return "owncast";
+        if (dir.contains("mediamtx")) return "mediamtx";
         return "";
     }
 
@@ -21044,6 +21058,9 @@ public class MainActivity extends Activity {
             case "pairdrop": return "PairDrop 局域网互传";
             case "drawio": return "Draw.io 离线流程图";
             case "rustdesk": return "RustDesk 远程中继";
+            case "jellyfin": return "Jellyfin 影音媒体中心";
+            case "owncast": return "Owncast 直播服务器";
+            case "mediamtx": return "MediaMTX 流媒体网关";
             default: return key;
         }
     }
@@ -21827,10 +21844,24 @@ public class MainActivity extends Activity {
                 note = "RustDesk 服务端公钥 Key（客户端「网络 → ID/中继服务器」的 Key 填这里；ID/中继服务器地址填本机局域网 IP，端口 21115-21119，8148 状态页也会显示）";
                 acct = "公钥  ";
                 break;
+            case "jellyfin":
+                title = "Jellyfin 影音媒体中心";
+                note = "网页登录账号密码（HTTP 入口 :8149；账号 admin，装时已自动完成首次向导并创建管理员；登录后可在「控制台 → 媒体库」添加电影/剧集/音乐目录）";
+                break;
+            case "owncast":
+                title = "Owncast 直播服务器";
+                note = "后台 /admin 的 HTTP Basic 账号密码（HTTP 入口 :8150；账号 admin；OBS 推流地址 rtmp://手机IP:1935/live，推流密钥见下方）";
+                break;
+            case "mediamtx":
+                title = "MediaMTX 流媒体网关";
+                note = "网页管理 https://127.0.0.1:8159 与 API :8156、推流 RTMP :8154 / RTSP :8153 共用 HTTP Basic 账号密码（账号 admin；HLS 播放 :8151 公开，推流需该账号密码）";
+                break;
             default: return null;
         }
         final String pwd = authPwdOf(key);
         if (pwd.isEmpty()) return null;
+        final String owncastKey = "owncast".equals(key)
+                ? readSmall(fileInRootfs("/opt/owncast/.stream-key")).trim() : "";
         int tlsP = httpsProxyPortOfKey(key);
         String tlsTip = "";
         if (tlsP > 0 && caddyTlsOn()
@@ -21849,7 +21880,9 @@ public class MainActivity extends Activity {
         lp.topMargin = dp(10);
         box.setLayoutParams(lp);
         TextView tv = new TextView(this);
-        tv.setText(title + " · 登录与安全\n" + acct + pwd + "\n" + note + "，仅保存在这台手机上" + tlsTip);
+        tv.setText(title + " · 登录与安全\n" + acct + pwd
+                + (owncastKey.isEmpty() ? "" : "\n推流密钥  " + owncastKey)
+                + "\n" + note + "，仅保存在这台手机上" + tlsTip);
         tv.setTextSize(13);
         tv.setTextColor(TEXT);
         tv.setLineSpacing(dp(2), 1f);
@@ -21857,6 +21890,7 @@ public class MainActivity extends Activity {
         final boolean rdKey = "rustdesk".equals(key);
         final String acctCopy;
         if (rdKey) acctCopy = pwd;
+        else if (!owncastKey.isEmpty()) acctCopy = "admin\n" + pwd + "\n推流密钥：" + owncastKey;
         else if (acct.startsWith("管理令牌") || acct.startsWith("管理口令")) acctCopy = pwd;
         else if ("shiori".equals(key)) acctCopy = "shiori\n" + pwd;
         else if ("linkace".equals(key)) acctCopy = "admin@example.com\n" + pwd;
@@ -23677,6 +23711,8 @@ public class MainActivity extends Activity {
 
     /** 3.4.95：某个登记端口当前可用的 HTTPS 反代端口；HTTPS 未开 / 无映射 / 还没写进 Caddyfile 返回 -1 */
     private int httpsProxyPortForSvcPort(String port) {
+        /* 3.5.109：MediaMTX 自带 HTTPS 网页管理（8159），不依赖 Caddy，直接按 HTTPS 入口展示 */
+        if ("8159".equals(port)) return 8159;
         if (port == null || !caddyTlsOn()) return -1;
         File cf = fileInRootfs("/opt/caddy/Caddyfile");
         if (!cf.isFile()) return -1;
@@ -24362,6 +24398,9 @@ public class MainActivity extends Activity {
             case "pairdrop": return new String[]{"文件与网盘", "⇄", "局域网设备互传，手机电脑浏览器点对点收发文件", "", ""};
             case "drawio": return new String[]{"效率", "✎", "离线流程图与架构图，浏览器里拖拽绘制并导出", "", ""};
             case "rustdesk": return new String[]{"运维", "◉", "RustDesk 远程桌面中继，自建 ID 与打洞服务器", "", ""};
+            case "jellyfin": return new String[]{"影音", "▶", "家庭影音媒体库，电影剧集音乐与网页播放", "", ""};
+            case "owncast": return new String[]{"影音", "●", "自建直播服务器，RTMP 推流与网页互动聊天", "", ""};
+            case "mediamtx": return new String[]{"影音", "◉", "RTMP/RTSP 转 HLS 的轻量流媒体网关，网页管理路径与播放", "", ""};
             default: {
                 String d = t.note == null ? "" : t.note;
                 int cut = d.indexOf('：');
@@ -24399,11 +24438,14 @@ public class MainActivity extends Activity {
             String nm = (s[0] == null || s[0].trim().isEmpty()) ? ("服务 " + p) : s[0].trim();
             /* 3.4.94：HTTPS 反代入口（8449 起）；https 打开导航页时卡片自动走对应加密端口 */
             String tlsPort = "";
-            if (caddyTlsOn()) {
+            if (t != null && "mediamtx".equals(t.key)) {
+                /* 3.5.109：MediaMTX 网页管理本身就是 HTTPS(8159)，HTTP 导航页也强制走 https */
+                tlsPort = "8159";
+            } else if (caddyTlsOn()) {
                 int tp = httpsProxyPortOfKey(t != null ? t.key : "");
                 if (tp > 0) tlsPort = String.valueOf(tp);
             }
-            rows.add(new String[]{nm, linkPort, meta[0], meta[1], meta[2], meta[3], tlsPort});
+            rows.add(new String[]{nm, linkPort, meta[0], meta[1], meta[2], meta[3], tlsPort, "mediamtx"});
         }
         String gen = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US)
                 .format(new java.util.Date());
@@ -24420,6 +24462,7 @@ public class MainActivity extends Activity {
             /* 3.4.89：影视站支持 HTTPS（8444 共用同一证书），https 页面打开导航时自动指向 8444 */
             if ("8091".equals(r[1])) js.append(",\"tls\":8444");
             else if (r.length > 6 && !r[6].isEmpty()) js.append(",\"tls\":").append(r[6]);
+            if (r.length > 7 && "mediamtx".equals(r[7])) js.append(",\"forceTls\":1");
             js.append('}');
         }
         js.append(']');
@@ -24822,7 +24865,8 @@ public class MainActivity extends Activity {
             if (path.isEmpty()) path = "/";
             if (!path.startsWith("/")) path = "/" + path;
             String note = meta[2] == null || meta[2].isEmpty() ? ("端口 " + linkPort) : (meta[2] + " · 端口 " + linkPort);
-            out.add(new String[]{e[0], "http://" + ip + ":" + linkPort + path, note});
+            String scheme = linkPort == 8159 ? "https" : "http";
+            out.add(new String[]{e[0], scheme + "://" + ip + ":" + linkPort + path, note});
         }
         return out;
     }

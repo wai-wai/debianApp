@@ -100,9 +100,13 @@
 
 | 78 | 3.5.108 | 电量监控与低电自动停服，充电或电量恢复后一键找回服务 | 已实现：`PowerGuard` 用 `ACTION_BATTERY_CHANGED` + `BatteryManager` 读电量/充电状态（广播优先、属性兜底）；概览「电量与低电保护」卡片与服务详情页电量行/低电保护卡常显；阈值默认 20%，可选 10/15/20/30/40/50%；低于阈值且未充电时记录原因/电量/停止前服务列表到 `lowbatt` 偏好与 `files/lowbatt.log`，按 `stopSvcCmd` 只停运行中的登记服务，并暂停守夜/自启/多机自动守护/远程启动/后台安全加固与 HTTPS 同步（`active` 持久化、上报 held）；充电或电量恢复后概览/服务页「一键恢复服务」按列表拉起并跳过 `peer_hold` 手动停止项，解除保护恢复守护；五号机 `2020ba9a` clean 3.5.108 / 400 验证 20% 不触发、19% 停 4 个、2 分钟+重启不拉起、手动停止跳过、恢复 3/4 与 4/4 均通过。**已完成** |
 
+| 79 | 3.5.109 | 新增 Jellyfin / Owncast / MediaMTX 影音模板，修复 .NET 路径翻译 | 服务商店「影音下载」新增 Jellyfin 影音媒体中心（`:8149`，12.4-arm64 + portable ffmpeg 8.1.3，自动完成 Startup 向导并创建 admin 随机强密码）、Owncast 直播服务器（`:8150` + RTMP `1935`，自动生成 admin 密码与默认推流密钥，`/admin` Basic 认证）、MediaMTX 流媒体网关（`:8159` HTTPS UI + `:8156` API + `:8151` HLS + `:8153` RTSP + `:8154` RTMP，Basic 认证）；App 补图标/凭据卡（含推流密钥）/authMarker/portalMeta、8159 强制 HTTPS 与 `SiteView` Basic 预注册、Caddy 门户 `forceTls`、`LanPortalLinks` https；修复 `probe.c`：`/proc/self/exe` 返回 `/data/data/…` 物理路径而 `g_root` 为 `/data/user/0/…` 软链时被重复加前缀，导致 .NET `hostfxr` 报 `Failed to resolve full path of the current executable []`，Jellyfin 无法启动。五号机 `2020ba9a` clean 3.5.109 / 401 验证：Owncast `:8150` `/api/status` 200、`/admin` Basic 200；Jellyfin `:8149` `/System/Info/Public` 200（12.4.0）、`POST /Users/AuthenticateByName` 200；MediaMTX 安装成功，`:8156 /v3/paths/list` 200、`:8159` Basic 200；App 内置 WebView 83 打开 MediaMTX HTTPS UI 黑屏（SSL -202）为已知限制，建议现代浏览器访问。**已完成** |
+
+| 80 | 3.5.110 | TV 盒子 / Android TV DLNA 投屏接收端独立 APK（AgentOS 投屏） | 以 `addozhang/leancast`（Apache-2.0，`domain/` 协议核心）为基础构建独立 APK `com.agentos.castreceiver`（应用名「AgentOS 投屏」，纯 Kotlin 无原生库全 ABI，单包约 5.47 MB）：保留 SSDP、desc.xml、AVTransport/RenderingControl/ConnectionManager SCPD、SOAP、GENA 与 Media3/ExoPlayer HLS/MP4/MKV 硬解；产品层补齐中文 TV UI、可改投屏名称、开机自启（默认开）、Leanback 入口、遥控器 OSD、前台服务 + MediaSession、设备准入（首次新 IP 投屏在 TV 允许/拒绝，默认关）、诊断日志；去除 LeanCast 品牌/更新外链，保留 LICENSE + NOTICE。基线验证：五号机安装 LeanCast 原版 `v0.3.9-beta.1`（`app.solocraft.leancast`）跑通 SSDP→desc→SCPD→SetAVTransportURI→Play→GetPositionInfo→Seek 1:00→Pause→Resume→Stop；自建 APK 在五号机 `2020ba9a` 以 `tools/e2e_control_point.py`（显式绑定 WLAN 组播出口）对本地 MP4 与 HLS 均 E2E PASS，MediaSession 注册为 `AgentOSCastReceiver`。产物见 `artifacts/cast110-receiver/`（APK、构建日志、E2E 日志、截图、`RECEIVER_BUILD.md`、`VERIFY.md`）。**已完成（独立 APK，发布位置待定：建议单独 Release/tag，不塞进主 App 附件）** |
+
 ## 后续候选（未开始）
 
-3.5.108 已完成，下一版本候选待规划。
+3.5.109 与 3.5.110 投屏接收端已完成；下一版本候选待规划（投屏发送端接入 / maccms 播放页投屏代理仍为后续 P1）。
 
 ## 延后 / 不排期
 
