@@ -36,6 +36,11 @@ public class BootReceiver extends BroadcastReceiver {
             Log.i(TAG, a + "：没有标了自启的服务，跳过");
             return;
         }
+        /* 3.5.108：低电保护中不补自启，等用户充电/恢复后一键恢复 */
+        if (PowerGuard.active(c)) {
+            Log.i(TAG, a + "：低电保护中，跳过补自启");
+            return;
+        }
         Log.i(TAG, a + "：去补自启");
         /* 记一笔「这一轮开机我们被叫到过」，概览靠它判断系统的自启动开关到底有没有放行 */
         c.getSharedPreferences("boot", Context.MODE_PRIVATE).edit()

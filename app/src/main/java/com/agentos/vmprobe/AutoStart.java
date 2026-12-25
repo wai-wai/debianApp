@@ -102,6 +102,11 @@ final class AutoStart {
      * @return null 表示 rootfs 还没解包；空列表表示没有需要拉起的
      */
     static java.util.List<Svc> startPending(Context c, Log log) {
+        /* 3.5.108：低电保护中暂停补自启，避免关机/解锁/装新包路径把低电停掉的服务又拉起来 */
+        if (PowerGuard.active(c)) {
+            if (log != null) log.line("[自启] 低电保护中，暂停补自启（充电或电量恢复后一键恢复）");
+            return new java.util.ArrayList<>();
+        }
         File files = c.getFilesDir();
         if (!Env.ready(files)) {
             if (log != null) log.line("[自启] rootfs 还没解包，先不拉服务");

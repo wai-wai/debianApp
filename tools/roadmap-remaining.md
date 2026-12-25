@@ -98,9 +98,11 @@
 | 76 | 3.5.106 | 修复 dufs 启动 Permission denied 与 SearXNG 下载安装失败 | 已修复：dufs 不再用 `-b 0.0.0.0`（Android 11+ 拒绝 guest `getifaddrs` 网卡枚举，报 `Failed to get local interface addresses / Permission denied (os error 13)`），宿主每次执行 guest 命令前把当前 WiFi IPv4 写入 `/tmp/agentos-lan-ip`，脚本显式绑定 `127.0.0.1,<局域网 IP>`，旧脚本由 `onCreate` 延时迁移；内置浏览器支持 5050 并自动回填 `.dufs-pwd` Basic 凭据；SearXNG 下载首选 Gitee `tpl` 附件 `searxng-83df62b0.tar.gz`，venv 缺 pip 先删重建、pip `--prefer-binary` 且清华源失败切阿里云源、apt 补 `unzip`；五号机 `2020ba9a` 验证 dufs 本地与 LAN 401/200、内置浏览器进目录页，SearXNG 全新安装成功（`SEARXNG-OK`）且 `engines=github` 返回 30 条结果。**已完成** |
 | 77 | 3.5.107 | 新增 PairDrop / Draw.io / RustDesk 中继，修复重启脚本 else 语法错误 | 已修复并新增：PairDrop :8146（1.11.5 离线 bundle + WebRTC 信令）、Draw.io :8147（v21.6.8 静态 webapp，适配 Android 10 WebView 83）、RustDesk 中继 :8148 + 21115-21119（hbbs+hbbr+公钥状态页）；修复 `killPortCmd` 重复 else 导致的 `Syntax error: "else" unexpected`，重启服务自检输出正常；五号机 `2020ba9a` clean 构建 3.5.107 / 399 验证三个服务安装、启动、访问与重启通过。**已完成** |
 
+| 78 | 3.5.108 | 电量监控与低电自动停服，充电或电量恢复后一键找回服务 | 已实现：`PowerGuard` 用 `ACTION_BATTERY_CHANGED` + `BatteryManager` 读电量/充电状态（广播优先、属性兜底）；概览「电量与低电保护」卡片与服务详情页电量行/低电保护卡常显；阈值默认 20%，可选 10/15/20/30/40/50%；低于阈值且未充电时记录原因/电量/停止前服务列表到 `lowbatt` 偏好与 `files/lowbatt.log`，按 `stopSvcCmd` 只停运行中的登记服务，并暂停守夜/自启/多机自动守护/远程启动/后台安全加固与 HTTPS 同步（`active` 持久化、上报 held）；充电或电量恢复后概览/服务页「一键恢复服务」按列表拉起并跳过 `peer_hold` 手动停止项，解除保护恢复守护；五号机 `2020ba9a` clean 3.5.108 / 400 验证 20% 不触发、19% 停 4 个、2 分钟+重启不拉起、手动停止跳过、恢复 3/4 与 4/4 均通过。**已完成** |
+
 ## 后续候选（未开始）
 
-3.5.107 已完成，下一版本候选待规划。
+3.5.108 已完成，下一版本候选待规划。
 
 ## 延后 / 不排期
 

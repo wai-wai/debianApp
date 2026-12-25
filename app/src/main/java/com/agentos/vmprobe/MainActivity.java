@@ -216,6 +216,21 @@ public class MainActivity extends Activity {
     private TextView homeSecuritySub;
     private TextView homeHttpsSub;
 
+    /* ===== 3.5.108 电量监控与低电量保护 ===== */
+    private PowerGuard.Info battInfo = new PowerGuard.Info();
+    private LinearLayout homePowerCard;
+    private TextView homePowerStatus, homePowerExtra, homePowerRestoreBtn, homePowerLogBtn;
+    private TextView svcBattLine;
+    private LinearLayout svcLowBattBox;
+    private boolean lowBattBusy, lowBattRestoring, lowBattReadyNotified;
+    private long lowBattBlockLastAt;
+    private final android.content.BroadcastReceiver battR = new android.content.BroadcastReceiver() {
+        @Override
+        public void onReceive(android.content.Context c, Intent i) {
+            ui.post(MainActivity.this::handleBatteryUpdate);
+        }
+    };
+
     /* 1.9.0：「只看停了的」——总账行点一下切换；homeDownPorts 是最近一次探测到的停着的端口 */
     private boolean homeOnlyDown = false;
     private final java.util.Set<String> homeDownPorts = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
@@ -537,6 +552,14 @@ public class MainActivity extends Activity {
             registerReceiver(watchNetR, new android.content.IntentFilter("android.net.conn.CONNECTIVITY_CHANGE"));
         } catch (Throwable ignored) {
         }
+        /* 3.5.108：ACTION_BATTERY_CHANGED 粘性广播 + BatteryManager 读取电量/充电状态，低电自动停服务 */
+        try {
+            Intent battSticky = registerReceiver(battR,
+                    new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            if (battSticky != null) handleBatteryUpdate();
+        } catch (Throwable ignored) {
+        }
+        ui.post(this::handleBatteryUpdate);
         selectTab(6);
         /* 3.5.24：旧版升级时把代理默认关闭迁移一次，必须赶在补自启之前 */
         ui.postDelayed(this::migrateMihomoPowerOnce, 1200);
@@ -637,6 +660,8 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         uiVisible = true;
+        /* 3.5.108：回前台补读一次电量（后台时广播可能被 ROM 节流） */
+        ui.post(this::handleBatteryUpdate);
         /* 回到前台时补一次，让「已跑多久」跟上真实时间 */
         /* 0.86.0：装模板不在 Activity 上——从后台回来（甚至 Activity 被重建）先把那张进度卡贴回去 */
         if (tplRun != null && tab == 6) refreshHomeServices();
@@ -688,6 +713,7 @@ public class MainActivity extends Activity {
                     || pageHome.getVisibility() != View.VISIBLE) {
                 return;
             }
+            handleBatteryUpdate();
             refreshHomeServices();
             ui.postDelayed(this, HOME_TICK_MS);
         }
@@ -4460,6 +4486,10 @@ public class MainActivity extends Activity {
             unregisterReceiver(watchNetR);
         } catch (Throwable ignored) {
         }
+        try {
+            unregisterReceiver(battR);
+        } catch (Throwable ignored) {
+        }
         // 界面没了就别挂着常驻通知；native 侧进程随进程退出一起结束
         KeepAliveService.stop(this);
         /* 3.5.28：界面销毁时收掉内网服务台监听（重新打开 App 会自动拉起） */
@@ -4616,6 +4646,601 @@ public class MainActivity extends Activity {
         sv.addView(page, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return sv;
+    }
+
+    /* ===== 3.5.108 电量监控与低电量保护 ===== */
+
+    private static final java.text.SimpleDateFormat POWER_TIME_FMT =
+            new java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.ROOT);
+
+    private static String powerTime(long t) {
+        if (t <= 0) return "";
+        synchronized (POWER_TIME_FMT) {
+            return POWER_TIME_FMT.format(new Date(t));
+        }
+    }
+
+    private static String powerClock(long t) {
+        if (t <= 0) return "";
+        return new java.text.SimpleDateFormat("HH:mm", java.util.Locale.ROOT).format(new Date(t));
+    }
+
+    private View buildHomePowerCard() {
+        homePowerCard = new LinearLayout(this);
+        homePowerCard.setOrientation(LinearLayout.VERTICAL);
+        homePowerCard.setBackground(round(PANEL, LINE, 12));
+        homePowerCard.setPadding(dp(12), dp(9), dp(12), dp(10));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.topMargin = dp(10);
+        homePowerCard.setLayoutParams(clp);
+
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = new TextView(this);
+        title.setText("电量与低电保护");
+        title.setTextColor(TEXT);
+        title.setTextSize(13f);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        head.addView(title, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView cfg = ghostBtn("调整阈值", ACCENT, v -> showLowBatteryThresholdDialog());
+        cfg.setTextSize(11.5f);
+        cfg.setPadding(dp(10), dp(5), dp(10), dp(5));
+        head.addView(cfg);
+        homePowerCard.addView(head);
+
+        homePowerStatus = new TextView(this);
+        homePowerStatus.setTextSize(13f);
+        homePowerStatus.setTypeface(Typeface.DEFAULT_BOLD);
+        homePowerStatus.setPadding(0, dp(6), 0, 0);
+        homePowerCard.addView(homePowerStatus);
+
+        homePowerExtra = new TextView(this);
+        homePowerExtra.setTextSize(11.5f);
+        homePowerExtra.setTextColor(DIM);
+        homePowerExtra.setLineSpacing(dp(2), 1f);
+        homePowerExtra.setPadding(0, dp(5), 0, 0);
+        homePowerCard.addView(homePowerExtra);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.topMargin = dp(8);
+        homePowerRestoreBtn = new TextView(this);
+        homePowerRestoreBtn.setText("一键恢复服务");
+        homePowerRestoreBtn.setTextColor(Color.WHITE);
+        homePowerRestoreBtn.setTextSize(12f);
+        homePowerRestoreBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        homePowerRestoreBtn.setGravity(Gravity.CENTER);
+        homePowerRestoreBtn.setPadding(dp(10), dp(8), dp(10), dp(8));
+        homePowerRestoreBtn.setBackground(round(PRIMARY, 0, 10));
+        homePowerRestoreBtn.setOnClickListener(v -> restoreLowBatteryServices());
+        homePowerRestoreBtn.setVisibility(View.GONE);
+        row.addView(homePowerRestoreBtn, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        homePowerLogBtn = ghostBtn("查看低电日志", ACCENT, v -> showLowBatteryLogDialog());
+        homePowerLogBtn.setTextSize(11.5f);
+        homePowerLogBtn.setPadding(dp(10), dp(6), dp(10), dp(6));
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        llp.leftMargin = dp(8);
+        row.addView(homePowerLogBtn, llp);
+        homePowerCard.addView(row, rlp);
+        return homePowerCard;
+    }
+
+    /** 收到电池广播 / 回前台 / 定时器统一入口：读最新电量 -> 判定是否触发低电保护 -> 刷新 UI */
+    private void handleBatteryUpdate() {
+        if (isFinishing() || isDestroyed()) return;
+        battInfo = PowerGuard.read(this);
+        evaluateLowBattery();
+    }
+
+    private void evaluateLowBattery() {
+        if (isFinishing() || isDestroyed()) return;
+        PowerGuard.Info info = battInfo == null ? PowerGuard.read(this) : battInfo;
+        int threshold = PowerGuard.threshold(this);
+        boolean active = PowerGuard.active(this);
+        if (active) {
+            boolean ready = info.charging || (info.level >= 0 && info.level >= threshold);
+            if (ready) {
+                if (!lowBattReadyNotified) {
+                    lowBattReadyNotified = true;
+                    toast("电量已" + (info.charging ? "接通电源" : "恢复到 " + info.level + "%")
+                            + "，可点「一键恢复服务」找回低电时停掉的服务");
+                    PowerGuard.appendLog(this, "电量恢复（当前 " + info.level + "%"
+                            + (info.charging ? "，充电中（" + info.plugText + "）" : "，未充电")
+                            + "），等待用户一键恢复");
+                }
+            } else {
+                lowBattReadyNotified = false;
+            }
+            refreshPowerUi();
+            return;
+        }
+        lowBattReadyNotified = false;
+        if (info.present && info.level >= 0 && !info.charging && info.level < threshold) {
+            triggerLowBattery(info, threshold);
+        } else {
+            refreshPowerUi();
+        }
+    }
+
+    /** 低于阈值且未充电：先快照正在运行的登记服务并落盘保护状态，再逐个按既有 stopSvcCmd 收掉 */
+    private void triggerLowBattery(final PowerGuard.Info info, final int threshold) {
+        if (lowBattBusy || lowBattRestoring) return;
+        lowBattBusy = true;
+        final int seenLevel = info.level;
+        new Thread(() -> {
+            final java.util.List<String[]> running = new ArrayList<>();
+            for (String[] s : myServices()) {
+                if (s == null || s.length < 2) continue;
+                int p;
+                try {
+                    p = Integer.parseInt(s[1]);
+                } catch (Exception e) {
+                    continue;
+                }
+                if (p <= 0) continue;
+                if (portAlive(p)) running.add(new String[]{s[0], s[1]});
+            }
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    lowBattBusy = false;
+                    return;
+                }
+                if (PowerGuard.active(MainActivity.this)) {
+                    lowBattBusy = false;
+                    refreshPowerUi();
+                    return;
+                }
+                /* 探测端口这几百毫秒里可能已经插上电，重新读一次，避免误停 */
+                PowerGuard.Info now = PowerGuard.read(MainActivity.this);
+                battInfo = now;
+                if (now.charging || now.level < 0 || now.level >= threshold) {
+                    lowBattBusy = false;
+                    appendLog("低电保护：探测期间电量/供电已恢复（当前 " + now.level + "%"
+                            + (now.charging ? "，充电中" : "") + "），不停止服务");
+                    refreshPowerUi();
+                    return;
+                }
+                String reason = "电量 " + now.level + "% 低于阈值 " + threshold + "%（未充电）";
+                PowerGuard.markActive(MainActivity.this, now.level, threshold, reason, running);
+                appendLog("低电保护：" + reason + "，自动停止 " + running.size()
+                        + " 个运行中的服务并暂停自动守护/守夜/自启");
+                refreshPowerUi();
+                if (running.isEmpty()) {
+                    lowBattBusy = false;
+                    PowerGuard.appendLog(MainActivity.this, "没有正在运行的登记服务，无需停止进程；自动守护/守夜/自启保持暂停");
+                    toast("电量 " + now.level + "% 低于阈值 " + threshold + "%：已进入低电保护并暂停自动守护");
+                    refreshHomeServices();
+                    if (tab == 8) renderSvcPage();
+                    ui.postDelayed(() -> refreshPowerUi(), 200);
+                    return;
+                }
+                StringBuilder cmd = new StringBuilder();
+                StringBuilder names = new StringBuilder();
+                for (String[] pair : running) {
+                    String[] svc = findService(pair[1]);
+                    if (svc == null) continue;
+                    String sig = svc.length > 3 && svc[3] != null ? svcSigOf(svc[3]) : "";
+                    if (cmd.length() > 0) cmd.append("; ");
+                    cmd.append(stopSvcCmd(pair[1], sig));
+                    if (names.length() > 0) names.append("、");
+                    names.append(svc[0]).append("(:").append(svc[1]).append(")");
+                }
+                toast("电量 " + now.level + "% 低于阈值 " + threshold + "%：正在停止 "
+                        + running.size() + " 个服务并暂停自动守护…");
+                final String startNames = names.toString();
+                TaskRunner.Task task = runner.submitSilent(cmd.toString(), t -> {
+                    final String out = t == null ? "" : t.textNow();
+                    new Thread(() -> {
+                        final java.util.List<String> still = new ArrayList<>();
+                        for (String[] pair : running) {
+                            try {
+                                if (portAlive(Integer.parseInt(pair[1]))) still.add(pair[0] + "(:" + pair[1] + ")");
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                        ui.post(() -> {
+                            lowBattBusy = false;
+                            int left = still.size();
+                            StringBuilder msg = new StringBuilder();
+                            msg.append("低电保护执行完成：停止前运行 ").append(running.size())
+                                    .append(" 个服务，已停止 ").append(running.size() - left)
+                                    .append(" 个").append(left > 0 ? "，仍在线 " + left + " 个（" + still + "）" : "")
+                                    .append("；自动守护/守夜/自启已暂停，等待充电或电量恢复后一键恢复");
+                            String tailOut = tail(out, 2).replace('\n', ' ');
+                            if (!tailOut.isEmpty()) msg.append(" · ").append(tailOut);
+                            appendLog(msg.toString());
+                            PowerGuard.appendLog(MainActivity.this, msg.toString());
+                            if (t != null && t.exit != 0) {
+                                appendLog("低电保护停止命令退出码 " + t.exit + "，详见任务输出");
+                            }
+                            toast("已停止 " + (running.size() - left) + " 个服务，低电保护中；充电后可一键恢复");
+                            Notifier.done(MainActivity.this, "低电量保护已触发",
+                                    "电量 " + PowerGuard.levelAtStop(MainActivity.this) + "% 低于阈值 "
+                                            + PowerGuard.threshold(MainActivity.this) + "%，已停止 "
+                                            + (running.size() - left) + " 个服务并暂停自动守护。\n停止前运行："
+                                            + startNames + "\n充电或电量恢复后，在概览点「一键恢复服务」找回。",
+                                    false);
+                            refreshPowerUi();
+                            refreshHomeServices();
+                            if (tab == 8) renderSvcPage();
+                        });
+                    }, "lowbatt-check").start();
+                });
+                if (task == null) {
+                    lowBattBusy = false;
+                    appendLog("低电保护：后台任务队列已满，停止命令未能提交；保护状态仍生效，请手动停止服务");
+                    toast("后台任务满了：已进入低电保护并暂停自动守护，但服务未停，请稍后重试");
+                }
+            });
+        }, "lowbatt-scan").start();
+    }
+
+    private boolean lowBatteryRestoreReady(PowerGuard.Info info, int threshold) {
+        if (info == null) return false;
+        return info.charging || (info.level >= 0 && info.level >= threshold);
+    }
+
+    /** 充电或电量恢复到阈值以上后，按低电保护保存的「停止前服务列表」逐个用 restartSvcCmd 拉起 */
+    private void restoreLowBatteryServices() {
+        if (lowBattRestoring) return;
+        if (!PowerGuard.active(this)) {
+            toast("当前没有低电保护需要恢复");
+            refreshPowerUi();
+            return;
+        }
+        PowerGuard.Info info = PowerGuard.read(this);
+        battInfo = info;
+        final int threshold = PowerGuard.threshold(this);
+        if (!lowBatteryRestoreReady(info, threshold)) {
+            toast("电量仍低于阈值 " + threshold + "% 且未充电，请先充电或等电量恢复后再一键恢复");
+            refreshPowerUi();
+            return;
+        }
+        lowBattRestoring = true;
+        refreshPowerUi();
+        appendLog("低电恢复：用户点击一键恢复（当前电量 " + info.level + "%"
+                + (info.charging ? "，充电中" : "") + "）");
+        new Thread(() -> {
+            final java.util.List<String[]> toStart = new ArrayList<>();
+            final java.util.List<String> skipped = new ArrayList<>();
+            android.content.SharedPreferences hold = getSharedPreferences("peer_hold", MODE_PRIVATE);
+            for (String[] pair : PowerGuard.stoppedList(MainActivity.this)) {
+                String port = pair[1];
+                /* 手动停止保护兼容：低电期间又被用户手动停止的项（peer_hold=true）不跟着恢复 */
+                if (hold.getBoolean(port, false)) {
+                    skipped.add(pair[0] + "(手动停止保护)");
+                    continue;
+                }
+                String[] svc = findService(port);
+                if (svc == null || svc.length < 4 || svc[3] == null || svc[3].trim().isEmpty()) {
+                    skipped.add(pair[0] + "(未登记或无启动命令)");
+                    continue;
+                }
+                int p;
+                try {
+                    p = Integer.parseInt(port);
+                } catch (Exception e) {
+                    p = -1;
+                }
+                if (p > 0 && portAlive(p)) {
+                    skipped.add(pair[0] + "(已在运行)");
+                    continue;
+                }
+                toStart.add(svc);
+            }
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    lowBattRestoring = false;
+                    return;
+                }
+                if (toStart.isEmpty()) {
+                    lowBattRestoring = false;
+                    String note = "没有需要恢复的服务" + (skipped.isEmpty() ? "" : "（跳过：" + joinNames(skipped) + "）");
+                    PowerGuard.markRestored(MainActivity.this, note);
+                    appendLog("低电恢复：" + note + "；自动守护/守夜/自启恢复");
+                    toast("低电保护已解除（没有需要恢复的服务）");
+                    lowBattReadyNotified = false;
+                    refreshPowerUi();
+                    refreshHomeServices();
+                    if (tab == 8) renderSvcPage();
+                    ui.postDelayed(MainActivity.this::maybeHardenServiceAuth, 2500);
+                    ui.postDelayed(MainActivity.this::maybeSyncCaddyHttpsProxy, 4500);
+                    return;
+                }
+                StringBuilder cmd = new StringBuilder();
+                final java.util.List<String> names = new ArrayList<>();
+                for (String[] svc : toStart) {
+                    if (cmd.length() > 0) cmd.append("; ");
+                    cmd.append(restartSvcCmd(svc));
+                    names.add(svc[0] + "(:" + svc[1] + ")");
+                }
+                final String nameStr = joinNames(names);
+                appendLog("低电恢复：正在拉起 " + toStart.size() + " 个服务：" + nameStr
+                        + (skipped.isEmpty() ? "" : "；跳过：" + joinNames(skipped)));
+                toast("正在恢复 " + toStart.size() + " 个服务…");
+                TaskRunner.Task task = runner.submitSilent(cmd.toString(), t -> {
+                    final String out = t == null ? "" : t.textNow();
+                    final int exit = t == null ? -1 : t.exit;
+                    new Thread(() -> {
+                        final java.util.List<String> still = new ArrayList<>();
+                        int up = 0;
+                        for (String[] svc : toStart) {
+                            try {
+                                if (portAlive(Integer.parseInt(svc[1]))) up++;
+                                else still.add(svc[0] + "(:" + svc[1] + ")");
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                        final int upN = up;
+                        ui.post(() -> {
+                            lowBattRestoring = false;
+                            String note = "恢复 " + toStart.size() + " 个服务（已起来 " + upN + " 个"
+                                    + (still.isEmpty() ? "" : "，未起来：" + joinNames(still))
+                                    + "）" + (skipped.isEmpty() ? "" : "；跳过：" + joinNames(skipped));
+                            PowerGuard.markRestored(MainActivity.this, note);
+                            appendLog("低电保护已解除：" + note);
+                            String tailOut = tail(out, 2).replace('\n', ' ');
+                            if (!tailOut.isEmpty()) appendLog("恢复输出尾部：" + tailOut);
+                            if (exit != 0) appendLog("低电恢复命令退出码 " + exit + "，详见日志");
+                            Notifier.done(MainActivity.this, "低电保护已解除",
+                                    "已尝试恢复 " + toStart.size() + " 个服务，起来 " + upN + " 个。"
+                                            + (still.isEmpty() ? "" : "未起来：") + joinNames(still)
+                                            + (skipped.isEmpty() ? "" : "\n跳过：" + joinNames(skipped))
+                                            + "\n自动守护 / 守夜 / 自启已恢复。", !still.isEmpty());
+                            toast("已恢复 " + upN + " / " + toStart.size() + " 个服务，自动守护与守夜已恢复");
+                            lowBattReadyNotified = false;
+                            refreshPowerUi();
+                            refreshHomeServices();
+                            if (tab == 8) renderSvcPage();
+                            ui.postDelayed(MainActivity.this::maybeHardenServiceAuth, 2500);
+                            ui.postDelayed(MainActivity.this::maybeSyncCaddyHttpsProxy, 4500);
+                        });
+                    }, "lowbatt-restore-check").start();
+                });
+                if (task == null) {
+                    lowBattRestoring = false;
+                    toast("后台任务满了，稍后再点一次一键恢复");
+                    refreshPowerUi();
+                }
+            });
+        }, "lowbatt-restore").start();
+    }
+
+    private static String joinNames(java.util.List<String> xs) {
+        StringBuilder sb = new StringBuilder();
+        for (String x : xs) {
+            if (sb.length() > 0) sb.append("、");
+            sb.append(x);
+        }
+        return sb.toString();
+    }
+
+    private void refreshPowerUi() {
+        refreshHomePowerUi();
+        refreshSvcPowerUi();
+        try {
+            updatePeerAutoHealUi();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void refreshHomePowerUi() {
+        if (homePowerStatus == null || homePowerExtra == null) return;
+        PowerGuard.Info info = battInfo == null ? new PowerGuard.Info() : battInfo;
+        int threshold = PowerGuard.threshold(this);
+        boolean active = PowerGuard.active(this);
+        boolean charging = info.charging;
+        int lvl = info.level;
+        String head;
+        if (lvl >= 0) {
+            head = "电量 " + lvl + "% · " + (charging ? "充电中（" + info.plugText + "）" : "未充电（" + info.plugText + "）");
+        } else {
+            head = "电量 读取不到（BatteryManager / 电池广播都未返回）";
+        }
+        StringBuilder ex = new StringBuilder();
+        boolean ready = lowBatteryRestoreReady(info, threshold);
+        if (active) {
+            ex.append("⚠ 低电保护中：").append(powerTime(PowerGuard.at(this))).append(" ")
+                    .append(PowerGuard.reason(this)).append("，已停止 ")
+                    .append(PowerGuard.countAtStop(this)).append(" 个服务，并暂停自动守护 / 守夜 / 自启\n");
+            java.util.List<String[]> stopped = PowerGuard.stoppedList(this);
+            if (!stopped.isEmpty()) {
+                ex.append("停止前运行：");
+                for (int i = 0; i < stopped.size(); i++) {
+                    if (i > 0) ex.append("、");
+                    ex.append(stopped.get(i)[0]).append("(:").append(stopped.get(i)[1]).append(")");
+                }
+                ex.append('\n');
+            } else {
+                ex.append("停止前没有运行中的登记服务\n");
+            }
+            if (lowBattRestoring) {
+                ex.append("正在按停止前列表恢复服务并使用既有重启校验，请稍候…");
+            } else if (ready) {
+                ex.append("✓ 电量已恢复（当前 ").append(lvl >= 0 ? lvl + "%" : "未知")
+                        .append(charging ? "，充电中" : "").append("），可点「一键恢复服务」找回这些服务；不会静默丢失");
+            } else {
+                ex.append("· 正在保护中：充电或电量恢复到阈值 ").append(threshold)
+                        .append("% 以上后，可点「一键恢复服务」找回这些服务");
+            }
+        } else {
+            ex.append("低电阈值 ").append(threshold)
+                    .append("%（可选 10/15/20/30/40/50%）· 低于该电量且未充电时，自动停止运行中的登记服务，并暂停自动守护 / 守夜 / 自启");
+            long last = PowerGuard.lastAt(this);
+            if (last > 0) {
+                ex.append("\n上次低电保护：").append(powerTime(last)).append("（电量 ")
+                        .append(PowerGuard.lastLevel(this)).append("%，停止 ")
+                        .append(PowerGuard.lastCount(this)).append(" 个）");
+                long ra = PowerGuard.lastRestoredAt(this);
+                if (ra > 0) ex.append(" · 已于 ").append(powerTime(ra)).append(" 恢复");
+                ex.append(" · 点「查看低电日志」看明细");
+            }
+        }
+        homePowerStatus.setText(head);
+        int color;
+        if (active) color = WARN;
+        else if (charging) color = OK;
+        else if (lvl >= 0 && lvl < threshold) color = WARN;
+        else color = TEXT;
+        homePowerStatus.setTextColor(color);
+        homePowerExtra.setText(ex.toString());
+        homePowerExtra.setTextColor(active ? WARN : DIM);
+
+        if (homePowerRestoreBtn != null) {
+            homePowerRestoreBtn.setVisibility(active ? View.VISIBLE : View.GONE);
+            if (active) {
+                int n = PowerGuard.stoppedList(this).size();
+                String label;
+                if (lowBattRestoring) label = "正在恢复服务…";
+                else if (ready) label = "一键恢复服务（" + n + " 个）";
+                else label = "充电或电量≥" + threshold + "%后可恢复（当前 "
+                        + (lvl >= 0 ? lvl + "%" : "未知") + "）";
+                homePowerRestoreBtn.setText(label);
+                boolean can = ready && !lowBattRestoring;
+                homePowerRestoreBtn.setEnabled(can);
+                homePowerRestoreBtn.setAlpha(can ? 1f : 0.45f);
+            }
+        }
+    }
+
+    /** 服务详情页顶部的电量行与低电保护卡；由 renderSvcPage 调用创建，refreshPowerUi 刷新内容 */
+    private void refreshSvcPowerUi() {
+        PowerGuard.Info info = battInfo == null ? new PowerGuard.Info() : battInfo;
+        int threshold = PowerGuard.threshold(this);
+        boolean active = PowerGuard.active(this);
+        boolean charging = info.charging;
+        int lvl = info.level;
+        if (svcBattLine != null) {
+            String txt = "电量 " + (lvl >= 0 ? lvl + "%" : "未知")
+                    + (lvl >= 0 ? (charging ? " · 充电中（" + info.plugText + "）" : " · 未充电（" + info.plugText + "）") : "")
+                    + " · 低电阈值 " + threshold + "%" + (active ? " · 低电保护中 ⚠" : "")
+                    + " · 点此调整";
+            svcBattLine.setText(txt);
+            svcBattLine.setTextColor(active ? WARN : (charging ? OK : (lvl >= 0 && lvl < threshold ? WARN : DIM)));
+        }
+        if (svcLowBattBox == null) return;
+        svcLowBattBox.removeAllViews();
+        if (!active) {
+            svcLowBattBox.setVisibility(View.GONE);
+            return;
+        }
+        svcLowBattBox.setVisibility(View.VISIBLE);
+        boolean ready = lowBatteryRestoreReady(info, threshold);
+        StringBuilder sb = new StringBuilder();
+        sb.append("⚠ 低电保护中：").append(powerTime(PowerGuard.at(this))).append(" ")
+                .append(PowerGuard.reason(this)).append("，已停止 ")
+                .append(PowerGuard.countAtStop(this)).append(" 个服务并暂停自动守护 / 守夜 / 自启。");
+        String curPort = svcCur == null || svcCur.length < 2 ? "" : svcCur[1];
+        if (!curPort.isEmpty() && PowerGuard.isProtectedPort(this, curPort)) {
+            sb.append("\n当前服务「").append(svcCur[0]).append("」就是低电时自动停止的，没有丢：");
+            sb.append(ready ? "点下方「一键恢复服务」即可拉起。" : "充电或电量恢复到阈值以上后可一键恢复。");
+        } else {
+            sb.append(ready ? "\n电量已恢复，点下方「一键恢复服务」可找回停止前运行的服务。"
+                    : "\n充电或电量恢复到阈值以上后，可一键恢复停止前运行的服务。");
+        }
+        if (lowBattRestoring) sb.append("\n正在恢复…");
+        TextView tv = new TextView(this);
+        tv.setText(sb.toString());
+        tv.setTextColor(WARN);
+        tv.setTextSize(11.5f);
+        tv.setLineSpacing(dp(2), 1f);
+        svcLowBattBox.addView(tv);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.topMargin = dp(8);
+        TextView restore = new TextView(this);
+        restore.setText(lowBattRestoring ? "正在恢复…" : (ready ? "一键恢复服务" : "充电或电量恢复后可恢复"));
+        restore.setTextColor(Color.WHITE);
+        restore.setTextSize(11.5f);
+        restore.setTypeface(Typeface.DEFAULT_BOLD);
+        restore.setGravity(Gravity.CENTER);
+        restore.setPadding(dp(10), dp(7), dp(10), dp(7));
+        restore.setBackground(round(PRIMARY, 0, 10));
+        boolean can = ready && !lowBattRestoring;
+        restore.setEnabled(can);
+        restore.setAlpha(can ? 1f : 0.45f);
+        restore.setOnClickListener(v -> restoreLowBatteryServices());
+        row.addView(restore, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView logBtn = ghostBtn("查看低电日志", ACCENT, v -> showLowBatteryLogDialog());
+        logBtn.setTextSize(11.5f);
+        logBtn.setPadding(dp(10), dp(6), dp(10), dp(6));
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        llp.leftMargin = dp(8);
+        row.addView(logBtn, llp);
+        svcLowBattBox.addView(row, rlp);
+    }
+
+    /** 低电阈值配置：默认 20%，可选 10/15/20/30/40/50 */
+    private void showLowBatteryThresholdDialog() {
+        final int[] opts = PowerGuard.THRESHOLDS;
+        int cur = PowerGuard.threshold(this);
+        int checked = 2;
+        for (int i = 0; i < opts.length; i++) if (opts[i] == cur) checked = i;
+        final String[] labels = new String[opts.length];
+        for (int i = 0; i < opts.length; i++) {
+            labels[i] = opts[i] + "%" + (opts[i] == 20 ? "（默认，推荐）" : (opts[i] == 10 ? "（很低才停，更省心）" : (opts[i] >= 40 ? "（较早停服，更保守）" : "")));
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("低电量保护阈值（当前 " + cur + "%）")
+                .setSingleChoiceItems(labels, checked, (d, w) -> {
+                    int nv = opts[w];
+                    PowerGuard.setThreshold(this, nv);
+                    PowerGuard.appendLog(this, "用户调整低电保护阈值：" + cur + "% → " + nv + "%");
+                    appendLog("低电保护阈值改为 " + nv + "%");
+                    if (d != null) d.dismiss();
+                    battInfo = PowerGuard.read(this);
+                    toast("低电阈值已设为 " + nv + "%");
+                    evaluateLowBattery();
+                })
+                .setNeutralButton("查看低电日志", (d, w) -> showLowBatteryLogDialog())
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    private void showLowBatteryLogDialog() {
+        PowerGuard.Info info = battInfo == null ? new PowerGuard.Info() : battInfo;
+        int threshold = PowerGuard.threshold(this);
+        boolean active = PowerGuard.active(this);
+        StringBuilder sb = new StringBuilder();
+        sb.append("当前电量：").append(info.level >= 0 ? info.level + "%" : "未知")
+                .append(info.charging ? "（充电中 · " + info.plugText + "）" : "（未充电 · " + info.plugText + "）")
+                .append("\n低电阈值：").append(threshold).append("%\n状态：")
+                .append(active ? "低电保护中（自动守护 / 守夜 / 自启已暂停）" : "正常").append("\n");
+        java.util.List<String[]> list = active ? PowerGuard.stoppedList(this) : PowerGuard.lastStoppedList(this);
+        if (!list.isEmpty()) {
+            sb.append(active ? "\n当前停止前服务列表（" : "\n上次停止前服务列表（").append(list.size()).append(" 个）：\n");
+            for (String[] s : list) sb.append("· ").append(s[0]).append("  :").append(s[1]).append("\n");
+        }
+        String log = PowerGuard.readLog(this, 60);
+        sb.append("\n最近日志（files/lowbatt.log）：\n").append(log.isEmpty() ? "（暂无）" : log.trim());
+        TextView tv = new TextView(this);
+        tv.setText(sb.toString());
+        tv.setTextColor(TEXT);
+        tv.setTextSize(11.5f);
+        tv.setTypeface(Typeface.MONOSPACE);
+        tv.setLineSpacing(dp(2), 1f);
+        tv.setPadding(dp(18), dp(8), dp(18), dp(8));
+        ScrollView sc = new ScrollView(this);
+        sc.addView(tv);
+        new AlertDialog.Builder(this)
+                .setTitle("低电保护日志")
+                .setView(sc)
+                .setPositiveButton("调整阈值", (d, w) -> showLowBatteryThresholdDialog())
+                .setNegativeButton("关闭", null)
+                .show();
     }
 
     private TextView storageInfo;
@@ -6062,6 +6687,9 @@ public class MainActivity extends Activity {
         homeRunVal = vals[2];
         page.addView(stats);
 
+        /* 3.5.108：电量状态与低电保护卡（始终显示电量/充电状态、阈值与一键恢复入口） */
+        page.addView(buildHomePowerCard());
+
         /* 省电白名单只在没放行时占一行，放行了就不打扰 */
         homeBatteryVal = new TextView(this);
         homeBatteryVal.setTextSize(11.5f);
@@ -7057,6 +7685,8 @@ public class MainActivity extends Activity {
 
     private void refreshHome() {
         if (homeDiskVal == null) return;
+        battInfo = PowerGuard.read(this);
+        evaluateLowBattery();
         homeRunVal.setText(runner.runningCount() + " / " + TaskRunner.PARALLEL);
         boolean white = isBatteryWhitelisted();
         if (white) {
@@ -8230,6 +8860,8 @@ public class MainActivity extends Activity {
 
     /** 只看「守夜」的服务；掉线的一条条塞回同一个静默任务里，不在任务列表堆记录 */
     private void svcWatchTick() {
+        /* 3.5.108：每分钟顺带复核电量；低电保护中或正在触发时守夜让路，电量恢复后仍需用户一键恢复 */
+        handleBatteryUpdate();
         svcWatchScan();
         ui.postDelayed(this::svcWatchTick, WATCH_MS);
     }
@@ -8244,6 +8876,8 @@ public class MainActivity extends Activity {
 
     private void svcWatchScan() {
         if (isFinishing() || watchScanBusy) return;
+        /* 3.5.108：低电保护中/触发中暂停守夜，避免把低电停掉的服务又拉回来 */
+        if (lowBattBusy || PowerGuard.active(this)) return;
         lastWatchScanAt = System.currentTimeMillis();
         final java.util.List<String[]> watch = new java.util.ArrayList<>();
         for (String[] s : myServices()) {
@@ -8301,6 +8935,7 @@ public class MainActivity extends Activity {
                     /* 0.78.0：拉起来之前也校一次地址——半夜换了 WiFi 的话，守夜这次拉起就该用新 IP */
                     for (String[] s : down) syncLanUrl(s.length > 6 ? s[6] : "", s[1]);
                     ui.post(() -> {
+                        if (lowBattBusy || PowerGuard.active(MainActivity.this)) return;
                         StringBuilder sb = new StringBuilder();
                         StringBuilder names = new StringBuilder();
                         for (String[] s : down) {
@@ -9422,6 +10057,8 @@ public class MainActivity extends Activity {
      * 各写一套、以后改一处忘一处。
      */
     private void autoStartServices() {
+        /* 3.5.108：低电保护中不补自启，等用户充电/恢复后一键恢复 */
+        if (lowBattBusy || PowerGuard.active(this)) return;
         /* 3.5.24：onCreate 的延时补自启和 onResume 的立即补自启会撞车；mihomo 加载 provider 要好几秒，
            端口一直没听着时第二轮会再拉起一个重复进程（第二个 bind 失败还留在后台），这里做去重 */
         long now = System.currentTimeMillis();
@@ -9431,6 +10068,7 @@ public class MainActivity extends Activity {
     }
 
     private void autoStartServices(int attempt) {
+        if (lowBattBusy || PowerGuard.active(this)) return;
         if (AutoStart.autoCount(this) <= 0) return;
         new Thread(() -> {
             /* 0.78.0：App 一开就把写死的本机地址校一遍——用户最常遇到「换了 WiFi，网页点不动」就是这时候 */
@@ -10845,7 +11483,8 @@ public class MainActivity extends Activity {
                 boolean held = false;
                 try {
                     up = portAlive(Integer.parseInt(s[1]));
-                    held = getSharedPreferences("peer_hold", MODE_PRIVATE).getBoolean(s[1], false);
+                    held = getSharedPreferences("peer_hold", MODE_PRIVATE).getBoolean(s[1], false)
+                            || PowerGuard.isProtectedPort(this, s[1]);
                 } catch (Throwable ignored) {
                 }
                 out.add(new PeerManager.SvcInfo(s[0], s[1], up, held));
@@ -10881,6 +11520,10 @@ public class MainActivity extends Activity {
                 label = "远程停止 " + svc[0];
                 cmd = stopSvcCmd(port, svcSigOf(svc.length > 3 ? svc[3] : ""));
             } else if ("start".equals(action) || "restart".equals(action)) {
+                if (PowerGuard.active(this)) {
+                    done.done(false, "本机处于低电保护中（电量低于阈值），已暂停远程启动；请充好电后在手机上点「一键恢复服务」");
+                    return;
+                }
                 if (svc.length < 4 || svc[3] == null || svc[3].trim().isEmpty()) {
                     done.done(false, "该服务没有记录启动命令，请先在手机上补全");
                     return;
@@ -12004,6 +12647,7 @@ public class MainActivity extends Activity {
                         + "通过本机手动停止的服务会受保护，不会被自动拉起；同一服务启动失败 60 秒内不重试。";
             } else {
                 s = "已开启：App 在前台任意页面每 8 秒自动巡检"
+                        + (PowerGuard.active(this) ? " · 低电保护中已暂停自动守护" : "")
                         + (!peerHealPausedDevices.isEmpty() ? " · 已暂停 " + peerHealPausedDevices.size() + " 台设备" : "")
                         + (!peerHealSkip.isEmpty() ? " · 已保护 " + peerHealSkip.size() + " 项手动停止" : "")
                         + (peerHealLastNote.isEmpty() ? "" : " · 最近：" + peerHealLastNote);
@@ -12016,6 +12660,11 @@ public class MainActivity extends Activity {
     private void maybePeerAutoHeal() {
         if (!peerAutoHeal || peerAutoHealRunning || peerSvcBusy || peerInspectBusy) return;
         if (!uiVisible) return;
+        /* 3.5.108：低电保护中暂停多机自动守护，避免继续远程拉起其他设备的服务 */
+        if (lowBattBusy || PowerGuard.active(this)) {
+            updatePeerAutoHealUi();
+            return;
+        }
         final List<PeerManager.Peer> ps = PeerManager.peersSnapshot();
         if (ps.isEmpty()) return;
         long now = System.currentTimeMillis();
@@ -18949,6 +19598,23 @@ public class MainActivity extends Activity {
         statRow.addView(ghostBtn("改端口", ACCENT, v -> promptSvcPort(s)));
         svcBody.addView(statRow);
 
+        /* 3.5.108：服务页顶部常显当前电量/充电状态与低电阈值；低电保护中显示可一键恢复的保护卡 */
+        svcBattLine = new TextView(this);
+        svcBattLine.setTextSize(11.5f);
+        svcBattLine.setPadding(0, dp(5), 0, 0);
+        svcBattLine.setOnClickListener(v -> showLowBatteryThresholdDialog());
+        svcBody.addView(svcBattLine);
+        svcLowBattBox = new LinearLayout(this);
+        svcLowBattBox.setOrientation(LinearLayout.VERTICAL);
+        svcLowBattBox.setBackground(round(PANEL, WARN, 10));
+        svcLowBattBox.setPadding(dp(11), dp(8), dp(11), dp(9));
+        LinearLayout.LayoutParams lbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lbLp.topMargin = dp(8);
+        svcBody.addView(svcLowBattBox, lbLp);
+        svcLowBattBox.setVisibility(View.GONE);
+        refreshSvcPowerUi();
+
         /* 1.8.0：守夜已经试到熔断了——在这也写一句，别让人以为它还在后台瞎忙 */
         if (tripped(port)) {
             TextView tq = new TextView(this);
@@ -21398,8 +22064,21 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void noteLowBattBlocked(String what) {
+        long now = System.currentTimeMillis();
+        if (now - lowBattBlockLastAt < 60000) return;
+        lowBattBlockLastAt = now;
+        appendLog("低电保护中：已拦截后台自动拉起服务（" + what + "）");
+        PowerGuard.appendLog(this, "低电保护中：已拦截后台自动拉起服务（" + what + "）");
+    }
+
     private void startSvcAsync(String cmd) {
         if (cmd == null || cmd.isEmpty()) return;
+        /* 3.5.108：低电保护期间任何后台自动路径（安全加固/HTTPS 反代同步等）都不得把停掉的服务拉起来 */
+        if (lowBattBusy || PowerGuard.active(this)) {
+            noteLowBattBlocked("后台自动启动服务");
+            return;
+        }
         File out = new File(getFilesDir(), "tasks/internal-svc-" + System.nanoTime() + ".out");
         Thread th = new Thread(() -> {
             try {
@@ -21416,6 +22095,10 @@ public class MainActivity extends Activity {
 
     private boolean ensureSvcRunning(String[] s) {
         if (svcRunning(s)) return true;
+        if (lowBattBusy || PowerGuard.active(this)) {
+            noteLowBattBlocked("安全加固/后台补齐服务");
+            return false;
+        }
         String st = startCmdOf(s);
         if (st.isEmpty()) return false;
         startSvcAsync(st);
@@ -21436,6 +22119,11 @@ public class MainActivity extends Activity {
     /** 启动/回前台自动跑一遍：已经加固过的跳过，没加固的按服务逐个迁移；frp 不在这里动 */
     private void maybeHardenServiceAuth() {
         if (tplRun != null || isFinishing() || isDestroyed()) return;
+        /* 3.5.108：低电保护中暂停自动安全加固（真机实测它会 ensureSvcRunning 把 Gatus 等重新拉起） */
+        if (lowBattBusy || PowerGuard.active(this)) {
+            noteLowBattBlocked("自动安全加固");
+            return;
+        }
         if (System.currentTimeMillis() - lastAuthHardenAt < 15000) return;
         lastAuthHardenAt = System.currentTimeMillis();
         new Thread(() -> {
@@ -23012,6 +23700,10 @@ public class MainActivity extends Activity {
      */
     private void maybeSyncCaddyHttpsProxy() {
         if (caddyProxySyncing || tplRun != null || isFinishing() || isDestroyed()) return;
+        if (lowBattBusy || PowerGuard.active(this)) {
+            noteLowBattBlocked("HTTPS 反代自动同步");
+            return;
+        }
         if (!caddyInstalled() || !caddyTlsOn()) return;
         final String sig = httpsProxySig();
         if (sig.isEmpty()) return;
@@ -26358,6 +27050,10 @@ public class MainActivity extends Activity {
     }
 
     private void restartAllServices() {
+        if (lowBattBusy || PowerGuard.active(this)) {
+            toast("低电保护中：请先充电或等电量恢复，再点「一键恢复服务」");
+            return;
+        }
         java.util.List<String[]> list = myServices();
         StringBuilder sb = new StringBuilder();
         int n = 0;
