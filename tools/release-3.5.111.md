@@ -3,11 +3,12 @@
 ## 基本信息
 
 - 版本：`versionName 3.5.111` / `versionCode 402`
-- Gitee Release：`https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.111`
+- Gitee Release：`https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.111`（Release ID `1516507`，发布名 `v3.5.111 maccms 投屏发送端与手机局域网媒体代理 MVP`）
 - 构建：clean 离线构建 `app-debug.apk`，`191,933,507 B`，SHA-256 `b0cdf83accc9e4ff3893735c67791fc6b42ceec37d1de17754af32aa5dfd7134`（arm64-v8a，包名 `com.agentos.vmprobe`）
 - 构建命令：`JAVA_HOME=D:\android\jdk17`、`ANDROID_HOME=D:\android\sdk`，`.\gradlew.bat -I artifacts\_build35111.gradle clean assembleDebug --offline`（日志 `artifacts\_build35111_clean.log`）
 - 分卷：`artifacts/apk-parts-3.5.111/`（16 MiB/卷，`apk.part0` ~ `apk.part11` + `apk-manifest.json`）
-- 附件：v3.5.109 的 13 个分卷附件保留不动；v3.5.108 此前已无 APK 附件（仅 Gitee 自动源码归档），未破坏 3.5.109 与辅助仓 `castreceiver-v1.0.0`
+- 附件：本次上传 `apk.part0` ~ `apk.part11`（各 16 MiB，末卷 7,384,131 B）+ `apk-manifest.json`，共 13 附件 191,935,539 B；匿名下载逐卷 SHA-256 及拼接全量 SHA-256（`b0cdf83a…7134`）全部校验通过（`artifacts/_verify_35111.py`）。
+- 配额处理：仓库 1 GB 附件配额已被静态 `rootfs`/`tpl`/`lib` 与旧 APK 占满，首次上传 `apk.part0` 报「文件大小已超出仓库附件配额：1 GB」。按既有「清理旧 APK 附件」惯例删除 v3.5.109 的 13 个旧分卷附件（183 MB）后上传成功；v3.5.109 Release 说明、标题、tag 与源码归档保留未改，旧包本地完整备份在 `artifacts/apk-parts-3.5.109/`（13 文件 191,902,709 B）与 `build-35109/app/outputs/apk/debug/app-debug.apk`（191,900,679 B，SHA-256 `86c6a642a7db460a890211471009933c21b39e42981fb3ad8ebfa838097f3261`）。辅助仓 `debian-app-cast-receiver` 的 `castreceiver-v1.0.0`（Release ID `1515318`）未改动。
 
 ## 变更内容
 
@@ -71,4 +72,4 @@
 - `D:\work\virtual\artifacts\apk-parts-3.5.111\`（`apk.part0` ~ `apk.part11` + `apk-manifest.json`）
 - `D:\work\virtual\artifacts\3.5.111\`（截图与日志）
 - `D:\work\virtual\artifacts\cast111-test\`（源站、模拟 DMR、钩子语法检查、测试壳工程与构建产物）
-- Gitee Release `v3.5.111`（待上传，上传后校验记录回填本文件）
+- Gitee Release `v3.5.111`（Release ID `1516507`）已上传并匿名校验通过（见「基本信息」）
