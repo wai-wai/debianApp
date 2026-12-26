@@ -9,6 +9,7 @@ import org.w3c.dom.Element;
 import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
 
+import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -19,8 +20,11 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.MulticastSocket;
 import java.net.NetworkInterface;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.net.URL;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
@@ -71,9 +75,12 @@ final class DlnaSender {
         String avControlUrl = "";
         String avServiceType = "";
         String avScpdUrl = "";
+        /** 3.5.112：AVTransport GENA 事件订阅地址（eventSubURL，可为空） */
+        String avEventUrl = "";
         String rcControlUrl = "";
         String rcServiceType = "";
         String rcScpdUrl = "";
+        String rcEventUrl = "";
         /** 从 SCPD 解析出的动作表（best-effort；部分老设备 SCPD 拉取会失败，不阻断控制） */
         final Set<String> avActions = new LinkedHashSet<>();
         final Set<String> rcActions = new LinkedHashSet<>();
@@ -464,14 +471,17 @@ final class DlnaSender {
                     String st = childText(se, "serviceType");
                     String ctl = childText(se, "controlURL");
                     String scpd = childText(se, "SCPDURL");
+                    String evt = childText(se, "eventSubURL");
                     if (st.contains(":service:AVTransport:") && !ctl.isEmpty()) {
                         d.avServiceType = st;
                         d.avControlUrl = resolve(locUrl, ctl);
                         d.avScpdUrl = resolve(locUrl, scpd);
+                        d.avEventUrl = resolve(locUrl, evt);
                     } else if (st.contains(":service:RenderingControl:") && !ctl.isEmpty()) {
                         d.rcServiceType = st;
                         d.rcControlUrl = resolve(locUrl, ctl);
                         d.rcScpdUrl = resolve(locUrl, scpd);
+                        d.rcEventUrl = resolve(locUrl, evt);
                     }
                 }
                 if (d.avControlUrl != null && !d.avControlUrl.isEmpty()) {
@@ -783,6 +793,425 @@ final class DlnaSender {
                 + "<res protocolInfo=\"http-get:*:" + escXml(m) + ":*\">"
                 + escXml(url) + "</res>"
                 + "</item></DIDL-Lite>";
+    }
+
+    // ------------------------------------------------------------------
+    // 3.5.112 GENA 事件订阅（AVTransport:1）
+    // ------------------------------------------------------------------
+
+    interface EventListener {
+        void onEvent(TransportStatus status);
+    }
+
+    /**
+     * 一次投屏会话的 GENA 订阅句柄：内嵌轻量回调 HTTP 服务（仅接受带随机 token 路径的 NOTIFY），
+     * 负责 SUBSCRIBE / 到期续订 / 退订；失败时静默放弃，主流程继续用 1.5s 轮询兜底。
+     */
+    static final class EventSubscription {
+        private static final int[] CALLBACK_PORTS = {8180, 8181, 8182, 8183};
+        private final Device device;
+        private final EventListener listener;
+        private final ServerSocket server;
+        private final String callbackUrl;
+        private final String token;
+        private final int port;
+        private final Object lock = new Object();
+        private volatile boolean stopped;
+        private volatile boolean started;
+        private volatile String sid = "";
+        private volatile long timeoutMs = 1800000L;
+        private Thread acceptThread;
+        private Thread workerThread;
+
+        private EventSubscription(Device device, EventListener listener, ServerSocket server,
+                                  String callbackUrl, String token, int port) {
+            this.device = device;
+            this.listener = listener;
+            this.server = server;
+            this.callbackUrl = callbackUrl;
+            this.token = token;
+            this.port = port;
+        }
+
+        int port() {
+            return port;
+        }
+
+        boolean isSubscribed() {
+            String s = sid;
+            return s != null && !s.isEmpty();
+        }
+
+        void start() {
+            synchronized (lock) {
+                if (started || stopped) return;
+                started = true;
+            }
+            acceptThread = new Thread(this::acceptLoop, "dlna-gena-cb");
+            acceptThread.setDaemon(true);
+            acceptThread.start();
+            workerThread = new Thread(this::subscribeLoop, "dlna-gena-sub");
+            workerThread.setDaemon(true);
+            workerThread.start();
+        }
+
+        void stop() {
+            synchronized (lock) {
+                if (stopped) return;
+                stopped = true;
+            }
+            final String oldSid = sid;
+            sid = "";
+            try {
+                server.close();
+            } catch (Throwable ignored) {
+            }
+            if (workerThread != null) workerThread.interrupt();
+            if (acceptThread != null) acceptThread.interrupt();
+            if (oldSid != null && !oldSid.isEmpty()
+                    && device.avEventUrl != null && !device.avEventUrl.isEmpty()) {
+                Thread t = new Thread(() -> unsubscribe(device.avEventUrl, oldSid), "dlna-gena-unsub");
+                t.setDaemon(true);
+                t.start();
+            }
+        }
+
+        private void subscribeLoop() {
+            int fails = 0;
+            while (!stopped) {
+                boolean fresh = sid.isEmpty();
+                boolean ok = doSubscribe(fresh);
+                if (stopped) break;
+                if (ok) {
+                    fails = 0;
+                    long sleep = Math.max(1500L, Math.min(timeoutMs / 2L, 300000L));
+                    try {
+                        Thread.sleep(sleep);
+                    } catch (InterruptedException ie) {
+                        break;
+                    }
+                    continue;
+                }
+                fails++;
+                if (fails >= 3) {
+                    Log.i(TAG, "GENA unavailable after retries, keep polling fallback");
+                    break;
+                }
+                try {
+                    Thread.sleep(Math.min(10000L, 2500L * fails));
+                } catch (InterruptedException ie) {
+                    break;
+                }
+            }
+        }
+
+        private boolean doSubscribe(boolean fresh) {
+            try {
+                String curSid = sid;
+                boolean useFresh = fresh || curSid.isEmpty();
+                LinkedHashMap<String, String> hdrs = new LinkedHashMap<>();
+                if (useFresh) {
+                    hdrs.put("CALLBACK", "<" + callbackUrl + ">");
+                    hdrs.put("NT", "upnp:event");
+                    hdrs.put("TIMEOUT", "Second-1800");
+                } else {
+                    hdrs.put("SID", curSid);
+                    hdrs.put("TIMEOUT", "Second-1800");
+                }
+                RawHttpResp resp = rawHttpRequest("SUBSCRIBE", device.avEventUrl, hdrs);
+                int code = resp.code;
+                if (code / 100 == 2) {
+                    String ns = resp.headers.get("sid");
+                    if (useFresh && ns != null && !ns.trim().isEmpty()) {
+                        sid = ns.trim();
+                    }
+                    long sec = parseTimeoutSeconds(resp.headers.get("timeout"));
+                    if (sec > 0) timeoutMs = sec * 1000L;
+                    Log.i(TAG, "GENA " + (useFresh ? "subscribe" : "renew") + " ok timeout="
+                            + (timeoutMs / 1000L) + "s");
+                    return !sid.isEmpty();
+                }
+                Log.w(TAG, "GENA " + (useFresh ? "subscribe" : "renew") + " failed HTTP " + code);
+                if (!useFresh && (code == 412 || code == 404 || code == 405)) {
+                    sid = "";
+                }
+                return false;
+            } catch (Throwable e) {
+                Log.w(TAG, "GENA " + (fresh ? "subscribe" : "renew") + " error: "
+                        + e.getClass().getSimpleName());
+                return false;
+            }
+        }
+
+        private void unsubscribe(String eventUrl, String oldSid) {
+            try {
+                LinkedHashMap<String, String> hdrs = new LinkedHashMap<>();
+                hdrs.put("SID", oldSid);
+                RawHttpResp resp = rawHttpRequest("UNSUBSCRIBE", eventUrl, hdrs);
+                Log.i(TAG, "GENA unsubscribe HTTP " + resp.code);
+            } catch (Throwable e) {
+                Log.w(TAG, "GENA unsubscribe error: " + e.getClass().getSimpleName());
+            }
+        }
+
+        private void acceptLoop() {
+            while (!stopped) {
+                Socket sock = null;
+                try {
+                    sock = server.accept();
+                    handleCallback(sock);
+                } catch (Throwable e) {
+                    if (!stopped) {
+                        Log.w(TAG, "GENA callback accept error: " + e.getClass().getSimpleName());
+                    }
+                } finally {
+                    if (sock != null) {
+                        try {
+                            sock.close();
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
+            }
+        }
+
+        private void handleCallback(Socket sock) {
+            try {
+                sock.setSoTimeout(2000);
+                BufferedInputStream in = new BufferedInputStream(sock.getInputStream());
+                ByteArrayOutputStream hb = new ByteArrayOutputStream();
+                int state = 0;
+                int b;
+                while ((b = in.read()) != -1 && hb.size() < 16384) {
+                    hb.write(b);
+                    if (b == '\r' && (state == 0 || state == 2)) state++;
+                    else if (b == '\n' && (state == 1 || state == 3)) state++;
+                    else state = (b == '\r') ? 1 : 0;
+                    if (state == 4) break;
+                }
+                String head = new String(hb.toByteArray(), java.nio.charset.StandardCharsets.ISO_8859_1);
+                String[] lines = head.split("\r\n|\n");
+                if (lines.length == 0) {
+                    respond(sock, 400, "Bad Request");
+                    return;
+                }
+                String[] first = lines[0].trim().split("\\s+");
+                String method = first.length > 0 ? first[0].toUpperCase(Locale.US) : "";
+                String path = first.length > 1 ? first[1] : "";
+                if (!"NOTIFY".equals(method)) {
+                    respond(sock, 405, "Method Not Allowed");
+                    return;
+                }
+                if (!path.contains("/agentos-dlna/" + token + "/notify")) {
+                    respond(sock, 403, "Forbidden");
+                    return;
+                }
+                Map<String, String> headers = new HashMap<>();
+                for (int i = 1; i < lines.length; i++) {
+                    int c = lines[i].indexOf(':');
+                    if (c <= 0) continue;
+                    headers.put(lines[i].substring(0, c).trim().toLowerCase(Locale.US),
+                            lines[i].substring(c + 1).trim());
+                }
+                int len = 0;
+                try {
+                    len = Integer.parseInt(headers.getOrDefault("content-length", "0"));
+                } catch (Throwable ignored) {
+                }
+                if (len < 0 || len > 512 * 1024) {
+                    respond(sock, 413, "Payload Too Large");
+                    return;
+                }
+                byte[] body = new byte[len];
+                int off = 0;
+                while (off < len) {
+                    int n = in.read(body, off, len - off);
+                    if (n <= 0) break;
+                    off += n;
+                }
+                respond(sock, 200, "OK");
+                if (off <= 0) return;
+                String xml = new String(body, 0, off, java.nio.charset.StandardCharsets.UTF_8);
+                TransportStatus st = parseLastChange(xml);
+                if (st != null) {
+                    try {
+                        listener.onEvent(st);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            } catch (Throwable e) {
+                Log.w(TAG, "GENA notify parse error: " + e.getClass().getSimpleName());
+            }
+        }
+
+        private void respond(Socket sock, int code, String reason) {
+            try {
+                OutputStream os = sock.getOutputStream();
+                String resp = "HTTP/1.1 " + code + " " + reason + "\r\n"
+                        + "Content-Length: 0\r\nConnection: close\r\n\r\n";
+                os.write(resp.getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+                os.flush();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static final class RawHttpResp {
+        int code;
+        final Map<String, String> headers = new HashMap<>();
+    }
+
+    /**
+     * 原生 Socket 发 SUBSCRIBE / UNSUBSCRIBE：Android HttpURLConnection 拒绝非标准 HTTP 方法。
+     * 只解析响应状态行与响应头，不读取正文（GENA 订阅响应无正文）。
+     */
+    private static RawHttpResp rawHttpRequest(String method, String urlStr,
+                                              Map<String, String> headers) throws Exception {
+        URL u = new URL(urlStr);
+        if (!"http".equalsIgnoreCase(u.getProtocol())) throw new java.io.IOException("unsupported scheme");
+        String host = u.getHost();
+        int port = u.getPort() > 0 ? u.getPort() : 80;
+        String path = u.getFile();
+        if (path == null || path.isEmpty()) path = "/";
+        StringBuilder req = new StringBuilder(256);
+        req.append(method).append(' ').append(path).append(" HTTP/1.1\r\n");
+        req.append("HOST: ").append(host).append(':').append(port).append("\r\n");
+        req.append("USER-AGENT: AgentOS-DLNA/1.0 UPnP/1.0\r\n");
+        req.append("CONNECTION: close\r\n");
+        req.append("CONTENT-LENGTH: 0\r\n");
+        if (headers != null) {
+            for (Map.Entry<String, String> e : headers.entrySet()) {
+                req.append(e.getKey()).append(": ").append(e.getValue()).append("\r\n");
+            }
+        }
+        req.append("\r\n");
+        try (Socket sock = new Socket()) {
+            sock.connect(new InetSocketAddress(host, port), 3000);
+            sock.setSoTimeout(3000);
+            OutputStream os = sock.getOutputStream();
+            os.write(req.toString().getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+            os.flush();
+            BufferedInputStream in = new BufferedInputStream(sock.getInputStream());
+            ByteArrayOutputStream hb = new ByteArrayOutputStream();
+            int state = 0;
+            int b;
+            while ((b = in.read()) != -1 && hb.size() < 16384) {
+                hb.write(b);
+                if (b == '\r' && (state == 0 || state == 2)) state++;
+                else if (b == '\n' && (state == 1 || state == 3)) state++;
+                else state = (b == '\r') ? 1 : 0;
+                if (state == 4) break;
+            }
+            String head = new String(hb.toByteArray(), java.nio.charset.StandardCharsets.ISO_8859_1);
+            String[] lines = head.split("\r\n|\n");
+            RawHttpResp r = new RawHttpResp();
+            if (lines.length == 0) throw new java.io.IOException("empty response");
+            String[] first = lines[0].trim().split("\\s+");
+            if (first.length >= 2) {
+                try {
+                    r.code = Integer.parseInt(first[1]);
+                } catch (Throwable ignored) {
+                }
+            }
+            for (int i = 1; i < lines.length; i++) {
+                int c = lines[i].indexOf(':');
+                if (c <= 0) continue;
+                r.headers.put(lines[i].substring(0, c).trim().toLowerCase(Locale.US),
+                        lines[i].substring(c + 1).trim());
+            }
+            return r;
+        }
+    }
+
+    private static long parseTimeoutSeconds(String h) {
+        if (h == null) return 0;
+        Matcher m = Pattern.compile("Second-(\\d+)", Pattern.CASE_INSENSITIVE).matcher(h.trim());
+        if (m.find()) {
+            try {
+                return Math.max(0, Long.parseLong(m.group(1)));
+            } catch (Throwable ignored) {
+            }
+        }
+        return 0;
+    }
+
+    private static ServerSocket bindCallbackSocket() {
+        for (int p : EventSubscription.CALLBACK_PORTS) {
+            try {
+                ServerSocket s = new ServerSocket();
+                s.setReuseAddress(true);
+                s.bind(new InetSocketAddress("0.0.0.0", p));
+                return s;
+            } catch (Throwable ignored) {
+            }
+        }
+        try {
+            return new ServerSocket(0);
+        } catch (Throwable e) {
+            Log.w(TAG, "GENA callback bind failed: " + e.getClass().getSimpleName());
+            return null;
+        }
+    }
+
+    private static String randomHex(int bytes) {
+        byte[] buf = new byte[bytes];
+        new SecureRandom().nextBytes(buf);
+        StringBuilder sb = new StringBuilder(bytes * 2);
+        for (byte x : buf) sb.append(String.format(Locale.US, "%02x", x & 0xff));
+        return sb.toString();
+    }
+
+    /**
+     * 为指定接收端建立 AVTransport GENA 事件订阅；设备没有 eventSubURL 或回调端口不可用时返回 null。
+     * 回调在后台线程触发，调用方需自行切主线程。
+     */
+    static EventSubscription subscribeEvents(String lanIp, Device d, EventListener listener) {
+        if (d == null || listener == null) return null;
+        if (d.avEventUrl == null || d.avEventUrl.isEmpty()) return null;
+        if (lanIp == null || lanIp.isEmpty()) lanIp = pickLanIp();
+        if (lanIp == null || lanIp.isEmpty()) return null;
+        ServerSocket ss = bindCallbackSocket();
+        if (ss == null) return null;
+        String token = randomHex(8);
+        String cb = "http://" + lanIp + ":" + ss.getLocalPort() + "/agentos-dlna/" + token + "/notify";
+        EventSubscription sub = new EventSubscription(d, listener, ss, cb, token, ss.getLocalPort());
+        Log.i(TAG, "GENA callback listening on :" + ss.getLocalPort());
+        sub.start();
+        return sub;
+    }
+
+    private static String eventVal(String xml, String name) {
+        if (xml == null || xml.isEmpty() || name == null || name.isEmpty()) return "";
+        Pattern p = Pattern.compile("<(?:[A-Za-z0-9_.-]+:)?" + Pattern.quote(name)
+                + "\\b[^>]*?\\bval\\s*=\\s*[\"']([^\"']*)[\"']", Pattern.CASE_INSENSITIVE);
+        Matcher m = p.matcher(xml);
+        if (m.find()) return unescXml(m.group(1).trim());
+        String t = tag(xml, name);
+        return t == null ? "" : t.trim();
+    }
+
+    static TransportStatus parseLastChange(String body) {
+        if (body == null || body.isEmpty()) return null;
+        String lc = tag(body, "LastChange");
+        if (lc.isEmpty()) lc = body;
+        for (int i = 0; i < 3 && (lc.contains("&lt;") || lc.contains("&quot;") || lc.contains("&amp;lt;")); i++) {
+            lc = unescXml(lc);
+        }
+        String state = eventVal(lc, "TransportState");
+        if (state.isEmpty()) return null;
+        TransportStatus st = new TransportStatus();
+        st.ok = true;
+        st.state = state.toUpperCase(Locale.US);
+        String rel = eventVal(lc, "RelativeTimePosition");
+        if (!rel.isEmpty()) {
+            st.positionOk = true;
+            st.positionMs = Math.max(0, parseTimeMs(rel));
+        }
+        String dur = firstNonEmpty(eventVal(lc, "CurrentTrackDuration"),
+                eventVal(lc, "CurrentMediaDuration"));
+        if (!dur.isEmpty()) st.durationMs = Math.max(0, parseTimeMs(dur));
+        st.currentUri = firstNonEmpty(eventVal(lc, "CurrentTrackURI"), eventVal(lc, "AVTransportURI"));
+        return st;
     }
 
     // ------------------------------------------------------------------

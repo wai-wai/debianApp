@@ -279,6 +279,68 @@
 	}
 	var hlsInstances = [];
 
+	/* 3.5.112：把播放器/HLS 实例与当前媒体地址暴露到 window（并同步一份到同源父页），
+	   供主 App SiteView 的投屏捕获脚本在 MacPlayer.PlayUrl 缺失或首帧未写入时兜底读取。 */
+	var agentosMediaUrl = String((videoCfg && videoCfg.url) || '');
+	function agentosExpose() {
+		try {
+			var w = window;
+			if (typeof dp !== 'undefined' && dp) { w.__agentosDp = dp; }
+			w.__agentosHls = hlsInstances;
+			w.hlsInstances = hlsInstances;
+			if (agentosMediaUrl) { w.__agentosMediaUrl = agentosMediaUrl; }
+			for (var i = hlsInstances.length - 1; i >= 0; i--) {
+				var h = hlsInstances[i];
+				if (h) {
+					var huu = h.__agentosUrl || h.url || '';
+					if (huu) { w.__agentosHlsUrl = String(huu); break; }
+				}
+			}
+			try {
+				if (w.parent && w.parent !== w) {
+					if (typeof dp !== 'undefined' && dp) { w.parent.__agentosDp = dp; }
+					w.parent.__agentosHls = hlsInstances;
+					w.parent.hlsInstances = hlsInstances;
+					if (agentosMediaUrl) { w.parent.__agentosMediaUrl = agentosMediaUrl; }
+					if (w.__agentosHlsUrl) { w.parent.__agentosHlsUrl = w.__agentosHlsUrl; }
+				}
+			} catch (eP) {}
+		} catch (eA) {}
+	}
+	window.__agentosGetMedia = function () {
+		try {
+			var v = (typeof dp !== 'undefined' && dp && dp.video) ? dp.video : document.querySelector('video');
+			var curHls = '';
+			for (var i = hlsInstances.length - 1; i >= 0; i--) {
+				var h = hlsInstances[i];
+				if (h && (h.__agentosUrl || h.url)) {
+					var candHls = String(h.__agentosUrl || h.url || '');
+					if (candHls && candHls.indexOf('blob:') !== 0) { curHls = candHls; break; }
+				}
+			}
+			var optUrl = '';
+			try { optUrl = (dp && dp.options && dp.options.video && dp.options.video.url) || ''; } catch (eO) {}
+			var mediaUrl = curHls || agentosMediaUrl || optUrl || '';
+			if ((!mediaUrl || mediaUrl.indexOf('blob:') === 0) && v) {
+				var vsrc = v.currentSrc || v.src || '';
+				if (vsrc && vsrc.indexOf('blob:') !== 0) mediaUrl = vsrc;
+			}
+			return {
+				url: String(mediaUrl || ''),
+				mediaUrl: String(agentosMediaUrl || optUrl || ''),
+				hlsUrl: String(curHls || window.__agentosHlsUrl || ''),
+				currentTime: v ? (Number(v.currentTime) || 0) : 0,
+				duration: v ? (Number(v.duration) || 0) : 0,
+				paused: v ? !!v.paused : true,
+				readyState: v ? (Number(v.readyState) || 0) : 0,
+				source: curHls ? 'hls' : (mediaUrl ? 'page' : '')
+			};
+		} catch (eG) {
+			return { url: String(agentosMediaUrl || ''), mediaUrl: String(agentosMediaUrl || ''), hlsUrl: '', currentTime: 0, duration: 0, paused: true, readyState: 0, source: '' };
+		}
+	};
+	agentosExpose();
+
 	function attachHlsJs(video) {
 		var Hls = window.Hls;
 		var hls = new Hls();
@@ -293,9 +355,15 @@
 			hls.destroy();
 			notifyPlayFail('error');
 		});
-		hls.loadSource(video.src);
+		var srcUrl = String(video.src || '');
+		hls.loadSource(srcUrl);
 		hls.attachMedia(video);
+		try {
+			hls.__agentosUrl = (srcUrl && srcUrl.indexOf('blob:') !== 0) ? srcUrl : agentosMediaUrl;
+			if (srcUrl && srcUrl.indexOf('blob:') !== 0) agentosMediaUrl = srcUrl;
+		} catch (eAU) {}
 		hlsInstances.push(hls);
+		agentosExpose();
 	}
 	var vid = pa.id != null ? pa.id : 0;
 	var sid = pa.sid != null ? pa.sid : 0;
@@ -443,6 +511,15 @@
 	applySavedSpeed(dp);
 	bindSpeedMemory(dp);
 	bindQualityMemory(dp);
+	agentosExpose();
+	dp.on('quality_start', function () {
+		try {
+			var qi2 = typeof dp.qualityIndex === 'number' ? dp.qualityIndex : dp.options.video.defaultQuality;
+			var q2 = dp.options.video.quality && dp.options.video.quality[qi2];
+			if (q2 && q2.url) { agentosMediaUrl = String(q2.url); }
+		} catch (eQ2) {}
+		agentosExpose();
+	});
 
 	function markEmbedPlayer() {
 		var embedded = false;
@@ -464,11 +541,13 @@
 		while (hlsInstances.length > 1) {
 			try { hlsInstances.shift().destroy(); } catch (eHls) {}
 		}
+		agentosExpose();
 	});
 	dp.on('destroy', function () {
 		while (hlsInstances.length) {
 			try { hlsInstances.shift().destroy(); } catch (eHls2) {}
 		}
+		agentosExpose();
 	});
 
 	/* 3.4.42：播完自动下一集，且不离开播放器。原来这里是 top.location.href 整页跳转，
@@ -493,7 +572,9 @@
 		});
 		hls.loadSource(url);
 		hls.attachMedia(video);
+		try { hls.__agentosUrl = String(url || ''); agentosMediaUrl = String(url || agentosMediaUrl || ''); } catch (eAU2) {}
 		hlsInstances.push(hls);
+		agentosExpose();
 	}
 
 	function macLoadUrl(url) {
@@ -501,6 +582,11 @@
 		var isMedia = /\.(mp4|flv|mkv|webm)(\?|$)/i.test(url);
 		/* 先判类型再动手：不是能直放的地址就直接回 false，别把正在放的这一集拆了 */
 		if (!isHls && !isMedia) return false;
+		agentosMediaUrl = String(url || '');
+		if (!(isHls && useHlsJs)) {
+			try { window.__agentosHlsUrl = ''; if (window.parent && window.parent !== window) window.parent.__agentosHlsUrl = ''; } catch (eAU3) {}
+		}
+		agentosExpose();
 		var v = dp.video;
 		while (hlsInstances.length) {
 			try { hlsInstances.shift().destroy(); } catch (eN0) {}

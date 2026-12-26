@@ -276,6 +276,22 @@ public class SiteView extends Activity {
                     }
                   }catch(e){}
                   try{
+                    if(w.__agentosMediaUrl) add(w.__agentosMediaUrl,'page.__agentosMediaUrl',11);
+                    if(typeof w.__agentosGetMedia==='function'){
+                      var gm=w.__agentosGetMedia();
+                      if(gm){
+                        if(gm.url) add(gm.url,'page.__agentosGetMedia.url',11);
+                        if(gm.mediaUrl) add(gm.mediaUrl,'page.__agentosMediaUrl',11);
+                        if(gm.hlsUrl) add(gm.hlsUrl,'page.__agentosHlsUrl',10);
+                        if(progressScore<0 && ((Number(gm.currentTime)||0)>0 || (Number(gm.duration)||0)>0)){
+                          out.currentMs=Math.round((Number(gm.currentTime)||0)*1000);
+                          out.durationMs=Math.round((Number(gm.duration)||0)*1000);
+                          out.paused=!!gm.paused;
+                        }
+                      }
+                    }
+                  }catch(e){}
+                  try{
                     var dp=w.__agentosDp||w.dp||w.dplayer;
                     if(dp){
                       if(dp.options && dp.options.video && dp.options.video.url) add(dp.options.video.url,'DPlayer.options.video.url',8);
@@ -414,6 +430,7 @@ public class SiteView extends Activity {
     private boolean castMuted;
     private int castPollFailures;
     private Runnable pollRunnable;
+    private DlnaSender.EventSubscription castEvents;
     private boolean castLeaving;
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -1427,6 +1444,7 @@ public class SiteView extends Activity {
             castStartWall = System.currentTimeMillis();
             updateCastPanel();
             if (!out.seekOk) toast("已投屏，但起始进度未能同步");
+            attachCastEvents(d, gen);
             startPolling(gen);
         }));
     }
@@ -1531,6 +1549,61 @@ public class SiteView extends Activity {
             castUi.removeCallbacks(pollRunnable);
             pollRunnable = null;
         }
+    }
+
+    // 3.5.112：AVTransport GENA 事件订阅（1.5s 轮询保留兜底，事件只加速状态刷新）
+    private void attachCastEvents(DlnaSender.Device d, final int gen) {
+        stopCastEvents();
+        if (d == null || d.avEventUrl == null || d.avEventUrl.isEmpty()) return;
+        String lanIp = castSession != null && castSession.lanIp != null && !castSession.lanIp.isEmpty()
+                ? castSession.lanIp : DlnaSender.pickLanIp();
+        try {
+            castEvents = DlnaSender.subscribeEvents(lanIp, d, st -> castUi.post(() -> {
+                if (!casting || gen != castGen) return;
+                onTransportEvent(st);
+            }));
+        } catch (Throwable e) {
+            castEvents = null;
+            Log.w("SiteView", "cast GENA subscribe failed: " + e.getClass().getSimpleName());
+        }
+    }
+
+    private void stopCastEvents() {
+        DlnaSender.EventSubscription old = castEvents;
+        castEvents = null;
+        if (old != null) {
+            try {
+                old.stop();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private void onTransportEvent(DlnaSender.TransportStatus st) {
+        if (!casting || st == null || !st.ok) return;
+        String up = st.state == null ? "" : st.state.toUpperCase(Locale.US);
+        if (up.isEmpty()) return;
+        if (castSession != null) castProxy.touchSession(castSession.sessionId);
+        castPollFailures = 0;
+        Log.i("SiteView", "GENA event state=" + up + " pos=" + st.positionMs + " dur=" + st.durationMs);
+        if ("PLAYING".equals(up) || "PAUSED_PLAYBACK".equals(up) || "TRANSITIONING".equals(up)) {
+            castState = up;
+            if (!"TRANSITIONING".equals(up)) castSeenActive = true;
+        } else if ("STOPPED".equals(up) || "NO_MEDIA_PRESENT".equals(up)) {
+            long elapsed = System.currentTimeMillis() - castStartWall;
+            if (castSeenActive || elapsed > 12000) {
+                if (st.positionOk) castPosMs = Math.max(0, st.positionMs);
+                if (st.durationMs > 0) castDurMs = st.durationMs;
+                onCastTransportFailed("接收端已停止播放");
+                return;
+            }
+            castState = up;
+        } else {
+            castState = up;
+        }
+        if (st.positionOk) castPosMs = Math.max(0, st.positionMs);
+        if (st.durationMs > 0) castDurMs = st.durationMs;
+        updateCastPanel();
     }
 
     private void onCastPauseClicked() {
@@ -1656,6 +1729,7 @@ public class SiteView extends Activity {
 
     private void cleanupCastSession(boolean stopRemote, boolean stopServer) {
         cancelPolling();
+        stopCastEvents();
         final DlnaSender.Device dev = castDevice;
         final CastMediaProxy.SessionInfo sess = castSession;
         casting = false;
@@ -1807,6 +1881,7 @@ public class SiteView extends Activity {
         final CastMediaProxy.SessionInfo oldSess = castSession;
         final int gen = ++castGen;
         cancelPolling();
+        stopCastEvents();
         castSourceUrl = info.url;
         castPosMs = 0;
         castDurMs = Math.max(0, info.durationMs);
@@ -1852,6 +1927,7 @@ public class SiteView extends Activity {
                         castState = "PLAYING";
                         castStartWall = System.currentTimeMillis();
                         updateCastPanel();
+                        attachCastEvents(dev, gen);
                         startPolling(gen);
                     }));
                 });
