@@ -1,6 +1,6 @@
 # 影音投屏（Casting）调研与 MVP 规划 —— Debian-on-Android App
 
-> 状态：**调研 / 决策评审材料，未进入实现**。对应候选版本规划号 3.5.110，待用户确认后再立项。
+> 状态：**已进入实现**。3.5.110 已交付独立 DLNA 接收端「AgentOS 投屏」；3.5.111 已实现主 App（`com.agentos.vmprobe`）maccms 播放页 DLNA 投屏发送端（DMC）+ 手机局域网媒体代理 **MVP**，模拟器 E2E 通过，五号机真机回归待设备在线后补测（详见 §14 与 `tools/release-3.5.111.md`）。
 > 适用工程：`D:\work\virtual`（Android App，包名 `com.agentos.vmprobe`，arm64-v8a，Java 17，`minSdk 26 / targetSdk 28 / compileSdk 35`，依据 `app/build.gradle.kts:12-21`）。
 > 目标运行环境：Android 10–16；五号机 WebView 内核版本 83；内置 maccms 影视站跑在本机 HTTP 服务；播放页为 App 内 WebView + DPlayer + hls.js；局域网访问靠手机 IPv4。
 > 版权中性声明：本能力只做**中性的本机/局域网影音服务与转发通道**，不内置、不推荐、不默认接入任何盗版片源；片源合规责任由用户自行承担。
@@ -501,3 +501,12 @@ http://<手机局域网IPv4>:<代理端口>/c/<sessionId>/sub.vtt?tok=<令牌>
 - 清单权限：`app/src/main/AndroidManifest.xml`；明文/网络安全：`app/src/main/res/xml/network_security_config.xml`
 - 构建约束：`app/build.gradle.kts`
 - MiniDLNA/MeTube 既往评估：`README.md`（3.5.1 节）
+
+---
+
+## 14. 实现状态（3.5.111 发送端 + 媒体代理 MVP）
+
+- 3.5.110：独立接收端 APK「AgentOS 投屏」已发布（`castreceiver-v1.0.0`，辅助仓 `smalleryuan/debian-app-cast-receiver`）。
+- 3.5.111（本版）：主 App 新增 `DlnaSender.java`（纯 Java DMC：SSDP/device.xml/SCPD/SOAP AVTransport/RenderingControl，无 jUPnP/GSY/AndroidX）、`CastMediaProxy.java`（0.0.0.0:8170–8177 会话级 HLS/MP4 代理：SecureRandom 令牌、m3u8 全 URI 重写、EXT-X-KEY/MAP/字幕、SRT→VTT、Range/206、Cookie/Referer/UA 仅手机侧回源、禁止开放代理、超时回收）与 `SiteView.java` 投屏入口/捕获钩子/设备选择/控制面板/换集/失败回退/生命周期清理；`AndroidManifest.xml` 增加 `ACCESS_WIFI_STATE`、`CHANGE_WIFI_MULTICAST_STATE`。
+- 验证：clean 构建 3.5.111 / 402（191,933,507 B，SHA-256 `b0cdf83accc9e4ff3893735c67791fc6b42ceec37d1de17754af32aa5dfd7134`，arm64-v8a）；AVD `agentos35` 同源码测试壳 + PC 源站（Cookie/Referer/UA 门禁）+ PC 模拟 DMR + 真实 `AgentOS 投屏` 1.0.0 接收端跑通 SSDP 发现（2 台）→ HLS/MP4 投递 → 代理重写与 Range 206 → 起始进度 Seek → Pause/Seek/音量/静音/Stop → 换集 → 源站 500 失败回退 → 退出清理；证据 `artifacts/3.5.111/`、`artifacts/cast111-test/`。
+- 剩余项：五号机 `2020ba9a` 当前离线，真实 maccms 播放页投屏与本地播放回归待补；真实电视兼容性、GENA 事件订阅、页面侧 `dp/hlsInstances` 显式暴露与 FLV/MKV/DASH 支持留待后续。

@@ -13,8 +13,8 @@ android {
         // 刻意固定 28：Android 10+ 对 targetSdk>=29 的应用禁止执行私有目录文件（W^X），
         // 这正是本探针要验证的核心约束之一。
         targetSdk = 28
-        versionCode = 401
-        versionName = "3.5.109"
+        versionCode = 402
+        versionName = "3.5.111"
 
         ndk {
             abiFilters += "arm64-v8a"

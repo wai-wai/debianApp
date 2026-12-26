@@ -2,33 +2,54 @@ package com.agentos.vmprobe;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ListView;
 import android.widget.ProgressBar;
+import android.widget.SeekBar;
+import android.widget.SimpleAdapter;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.json.JSONTokener;
+
 import java.io.File;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * 3.4.29：App 内置的站点浏览器（含播放）。
@@ -82,6 +103,258 @@ public class SiteView extends Activity {
             + "sync();};"
             + "setTimeout(sync,300);sync();})();";
 
+    /* 3.5.111：投屏媒体捕获脚本（注入到顶层页面，并递归遍历同源 iframe）。
+       首选 MacPlayer.PlayUrl / player_aaaa / DPlayer / hls.js 实例；同时给 fetch/XHR/Hls.loadSource
+       挂钩子，blob:/MSE 时用最近一次网络 m3u8/mp4 兜底；进度取实际 <video> 的 currentTime/duration。 */
+    private static final String CAST_HOOK_JS = """
+            (function(){
+              function mediaExt(u){
+                if(!u) return false;
+                var s=String(u).split('#')[0].split('?')[0].toLowerCase();
+                var ex=['.m3u8','.mp4','.m4v','.flv','.mkv','.webm'];
+                for(var i=0;i<ex.length;i++){ if(s.length>=ex[i].length && s.lastIndexOf(ex[i])===s.length-ex[i].length) return true; }
+                return s.indexOf('/index.m3u8')>=0;
+              }
+              function isSupportedExt(u){
+                if(!u) return false;
+                var s=String(u).split('#')[0].split('?')[0].toLowerCase();
+                return (s.length>=5 && s.lastIndexOf('.m3u8')===s.length-5) ||
+                       (s.length>=4 && s.lastIndexOf('.mp4')===s.length-4) ||
+                       (s.length>=4 && s.lastIndexOf('.m4v')===s.length-4) ||
+                       s.indexOf('/index.m3u8')>=0;
+              }
+              function note(w,u){
+                try{
+                  if(!u || !mediaExt(u)) return;
+                  if(u.indexOf('http://')!==0 && u.indexOf('https://')!==0) return;
+                  var a=w.__agentosNetMedia=w.__agentosNetMedia||[];
+                  if(a.indexOf(u)<0){ a.push(u); if(a.length>30) a.shift(); }
+                }catch(e){}
+              }
+              function ensureHooks(w){
+                if(!w) return;
+                try{
+                  if(w.__agentosCastHooks) return;
+                  w.__agentosCastHooks=true;
+                  try{
+                    var of=w.fetch;
+                    if(typeof of==='function' && !of.__agentosWrapped){
+                      var nf=function(input){
+                        try{ note(w, typeof input==='string'?input:(input&&input.url)||''); }catch(e){}
+                        return of.apply(this,arguments);
+                      };
+                      nf.__agentosWrapped=true;
+                      try{ w.fetch=nf; }catch(e){}
+                    }
+                  }catch(e){}
+                  try{
+                    var XP=w.XMLHttpRequest && w.XMLHttpRequest.prototype;
+                    if(XP && typeof XP.open==='function' && !XP.__agentosOpenWrapped){
+                      var oo=XP.open;
+                      XP.open=function(m,u){ try{ note(w,u); }catch(e){} return oo.apply(this,arguments); };
+                      XP.__agentosOpenWrapped=true;
+                    }
+                  }catch(e){}
+                  try{
+                    var H=w.Hls;
+                    if(typeof H==='function' && !H.__agentosHlsWrapped){
+                      try{
+                        var HP=H.prototype;
+                        if(HP && typeof HP.loadSource==='function' && !HP.__agentosLoadWrapped){
+                          var ol=HP.loadSource;
+                          HP.loadSource=function(src){
+                            try{ if(src){ w.__agentosHlsUrl=String(src); note(w,String(src)); } }catch(e){}
+                            return ol.apply(this,arguments);
+                          };
+                          HP.__agentosLoadWrapped=true;
+                        }
+                      }catch(e){}
+                      var P=new Proxy(H,{
+                        construct:function(target,args){
+                          var inst=Reflect.construct(target,args,target);
+                          try{
+                            var arr=w.__agentosHls=w.__agentosHls||[];
+                            arr.push(inst); if(arr.length>8) arr.shift();
+                            if(inst && typeof inst.on==='function'){
+                              try{
+                                inst.on(H.Events && H.Events.MANIFEST_PARSED, function(){
+                                  try{ if(inst.url){ w.__agentosHlsUrl=String(inst.url); note(w,String(inst.url)); } }catch(e){}
+                                });
+                              }catch(e){}
+                            }
+                          }catch(e){}
+                          return inst;
+                        },
+                        get:function(target,prop){
+                          var v=target[prop];
+                          if(typeof v==='function') return v.bind(target);
+                          return v;
+                        }
+                      });
+                      try{ P.__agentosHlsWrapped=true; }catch(e){}
+                      try{ w.Hls=P; }catch(e){}
+                    }
+                  }catch(e){}
+                }catch(e){}
+              }
+              function walk(w,cb,depth){
+                if(!w || depth>6) return;
+                try{ cb(w); }catch(e){}
+                var n=0;
+                try{ n=w.frames?w.frames.length:0; }catch(e){ n=0; }
+                for(var i=0;i<n;i++){
+                  try{ walk(w.frames[i],cb,depth+1); }catch(e){}
+                }
+              }
+              function scanMedia(){
+                var out={url:'',source:'',title:'',pageUrl:'',currentMs:0,durationMs:0,paused:true,subtitleUrl:'',candidates:[]};
+                var cands=[]; var progressScore=-1;
+                function add(u,src,pri){
+                  try{
+                    u=String(u||'').trim();
+                    if(!u) return;
+                    if(u.indexOf('//')===0) u=location.protocol+u;
+                    if(u.indexOf('http://')!==0 && u.indexOf('https://')!==0 && u.indexOf('blob:')!==0) return;
+                    for(var i=0;i<cands.length;i++){ if(cands[i].url===u) return; }
+                    cands.push({url:u,source:src,pri:pri||1});
+                  }catch(e){}
+                }
+                function useVideo(v,srcName,pri,d,prefix){
+                  try{
+                    var src=v.currentSrc||v.src||'';
+                    if(src){
+                      if(src.indexOf('blob:')===0 || src.indexOf('data:')===0) add(src,'video.blob',1);
+                      else add(src,srcName,pri);
+                    }
+                    var du=Number(v.duration); if(!isFinite(du) || du<0) du=0;
+                    var ct=Number(v.currentTime)||0;
+                    var rs=Number(v.readyState)||0;
+                    var score=rs*10+(v.paused?0:6)+(du>0?4:0);
+                    if(score>=progressScore){
+                      progressScore=score;
+                      out.currentMs=Math.round(ct*1000);
+                      out.durationMs=Math.round(du*1000);
+                      out.paused=!!v.paused;
+                    }
+                    try{
+                      var tr=v.querySelectorAll?v.querySelectorAll('track'):[];
+                      for(var i=0;i<tr.length;i++){
+                        var ts=tr[i].src||tr[i].getAttribute('src')||'';
+                        if(ts){
+                          try{
+                            var abs=new URL(ts,(d&&d.baseURI)||location.href).href;
+                            if(abs.indexOf('blob:')!==0) out.subtitleUrl=abs;
+                          }catch(e){}
+                        }
+                      }
+                    }catch(e){}
+                  }catch(e){}
+                }
+                function visit(w,depth){
+                  if(!w || depth>6) return;
+                  var d=null; try{ d=w.document; }catch(e){ d=null; }
+                  try{
+                    var mp=w.MacPlayer;
+                    if(mp){
+                      if(mp.PlayUrl) add(mp.PlayUrl,'MacPlayer.PlayUrl',10);
+                      if(mp.Name) out.title=String(mp.Name);
+                    }
+                  }catch(e){}
+                  try{
+                    var pa=w.player_aaaa;
+                    if(pa){
+                      var u=pa.url?String(pa.url):'';
+                      try{
+                        if(String(pa.encrypt)==='1') u=unescape(u);
+                        else if(String(pa.encrypt)==='2' && typeof base64decode==='function') u=unescape(base64decode(u));
+                      }catch(e){}
+                      if(u) add(u,'player_aaaa.url',9);
+                      try{
+                        var vd=pa.vod_data||{};
+                        if(vd.vod_name) out.title=String(vd.vod_name);
+                      }catch(e){}
+                    }
+                  }catch(e){}
+                  try{
+                    var dp=w.__agentosDp||w.dp||w.dplayer;
+                    if(dp){
+                      if(dp.options && dp.options.video && dp.options.video.url) add(dp.options.video.url,'DPlayer.options.video.url',8);
+                      if(dp.video) useVideo(dp.video,'DPlayer.video',5,d,'dp');
+                    }
+                  }catch(e){}
+                  try{
+                    var hs=w.__agentosHls||w.hlsInstances||[];
+                    for(var hi=0;hi<hs.length;hi++){
+                      try{
+                        var h=hs[hi];
+                        if(h){
+                          if(h.url) add(h.url,'hlsInstances.url',7);
+                          if(h.__agentosUrl) add(h.__agentosUrl,'hlsInstances.loadSource',7);
+                        }
+                      }catch(e){}
+                    }
+                    if(w.__agentosHlsUrl) add(w.__agentosHlsUrl,'Hls.loadSource',6);
+                  }catch(e){}
+                  try{
+                    var nm=w.__agentosNetMedia||[];
+                    for(var ni=nm.length-1;ni>=0;ni--) add(nm[ni],'network',4);
+                  }catch(e){}
+                  if(d){
+                    try{
+                      var vs=d.querySelectorAll('video');
+                      for(var vi=0;vi<vs.length;vi++) useVideo(vs[vi],'video.currentSrc',5,d,'dom');
+                    }catch(e){}
+                    try{
+                      for(var fi=0;fi<w.frames.length;fi++) visit(w.frames[fi],depth+1);
+                    }catch(e){}
+                  }
+                }
+                visit(window,0);
+                var supported=[]; var other=[];
+                for(var i=0;i<cands.length;i++){
+                  var c=cands[i];
+                  if((c.url.indexOf('http://')===0 || c.url.indexOf('https://')===0) && isSupportedExt(c.url)) supported.push(c);
+                  else other.push(c);
+                }
+                supported.sort(function(a,b){return b.pri-a.pri;});
+                other.sort(function(a,b){return b.pri-a.pri;});
+                var all=supported.concat(other);
+                out.candidates=all.slice(0,16);
+                if(supported.length){ out.url=supported[0].url; out.source=supported[0].source; }
+                else if(all.length){ out.url=all[0].url; out.source=all[0].source; }
+                try{ out.pageUrl=location.href; }catch(e){}
+                if(!out.title){ try{ out.title=document.title||''; }catch(e){} }
+                return out;
+              }
+              window.__agentosScanMedia=scanMedia;
+              window.__agentosInstallCastHooks=function(){ try{ walk(window,ensureHooks,0); }catch(e){} };
+              try{
+                walk(window,ensureHooks,0);
+                if(!window.__agentosCastHookTimer){
+                  window.__agentosCastHookTimer=setInterval(function(){
+                    try{ walk(window,ensureHooks,0); }catch(e){}
+                  },400);
+                }
+                if(!window.__agentosCastMsgBound){
+                  window.__agentosCastMsgBound=true;
+                  window.addEventListener('message',function(e){
+                    try{
+                      var d=e && e.data;
+                      if(!d || d.source!=='mac-player') return;
+                      var payload=JSON.stringify({type:String(d.type||''),nid:String(d.nid||'')});
+                      if(window.agentosUi && window.agentosUi.onPlayerMessage) window.agentosUi.onPlayerMessage(payload);
+                    }catch(_e){}
+                  });
+                }
+              }catch(e){}
+              return 'ok';
+            })();
+            """;
+
+    private static final String CAPTURE_AND_HOOKS_JS = CAST_HOOK_JS
+            + "\n;(function(){try{return JSON.stringify(window.__agentosScanMedia?window.__agentosScanMedia():{});}"
+            + "catch(e){return JSON.stringify({error:String(e)});}})()";
+
     private WebView web;
     private FrameLayout root;
     private LinearLayout barWrap;
@@ -98,6 +371,50 @@ public class SiteView extends Activity {
     private final List<String> blockedHosts = new ArrayList<>();
     /** 3.4.72：本机自签证书的 DER-SHA256（site.crt / ca.crt 都收），用来放行 https 门户 */
     private java.util.Set<String> trustFp;
+
+    // ---------------- 3.5.111：DLNA 投屏发送端（DMC）+ 局域网媒体代理 ----------------
+    private final CastMediaProxy castProxy = new CastMediaProxy();
+    private final Handler castUi = new Handler(Looper.getMainLooper());
+    private final ExecutorService castExec = Executors.newCachedThreadPool(r -> {
+        Thread t = new Thread(r, "site-cast");
+        t.setDaemon(true);
+        return t;
+    });
+    private static final AtomicInteger CAST_SEQ = new AtomicInteger(1);
+
+    private TextView castBtn;
+    private LinearLayout castPanel;
+    private TextView castStatusTv;
+    private TextView castTimeTv;
+    private TextView castPauseBtn;
+    private TextView castMuteBtn;
+    private SeekBar castSeek;
+
+    private AlertDialog deviceDialog;
+    private TextView deviceStatusTv;
+    private SimpleAdapter deviceAdapter;
+    private final List<Map<String, String>> deviceRows = new ArrayList<>();
+    private final List<DlnaSender.Device> deviceList = new ArrayList<>();
+    private boolean deviceDialogSearching;
+    private int discoverySeq;
+
+    private volatile boolean casting;
+    private int castGen;
+    private DlnaSender.Device castDevice;
+    private CastMediaProxy.SessionInfo castSession;
+    private DlnaSender.MediaInfo pendingMedia;
+    private String castSourceUrl = "";
+    private String castPageUrl = "";
+    private long castPosMs;
+    private long castDurMs;
+    private long castStartWall;
+    private String castState = "";
+    private boolean castSeenActive;
+    private boolean castSeeking;
+    private boolean castMuted;
+    private int castPollFailures;
+    private Runnable pollRunnable;
+    private boolean castLeaving;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -144,6 +461,12 @@ public class SiteView extends Activity {
             return true;
         });
 
+        // 3.5.111：maccms 播放页投屏入口
+        castBtn = tool("投屏", 12);
+        castBtn.setTextColor(Color.parseColor("#7FD1FF"));
+        castBtn.setOnClickListener(v -> onCastButton());
+        bar.addView(castBtn);
+
         TextView reload = tool("⟳", 20);
         reload.setOnClickListener(v -> web.reload());
         bar.addView(reload);
@@ -180,6 +503,12 @@ public class SiteView extends Activity {
         root.addView(web, webLp);
 
         setupWeb();
+        buildCastPanel();
+        castProxy.setListener((sid, reason) -> castUi.post(() -> {
+            if (casting && castSession != null && sid.equals(castSession.sessionId)) {
+                onCastTransportFailed("拉流失败（" + (reason == null ? "代理异常" : reason) + "）");
+            }
+        }));
         setContentView(root);
         /* 3.5.104：go2rtc 走 HTTP Basic（realm=go2rtc）；加载前先把随机密码注册给 WebView，
            避免 Android 10 上首次挑战时回调时机不稳而弹系统登录框 */
@@ -247,9 +576,14 @@ public class SiteView extends Activity {
         s.setJavaScriptEnabled(true);
         try {
             web.addJavascriptInterface(new Object() {
-                @android.webkit.JavascriptInterface
+                @JavascriptInterface
                 public void setImmersive(final boolean on) {
                     runOnUiThread(() -> applyImmersive(on));
+                }
+
+                @JavascriptInterface
+                public void onPlayerMessage(final String json) {
+                    runOnUiThread(() -> handlePlayerMessage(json));
                 }
             }, "agentosUi");
         } catch (Throwable ignored) {
@@ -346,6 +680,10 @@ public class SiteView extends Activity {
                 pb.setVisibility(View.VISIBLE);
                 // 换页了就把全屏态收回来，免得工具栏一直藏着
                 applyImmersive(false);
+                // 3.5.111：主框架离开当前播放页（返回详情/跳转新页面）时停掉投屏并回收代理会话
+                if (casting && url != null && !url.equals(castPageUrl)) {
+                    stopCastForNavigation();
+                }
             }
 
             /* 打不开时把真实原因写在标题栏上，别再只显示网页错误页 */
@@ -385,6 +723,11 @@ public class SiteView extends Activity {
                    退出时恢复。状态由页面 body 上的 class 驱动，这里只做观察。 */
                 try {
                     v.evaluateJavascript(FS_HOOK_JS, null);
+                } catch (Throwable ignored) {
+                }
+                // 3.5.111：安装媒体捕获钩子（遍历同源 iframe + fetch/XHR/Hls 钩子 + 播放器消息桥）
+                try {
+                    v.evaluateJavascript(CAST_HOOK_JS, null);
                 } catch (Throwable ignored) {
                 }
             }
@@ -559,6 +902,7 @@ public class SiteView extends Activity {
     }
 
     private void goBackOrFinish() {
+        if (casting) stopCastForNavigation();
         if (web.canGoBack()) {
             web.goBack();
             /* 3.4.33：从播放页后退回详情页时，WebView 常把上一页直接交给 bfcache，
@@ -630,6 +974,23 @@ public class SiteView extends Activity {
 
     @Override
     protected void onDestroy() {
+        // 3.5.111：退出播放页/Activity 销毁时 Stop 远端、回收代理会话并关停监听端口
+        try {
+            castLeaving = true;
+            stopCastForNavigation();
+            castUi.removeCallbacksAndMessages(null);
+            if (deviceDialog != null) {
+                try {
+                    deviceDialog.dismiss();
+                } catch (Throwable ignored) {
+                }
+                deviceDialog = null;
+            }
+            castProxy.setListener(null);
+            castProxy.stop();
+            castExec.shutdownNow();
+        } catch (Throwable ignored) {
+        }
         try {
             if (web != null) {
                 root.removeView(web);
@@ -639,6 +1000,910 @@ public class SiteView extends Activity {
         } catch (Throwable ignored) {
         }
         super.onDestroy();
+    }
+
+    // ==================================================================
+    // 3.5.111：maccms 播放页投屏（DLNA DMC + 手机局域网媒体代理）
+    // ==================================================================
+
+    private void buildCastPanel() {
+        castPanel = new LinearLayout(this);
+        castPanel.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor("#EE151A20"));
+        bg.setCornerRadius(dp(12));
+        castPanel.setBackground(bg);
+        castPanel.setPadding(dp(10), dp(8), dp(10), dp(8));
+        castPanel.setVisibility(View.GONE);
+
+        castStatusTv = new TextView(this);
+        castStatusTv.setTextColor(Color.parseColor("#E6EAF0"));
+        castStatusTv.setTextSize(12);
+        castStatusTv.setSingleLine(true);
+        castStatusTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        castPanel.addView(castStatusTv);
+
+        LinearLayout timeRow = new LinearLayout(this);
+        timeRow.setOrientation(LinearLayout.HORIZONTAL);
+        timeRow.setGravity(Gravity.CENTER_VERTICAL);
+        castTimeTv = new TextView(this);
+        castTimeTv.setTextColor(Color.parseColor("#9FB0C0"));
+        castTimeTv.setTextSize(11);
+        castTimeTv.setPadding(0, 0, dp(6), 0);
+        castTimeTv.setText("00:00 / 00:00");
+        timeRow.addView(castTimeTv);
+        castSeek = new SeekBar(this);
+        castSeek.setMax(1000);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        timeRow.addView(castSeek, slp);
+        castSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                if (fromUser && castDurMs > 0) {
+                    castTimeTv.setText(fmtTime(castDurMs * progress / 1000) + " / " + fmtTime(castDurMs));
+                }
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar seekBar) {
+                castSeeking = true;
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar seekBar) {
+                castSeeking = false;
+                if (!casting || castDurMs <= 0) {
+                    updateCastPanel();
+                    return;
+                }
+                doCastSeek(castDurMs * seekBar.getProgress() / 1000);
+            }
+        });
+        castPanel.addView(timeRow);
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setGravity(Gravity.CENTER_VERTICAL);
+        castPauseBtn = smallBtn("暂停");
+        castPauseBtn.setOnClickListener(v -> onCastPauseClicked());
+        btnRow.addView(castPauseBtn);
+        TextView stopBtn = smallBtn("停止");
+        stopBtn.setOnClickListener(v -> onCastStopClicked());
+        btnRow.addView(stopBtn);
+        TextView volDown = smallBtn("音量−");
+        volDown.setOnClickListener(v -> adjustCastVolume(-5));
+        btnRow.addView(volDown);
+        castMuteBtn = smallBtn("静音");
+        castMuteBtn.setOnClickListener(v -> toggleCastMute());
+        btnRow.addView(castMuteBtn);
+        TextView volUp = smallBtn("音量+");
+        volUp.setOnClickListener(v -> adjustCastVolume(5));
+        btnRow.addView(volUp);
+        castPanel.addView(btnRow);
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+        lp.leftMargin = dp(8);
+        lp.rightMargin = dp(8);
+        lp.bottomMargin = dp(8);
+        root.addView(castPanel, lp);
+    }
+
+    private TextView smallBtn(String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(12);
+        t.setTextColor(Color.parseColor("#E6EAF0"));
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(dp(10), dp(6), dp(10), dp(6));
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(Color.parseColor("#26303A"));
+        g.setCornerRadius(dp(8));
+        t.setBackground(g);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.rightMargin = dp(6);
+        t.setLayoutParams(lp);
+        return t;
+    }
+
+    private void onCastButton() {
+        if (casting) {
+            if (castPanel != null) castPanel.setVisibility(View.VISIBLE);
+            return;
+        }
+        if (web == null) return;
+        captureAndPickDevice();
+    }
+
+    private void captureAndPickDevice() {
+        try {
+            web.evaluateJavascript(CAPTURE_AND_HOOKS_JS, raw -> {
+                try {
+                    JSONObject o = parseJsObject(raw);
+                    handleCaptured(o);
+                } catch (Throwable e) {
+                    Log.w("SiteView", "cast capture parse: " + e.getClass().getSimpleName());
+                    showCaptureFailure("读取当前播放信息失败，已保持本地播放。");
+                }
+            });
+        } catch (Throwable e) {
+            showCaptureFailure("当前页面不支持投屏捕获，已保持本地播放。");
+        }
+    }
+
+    private JSONObject parseJsObject(String raw) throws Exception {
+        if (raw == null) return new JSONObject();
+        String t = raw.trim();
+        if (t.isEmpty() || "null".equals(t)) return new JSONObject();
+        Object v = new JSONTokener(t).nextValue();
+        if (v instanceof String) {
+            String s = ((String) v).trim();
+            return s.isEmpty() ? new JSONObject() : new JSONObject(s);
+        }
+        if (v instanceof JSONObject) return (JSONObject) v;
+        return new JSONObject(String.valueOf(v));
+    }
+
+    private DlnaSender.MediaInfo mediaInfoFrom(JSONObject o) {
+        DlnaSender.MediaInfo info = new DlnaSender.MediaInfo();
+        info.url = o.optString("url", "");
+        info.source = o.optString("source", "");
+        info.title = o.optString("title", "");
+        info.pageUrl = o.optString("pageUrl", "");
+        info.currentMs = o.optLong("currentMs", 0);
+        info.durationMs = o.optLong("durationMs", 0);
+        info.paused = o.optBoolean("paused", true);
+        info.subtitleUrl = o.optString("subtitleUrl", "");
+        JSONArray arr = o.optJSONArray("candidates");
+        if (arr != null) {
+            for (int i = 0; i < arr.length(); i++) {
+                try {
+                    JSONObject c = arr.optJSONObject(i);
+                    if (c == null) continue;
+                    String u = c.optString("url", "");
+                    if (!u.isEmpty()) info.candidates.add(u);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return info;
+    }
+
+    private void handleCaptured(JSONObject o) {
+        String parseErr = o.optString("error", "");
+        if (!parseErr.isEmpty()) {
+            showCaptureFailure("读取当前播放信息失败，已保持本地播放。");
+            return;
+        }
+        DlnaSender.MediaInfo info = mediaInfoFrom(o);
+        String pickedUrl = "";
+        String pickedSrc = "";
+        String pickedKind = "";
+        // 1) 优先候选里第一个 http(s) 且格式受支持的地址（JS 已排序，这里再兜底校验一次）
+        for (String u : info.candidates) {
+            if (!isHttpMedia(u)) continue;
+            String k = CastMediaProxy.kindForUrl(u);
+            if (!k.isEmpty()) {
+                pickedUrl = u;
+                pickedKind = k;
+                pickedSrc = info.source;
+                break;
+            }
+        }
+        // 2) 再检查主 url
+        if (pickedUrl.isEmpty() && isHttpMedia(info.url)) {
+            String k = CastMediaProxy.kindForUrl(info.url);
+            if (!k.isEmpty()) {
+                pickedUrl = info.url;
+                pickedKind = k;
+                pickedSrc = info.source;
+            }
+        }
+        if (pickedUrl.isEmpty()) {
+            String rawUrl = info.url == null ? "" : info.url;
+            if (rawUrl.startsWith("blob:") || rawUrl.startsWith("data:")) {
+                showCaptureFailure("当前播放器使用 blob:/MSE 播放，未捕获到原始 m3u8/mp4 地址，暂不支持投屏。");
+            } else if (!rawUrl.isEmpty()) {
+                String low = rawUrl.toLowerCase(Locale.US);
+                String tag = low.contains(".flv") ? "FLV" : (low.contains(".mkv") ? "MKV"
+                        : (low.contains(".mpd") ? "DASH" : "当前"));
+                showCaptureFailure(tag + " 片源格式暂不支持投屏（当前仅支持 HLS m3u8 / MP4）。");
+            } else {
+                showCaptureFailure("未在当前页面检测到正在播放的视频，请先开始播放后再点「投屏」。");
+            }
+            return;
+        }
+        info.url = pickedUrl;
+        info.kind = pickedKind;
+        info.source = pickedSrc;
+        if (info.title == null || info.title.trim().isEmpty()) {
+            try {
+                info.title = String.valueOf(title.getText());
+            } catch (Throwable ignored) {
+                info.title = "AgentOS 投屏";
+            }
+        }
+        // 先试一次局域网地址，避免设备都搜完了才发现无法投屏
+        String lanIp = DlnaSender.pickLanIp();
+        if (lanIp == null || lanIp.isEmpty()) {
+            showCaptureFailure("未找到手机局域网地址，请先连接 Wi-Fi 后再试。");
+            return;
+        }
+        pendingMedia = info;
+        openDeviceDialog();
+    }
+
+    private boolean isHttpMedia(String u) {
+        if (u == null) return false;
+        String low = u.toLowerCase(Locale.US);
+        return low.startsWith("http://") || low.startsWith("https://");
+    }
+
+    private void showCaptureFailure(String msg) {
+        if (isFinishing() || castLeaving) return;
+        Log.i("SiteView", "cast capture rejected: " + msg);
+        new AlertDialog.Builder(this)
+                .setTitle("无法投屏")
+                .setMessage(msg + "\n\n本地播放不受影响，继续使用当前播放器。")
+                .setPositiveButton("继续本地播放", null)
+                .show();
+    }
+
+    private void showCastDialog(String titleText, String msg) {
+        if (isFinishing() || castLeaving) return;
+        new AlertDialog.Builder(this)
+                .setTitle(titleText)
+                .setMessage(msg)
+                .setPositiveButton("知道了", null)
+                .show();
+    }
+
+    // ---------------- 设备选择弹层 ----------------
+
+    private void openDeviceDialog() {
+        if (isFinishing()) return;
+        try {
+            if (deviceDialog != null && deviceDialog.isShowing()) deviceDialog.dismiss();
+        } catch (Throwable ignored) {
+        }
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(16);
+        box.setPadding(pad, dp(8), pad, 0);
+
+        deviceStatusTv = new TextView(this);
+        deviceStatusTv.setTextColor(Color.parseColor("#B8C2CC"));
+        deviceStatusTv.setTextSize(12);
+        deviceStatusTv.setPadding(0, 0, 0, dp(8));
+        box.addView(deviceStatusTv);
+
+        ListView list = new ListView(this);
+        deviceRows.clear();
+        deviceAdapter = new SimpleAdapter(this, deviceRows,
+                android.R.layout.simple_list_item_2,
+                new String[]{"name", "ip"},
+                new int[]{android.R.id.text1, android.R.id.text2});
+        list.setAdapter(deviceAdapter);
+        list.setOnItemClickListener((AdapterView<?> parent, View view, int position, long id) -> {
+            if (position < deviceList.size()) {
+                DlnaSender.Device d = deviceList.get(position);
+                try {
+                    if (deviceDialog != null) deviceDialog.dismiss();
+                } catch (Throwable ignored) {
+                }
+                startCasting(d);
+            } else {
+                refreshDiscovery();
+            }
+        });
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(300));
+        box.addView(list, llp);
+
+        deviceDialog = new AlertDialog.Builder(this)
+                .setTitle("选择投屏设备")
+                .setView(box)
+                .setNegativeButton("取消", null)
+                .setNeutralButton("刷新", null)
+                .create();
+        deviceDialog.setOnShowListener(dlg -> {
+            try {
+                android.widget.Button b = deviceDialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+                if (b != null) b.setOnClickListener(v -> refreshDiscovery());
+            } catch (Throwable ignored) {
+            }
+        });
+        deviceDialog.setOnDismissListener(dlg -> {
+            discoverySeq++;
+            deviceDialog = null;
+        });
+        deviceDialog.show();
+        refreshDiscovery();
+    }
+
+    private void refreshDiscovery() {
+        if (deviceDialog == null) return;
+        final int seq = ++discoverySeq;
+        deviceDialogSearching = true;
+        deviceList.clear();
+        if (deviceStatusTv != null) {
+            deviceStatusTv.setText("正在搜索局域网内的投屏设备（MediaRenderer）…");
+        }
+        updateDeviceRows();
+        DlnaSender.discover(this, (devices, error) -> castUi.post(() -> {
+            if (seq != discoverySeq || deviceDialog == null || !deviceDialog.isShowing()) return;
+            deviceDialogSearching = false;
+            deviceList.clear();
+            if (devices != null) deviceList.addAll(devices);
+            if (deviceList.isEmpty()) {
+                if (deviceStatusTv != null) {
+                    deviceStatusTv.setText(error == null || error.isEmpty()
+                            ? "未发现设备：请确认电视/盒子/接收端已开启，且与手机在同一局域网。"
+                            : error);
+                }
+            } else if (deviceStatusTv != null) {
+                deviceStatusTv.setText("发现 " + deviceList.size() + " 台设备，点击选择");
+            }
+            updateDeviceRows();
+        }));
+    }
+
+    private void updateDeviceRows() {
+        deviceRows.clear();
+        if (deviceList.isEmpty()) {
+            Map<String, String> row = new LinkedHashMap<>();
+            row.put("name", deviceDialogSearching ? "正在搜索…" : "未发现设备");
+            row.put("ip", deviceDialogSearching ? "媒体渲染端会在 1-3 秒内出现" : "点「刷新」重新搜索");
+            deviceRows.add(row);
+        } else {
+            for (DlnaSender.Device d : deviceList) {
+                Map<String, String> row = new LinkedHashMap<>();
+                row.put("name", d.displayName());
+                row.put("ip", d.ip + (d.hasRenderingControl()
+                        ? " · AVTransport / RenderingControl" : " · AVTransport"));
+                deviceRows.add(row);
+            }
+        }
+        if (deviceAdapter != null) deviceAdapter.notifyDataSetChanged();
+    }
+
+    // ---------------- 建立投屏会话 / 控制 ----------------
+
+    private void startCasting(DlnaSender.Device d) {
+        if (d == null || casting) return;
+        DlnaSender.MediaInfo info = pendingMedia;
+        pendingMedia = null;
+        if (info == null || info.url == null || info.url.isEmpty()) return;
+        String lanIp = DlnaSender.pickLanIp();
+        if (lanIp == null || lanIp.isEmpty()) {
+            showCastDialog("投屏失败", "未找到手机局域网地址，请先连接 Wi-Fi。\n本地播放不受影响。");
+            return;
+        }
+        try {
+            castProxy.start();
+        } catch (Throwable e) {
+            showCastDialog("投屏失败", "手机媒体代理端口（8170-8177）均不可用。\n本地播放不受影响。");
+            return;
+        }
+        CastMediaProxy.SessionInfo sess;
+        try {
+            String ua = web != null ? web.getSettings().getUserAgentString() : "";
+            String page = web != null ? web.getUrl() : "";
+            sess = castProxy.createSession(info, lanIp, ua, page);
+        } catch (Throwable e) {
+            castProxy.stop();
+            showCastDialog("投屏失败", "准备投屏会话失败：" + e.getMessage() + "\n本地播放不受影响。");
+            return;
+        }
+        final int gen = ++castGen;
+        casting = true;
+        castLeaving = false;
+        castDevice = d;
+        castSession = sess;
+        castSourceUrl = info.url;
+        castPageUrl = web != null && web.getUrl() != null ? web.getUrl() : "";
+        castPosMs = info.currentMs;
+        castDurMs = info.durationMs;
+        castState = "TRANSITIONING";
+        castSeenActive = false;
+        castPollFailures = 0;
+        castSeeking = false;
+        castMuted = false;
+        castStartWall = System.currentTimeMillis();
+        if (castBtn != null) castBtn.setText("投屏中");
+        if (castPanel != null) castPanel.setVisibility(View.VISIBLE);
+        updateCastPanel();
+        // 手机本地先暂停（保留播放器与进度），投屏失败/停止时再按远端进度恢复
+        pauseLocalMedia();
+        DlnaSender.cast(d, sess.url, info.title, sess.mime, info.currentMs, out -> castUi.post(() -> {
+            if (gen != castGen || !casting) return;
+            if (!out.ok) {
+                onCastStartFailed(out.error);
+                return;
+            }
+            castState = "PLAYING";
+            castStartWall = System.currentTimeMillis();
+            updateCastPanel();
+            if (!out.seekOk) toast("已投屏，但起始进度未能同步");
+            startPolling(gen);
+        }));
+    }
+
+    private void updateCastPanel() {
+        if (castPanel == null || castStatusTv == null) return;
+        if (!casting || castDevice == null) {
+            castPanel.setVisibility(View.GONE);
+            return;
+        }
+        String up = castState == null ? "" : castState.toUpperCase(Locale.US);
+        String label;
+        if ("PLAYING".equals(up)) label = "正在播放";
+        else if ("PAUSED_PLAYBACK".equals(up)) label = "已暂停";
+        else if ("TRANSITIONING".equals(up)) label = "缓冲中…";
+        else if ("STOPPED".equals(up)) label = "已停止";
+        else if ("NO_MEDIA_PRESENT".equals(up)) label = "无媒体";
+        else label = "已连接";
+        String status = "投屏到 " + castDevice.displayName() + "（" + castDevice.ip + "）· " + label;
+        if (castSession != null) status += " · 手机代理 :" + castProxy.port();
+        castStatusTv.setText(status);
+        if (castPauseBtn != null) {
+            castPauseBtn.setText("PAUSED_PLAYBACK".equals(up) ? "继续" : "暂停");
+        }
+        if (castMuteBtn != null) castMuteBtn.setText(castMuted ? "取消静音" : "静音");
+        if (castTimeTv != null) {
+            castTimeTv.setText(fmtTime(castPosMs) + " / " + fmtTime(Math.max(0, castDurMs)));
+        }
+        if (castSeek != null && !castSeeking) {
+            if (castDurMs > 0) {
+                castSeek.setEnabled(true);
+                int prog = (int) Math.max(0, Math.min(1000, castPosMs * 1000 / castDurMs));
+                castSeek.setProgress(prog);
+            } else {
+                castSeek.setEnabled(false);
+                castSeek.setProgress(0);
+            }
+        }
+    }
+
+    private void startPolling(final int gen) {
+        cancelPolling();
+        pollRunnable = new Runnable() {
+            @Override
+            public void run() {
+                if (!casting || gen != castGen) return;
+                final DlnaSender.Device d = castDevice;
+                final CastMediaProxy.SessionInfo sess = castSession;
+                if (d == null || sess == null) return;
+                castProxy.touchSession(sess.sessionId);
+                try {
+                    castExec.execute(() -> {
+                        DlnaSender.TransportStatus st = DlnaSender.status(d);
+                        castUi.post(() -> {
+                            if (!casting || gen != castGen) return;
+                            onPollResult(st, gen);
+                        });
+                    });
+                } catch (Throwable ignored) {
+                }
+                castUi.postDelayed(this, 1500);
+            }
+        };
+        castUi.postDelayed(pollRunnable, 1200);
+    }
+
+    private void onPollResult(DlnaSender.TransportStatus st, int gen) {
+        if (!casting || gen != castGen) return;
+        if (castSession != null) castProxy.touchSession(castSession.sessionId);
+        if (st == null || !st.ok) {
+            castPollFailures++;
+            if (castPollFailures >= 3) {
+                onCastTransportFailed("设备无响应（" + (st == null ? "超时" : st.error) + "）");
+            }
+            return;
+        }
+        castPollFailures = 0;
+        String up = st.state == null ? "" : st.state.toUpperCase(Locale.US);
+        if ("PLAYING".equals(up) || "PAUSED_PLAYBACK".equals(up) || "TRANSITIONING".equals(up)) {
+            castState = up;
+            if (!"TRANSITIONING".equals(up)) castSeenActive = true;
+        } else if ("STOPPED".equals(up) || "NO_MEDIA_PRESENT".equals(up)) {
+            long elapsed = System.currentTimeMillis() - castStartWall;
+            if (castSeenActive || elapsed > 12000) {
+                if (st.positionOk) castPosMs = st.positionMs;
+                onCastTransportFailed("接收端已停止播放");
+                return;
+            }
+            castState = up; // 起播瞬间的 STOPPED 不立刻降级，等下一轮
+        } else {
+            castState = up;
+        }
+        if (st.positionOk) {
+            castPosMs = Math.max(0, st.positionMs);
+            if (st.durationMs > 0) castDurMs = st.durationMs;
+        }
+        updateCastPanel();
+    }
+
+    private void cancelPolling() {
+        if (pollRunnable != null) {
+            castUi.removeCallbacks(pollRunnable);
+            pollRunnable = null;
+        }
+    }
+
+    private void onCastPauseClicked() {
+        if (!casting || castDevice == null) return;
+        final int gen = castGen;
+        final DlnaSender.Device d = castDevice;
+        final boolean doPause = !"PAUSED_PLAYBACK".equals(castState.toUpperCase(Locale.US));
+        try {
+            castExec.execute(() -> {
+                DlnaSender.Result r = doPause ? DlnaSender.pause(d) : DlnaSender.play(d);
+                castUi.post(() -> {
+                    if (!casting || gen != castGen) return;
+                    if (r.ok) {
+                        castState = doPause ? "PAUSED_PLAYBACK" : "PLAYING";
+                        castSeenActive = true;
+                        updateCastPanel();
+                    } else {
+                        toast((doPause ? "暂停失败：" : "继续失败：") + r.error);
+                    }
+                });
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void doCastSeek(long ms) {
+        if (!casting || castDevice == null) return;
+        final int gen = castGen;
+        final DlnaSender.Device d = castDevice;
+        if (ms < 0) ms = 0;
+        final long target = ms;
+        try {
+            castExec.execute(() -> {
+                DlnaSender.Result r = DlnaSender.seek(d, target);
+                castUi.post(() -> {
+                    if (!casting || gen != castGen) return;
+                    if (r.ok) {
+                        castPosMs = target;
+                        updateCastPanel();
+                    } else {
+                        toast("调整进度失败：" + r.error);
+                        updateCastPanel();
+                    }
+                });
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void adjustCastVolume(final int delta) {
+        if (!casting || castDevice == null) return;
+        final int gen = castGen;
+        final DlnaSender.Device d = castDevice;
+        try {
+            castExec.execute(() -> {
+                DlnaSender.Result gv = DlnaSender.getVolume(d);
+                if (!gv.ok) {
+                    castUi.post(() -> {
+                        if (casting && gen == castGen) toast("该设备不支持音量控制");
+                    });
+                    return;
+                }
+                int cur = 50;
+                try {
+                    cur = Integer.parseInt(DlnaSender.tag(gv.body, "CurrentVolume").trim());
+                } catch (Throwable ignored) {
+                }
+                int target = Math.max(0, Math.min(100, cur + delta));
+                DlnaSender.Result sv = DlnaSender.setVolume(d, target);
+                final int tv = target;
+                castUi.post(() -> {
+                    if (!casting || gen != castGen) return;
+                    if (sv.ok) toast("电视音量 " + tv);
+                    else toast("音量调节失败：" + sv.error);
+                });
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void toggleCastMute() {
+        if (!casting || castDevice == null) return;
+        final int gen = castGen;
+        final DlnaSender.Device d = castDevice;
+        final boolean target = !castMuted;
+        try {
+            castExec.execute(() -> {
+                DlnaSender.Result r = DlnaSender.setMute(d, target);
+                castUi.post(() -> {
+                    if (!casting || gen != castGen) return;
+                    if (r.ok) {
+                        castMuted = target;
+                        updateCastPanel();
+                        toast(castMuted ? "已静音" : "已取消静音");
+                    } else {
+                        toast("静音切换失败：" + r.error);
+                    }
+                });
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void onCastStopClicked() {
+        if (!casting) return;
+        long resumePos = castPosMs;
+        DlnaSender.Device d = castDevice;
+        cleanupCastSession(true, true);
+        resumeLocalAt(resumePos);
+        toast("已停止投屏，回到本地播放");
+    }
+
+    private void stopCastForNavigation() {
+        if (!casting && castSession == null) {
+            try {
+                castProxy.stop();
+            } catch (Throwable ignored) {
+            }
+            return;
+        }
+        cleanupCastSession(true, true);
+    }
+
+    private void cleanupCastSession(boolean stopRemote, boolean stopServer) {
+        cancelPolling();
+        final DlnaSender.Device dev = castDevice;
+        final CastMediaProxy.SessionInfo sess = castSession;
+        casting = false;
+        castGen++;
+        castDevice = null;
+        castSession = null;
+        castSourceUrl = "";
+        castPageUrl = "";
+        castState = "";
+        castSeenActive = false;
+        castPollFailures = 0;
+        castSeeking = false;
+        castMuted = false;
+        if (sess != null) {
+            try {
+                castProxy.stopSession(sess.sessionId);
+            } catch (Throwable ignored) {
+            }
+        }
+        if (stopServer) {
+            try {
+                castProxy.stop();
+            } catch (Throwable ignored) {
+            }
+        }
+        if (castPanel != null) castPanel.setVisibility(View.GONE);
+        if (castBtn != null) castBtn.setText("投屏");
+        if (stopRemote && dev != null) stopRemoteBestEffort(dev);
+    }
+
+    private void stopRemoteBestEffort(final DlnaSender.Device dev) {
+        Runnable r = () -> {
+            try {
+                DlnaSender.stop(dev);
+            } catch (Throwable ignored) {
+            }
+        };
+        if (castLeaving || castExec.isShutdown()) {
+            try {
+                Thread t = new Thread(r, "dlna-stop-exit");
+                t.setDaemon(true);
+                t.start();
+            } catch (Throwable ignored) {
+            }
+            return;
+        }
+        try {
+            castExec.execute(r);
+        } catch (Throwable e) {
+            try {
+                Thread t = new Thread(r, "dlna-stop-fallback");
+                t.setDaemon(true);
+                t.start();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private void onCastStartFailed(String err) {
+        if (!casting) return;
+        long resume = castPosMs;
+        String reason = err == null || err.trim().isEmpty() ? "接收端未响应" : err;
+        cleanupCastSession(true, true);
+        if (!castLeaving && !isFinishing()) {
+            resumeLocalAt(resume);
+            showCastDialog("投屏失败", "接收端投递失败：" + reason
+                    + "\n已保持本地播放（进度 " + fmtTime(resume) + "）。");
+        }
+    }
+
+    private void onCastTransportFailed(String reason) {
+        if (!casting) return;
+        long resume = Math.max(0, castPosMs);
+        String msg = reason == null || reason.trim().isEmpty() ? "投屏会话异常" : reason;
+        cleanupCastSession(true, true);
+        if (castLeaving || isFinishing()) return;
+        resumeLocalAt(resume);
+        showCastDialog("投屏中断", msg + "\n已自动切回本地播放，保留进度 " + fmtTime(resume) + "。");
+    }
+
+    // ---------------- 换集检测（原地换源不导航） ----------------
+
+    private void handlePlayerMessage(String json) {
+        if (!casting || castLeaving || json == null) return;
+        String type = "";
+        try {
+            JSONObject o = new JSONObject(json);
+            type = o.optString("type", "");
+        } catch (Throwable ignored) {
+        }
+        if ("play_ok".equals(type) || "switch_line_ok".equals(type)
+                || "switch_next".equals(type) || "play_fail".equals(type)) {
+            castUi.postDelayed(this::checkMediaChanged, 700);
+        }
+    }
+
+    private void checkMediaChanged() {
+        if (!casting || castLeaving || web == null) return;
+        final int gen = castGen;
+        try {
+            web.evaluateJavascript(CAPTURE_AND_HOOKS_JS, raw -> {
+                if (!casting || gen != castGen) return;
+                try {
+                    JSONObject o = parseJsObject(raw);
+                    DlnaSender.MediaInfo info = mediaInfoFrom(o);
+                    String picked = "";
+                    String kind = "";
+                    for (String u : info.candidates) {
+                        if (!isHttpMedia(u)) continue;
+                        String k = CastMediaProxy.kindForUrl(u);
+                        if (!k.isEmpty()) {
+                            picked = u;
+                            kind = k;
+                            break;
+                        }
+                    }
+                    if (picked.isEmpty() && isHttpMedia(info.url)) {
+                        String k = CastMediaProxy.kindForUrl(info.url);
+                        if (!k.isEmpty()) {
+                            picked = info.url;
+                            kind = k;
+                        }
+                    }
+                    if (picked.isEmpty()) {
+                        String rawNew = info.url == null ? "" : info.url;
+                        if (!rawNew.isEmpty() && !rawNew.startsWith("blob:")
+                                && !rawNew.equals(castSourceUrl)) {
+                            onCastTransportFailed("新片源格式暂不支持投屏");
+                        }
+                        return;
+                    }
+                    if (picked.equals(castSourceUrl)) return;
+                    if (info.title == null || info.title.trim().isEmpty()) {
+                        info.title = "AgentOS 投屏";
+                    }
+                    info.url = picked;
+                    info.kind = kind;
+                    switchCastTo(info);
+                } catch (Throwable ignored) {
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void switchCastTo(final DlnaSender.MediaInfo info) {
+        if (!casting || castDevice == null) return;
+        final DlnaSender.Device dev = castDevice;
+        final CastMediaProxy.SessionInfo oldSess = castSession;
+        final int gen = ++castGen;
+        cancelPolling();
+        castSourceUrl = info.url;
+        castPosMs = 0;
+        castDurMs = Math.max(0, info.durationMs);
+        castState = "TRANSITIONING";
+        castSeenActive = false;
+        castPollFailures = 0;
+        castStartWall = System.currentTimeMillis();
+        if (oldSess != null) {
+            try {
+                castProxy.stopSession(oldSess.sessionId);
+            } catch (Throwable ignored) {
+            }
+        }
+        CastMediaProxy.SessionInfo newSess;
+        try {
+            String lanIp = DlnaSender.pickLanIp();
+            if (castProxy.port() <= 0) castProxy.start();
+            newSess = castProxy.createSession(info, lanIp,
+                    web != null ? web.getSettings().getUserAgentString() : "",
+                    web != null ? web.getUrl() : "");
+        } catch (Throwable e) {
+            onCastTransportFailed("切换剧集失败：" + e.getMessage());
+            return;
+        }
+        castSession = newSess;
+        if (castPanel != null) castPanel.setVisibility(View.VISIBLE);
+        updateCastPanel();
+        pauseLocalMedia();
+        try {
+            castExec.execute(() -> {
+                try {
+                    DlnaSender.stop(dev);
+                } catch (Throwable ignored) {
+                }
+                castUi.post(() -> {
+                    if (gen != castGen || !casting) return;
+                    DlnaSender.cast(dev, newSess.url, info.title, newSess.mime, 0, out -> castUi.post(() -> {
+                        if (gen != castGen || !casting) return;
+                        if (!out.ok) {
+                            onCastStartFailed(out.error);
+                            return;
+                        }
+                        castState = "PLAYING";
+                        castStartWall = System.currentTimeMillis();
+                        updateCastPanel();
+                        startPolling(gen);
+                    }));
+                });
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // ---------------- 本地播放器 JS 控制 ----------------
+
+    private void pauseLocalMedia() {
+        if (web == null) return;
+        String js = "(function(){try{function walk(w,d){if(!w||d>6)return;try{var vs=w.document&&w.document.querySelectorAll('video');"
+                + "if(vs){for(var i=0;i<vs.length;i++){try{vs[i].pause();}catch(e){}}}}catch(e){}"
+                + "try{for(var j=0;j<w.frames.length;j++)walk(w.frames[j],d+1);}catch(e){}}walk(window,0);}catch(e){}})();";
+        try {
+            web.evaluateJavascript(js, null);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void resumeLocalAt(long posMs) {
+        if (web == null) return;
+        long pos = Math.max(0, posMs);
+        boolean doSeek = pos > 300;
+        double sec = pos / 1000.0;
+        String js = "(function(){try{var vids=[];function walk(w,d){if(!w||d>6)return;"
+                + "try{var dc=w.document;if(dc){var vs=dc.querySelectorAll('video');for(var i=0;i<vs.length;i++)vids.push(vs[i]);}}catch(e){}"
+                + "try{for(var j=0;j<w.frames.length;j++)walk(w.frames[j],d+1);}catch(e){}}walk(window,0);"
+                + "if(!vids.length)return 'novideo';var best=null;"
+                + "for(var k=0;k<vids.length;k++){var v=vids[k];if(!best||(v.readyState||0)>(best.readyState||0))best=v;}"
+                + (doSeek ? "try{if(isFinite(best.duration)&&(best.duration<=0||" + fmtSec(sec)
+                + "<best.duration-1))best.currentTime=" + fmtSec(sec) + ";}catch(e){}" : "")
+                + "try{var p=best.play();if(p&&p.catch)p.catch(function(){});}catch(e){}return 'ok';}catch(e){return 'err';}})()";
+        try {
+            web.evaluateJavascript(js, null);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static String fmtSec(double sec) {
+        return String.format(Locale.US, "%.3f", sec);
+    }
+
+    private static String fmtTime(long ms) {
+        if (ms < 0) ms = 0;
+        long sec = ms / 1000;
+        long h = sec / 3600;
+        long m = (sec % 3600) / 60;
+        long s = sec % 60;
+        if (h > 0) return String.format(Locale.US, "%d:%02d:%02d", h, m, s);
+        return String.format(Locale.US, "%02d:%02d", m, s);
     }
 
     /** 3.4.46：网页全屏时把 App 工具栏收起、WebView 顶到状态栏下沿之外，系统栏也藏掉；
