@@ -6,10 +6,12 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- 3.5.111：DLNA 投屏 SSDP 组播发现（WifiManager.MulticastLock，普通权限，无需运行时弹窗） -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <!-- 3.5.92：扫描手机存储 Download 目录里的 .sql / .sql.gz 供用户点选导入 -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- 开机后补自启：没有这条，BOOT_COMPLETED 根本不会送到 BootReceiver -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
@@ -44,6 +46,11 @@
 
         <service
             android:name=".KeepAliveService"
+            android:exported="false" />
+
+        <!-- 3.5.114：DLNA 投屏会话前台服务（通知 + 后台/息屏存活） -->
+        <service
+            android:name=".CastService"
             android:exported="false" />
 
         <!-- 3.4.80：应用内更新，把下载好的 APK 以 content:// 只读交给系统安装器 -->

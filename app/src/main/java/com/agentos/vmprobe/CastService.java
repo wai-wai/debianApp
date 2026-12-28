@@ -1,0 +1,1336 @@
+package com.agentos.vmprobe;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.util.Log;
+import android.net.wifi.WifiManager;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * 3.5.114：投屏会话前台服务。
+ *
+ * <p>把 DLNA 投屏的媒体代理、GENA/轮询、失败检测和远端 Stop 从 {@link SiteView}
+ * 的 Activity 生命周期解耦出来。投屏期间即使按 Home、切后台或息屏，本服务仍保持
+ * 前台通知并继续代理拉流；Activity 只负责 UI 镜像与本地播放器控制。
+ */
+public class CastService extends Service {
+
+    private static final String TAG = "CastService";
+    static final String ACTION_START = "com.agentos.vmprobe.action.CAST_START";
+    static final String ACTION_STOP = "com.agentos.vmprobe.action.CAST_STOP";
+
+    private static final String CHANNEL_ID = "agentos-cast";
+    private static final int NOTIFY_ID = 1002;
+    private static final String CAST_PREF = "cast_prefs";
+
+    private static final String EXTRA_URL = "url";
+    private static final String EXTRA_KIND = "kind";
+    private static final String EXTRA_TITLE = "title";
+    private static final String EXTRA_PAGE_URL = "page_url";
+    private static final String EXTRA_UA = "ua";
+    private static final String EXTRA_POS = "pos";
+    private static final String EXTRA_DUR = "dur";
+    private static final String EXTRA_DEV_NAME = "dev_name";
+    private static final String EXTRA_DEV_IP = "dev_ip";
+    private static final String EXTRA_DEV_LOCATION = "dev_location";
+    private static final String EXTRA_DEV_UDN = "dev_udn";
+    private static final String EXTRA_DEV_AV_CTRL = "dev_av_ctrl";
+    private static final String EXTRA_DEV_AV_TYPE = "dev_av_type";
+    private static final String EXTRA_DEV_AV_EVENT = "dev_av_event";
+    private static final String EXTRA_DEV_RC_CTRL = "dev_rc_ctrl";
+    private static final String EXTRA_DEV_RC_TYPE = "dev_rc_type";
+    private static final String EXTRA_DEV_RC_EVENT = "dev_rc_event";
+
+    private static final Object LISTENER_LOCK = new Object();
+    private static final List<Listener> listeners = new CopyOnWriteArrayList<>();
+    private static volatile CastService instance;
+    private static volatile EndInfo pendingEnd;
+    private static volatile String lastDiag = "";
+
+    public interface Listener {
+        void onCastState(Snapshot snapshot);
+        void onCastEnded(EndInfo end);
+        void onCastNotice(String message);
+    }
+
+    public static final class Snapshot {
+        public boolean active;
+        public String deviceName = "";
+        public String deviceIp = "";
+        public int proxyPort;
+        public String state = "";
+        public String eventsHint = "";
+        public String title = "";
+        public String sourceUrl = "";
+        public String pageUrl = "";
+        public String sessionId = "";
+        public String lastError = "";
+        public long posMs;
+        public long durMs;
+        public long updatedAt;
+        public boolean muted;
+    }
+
+    public static final class EndInfo {
+        public final String kind;
+        public final String reason;
+        public final long posMs;
+        public final String deviceName;
+        public final String deviceIp;
+        public final long at;
+
+        EndInfo(String kind, String reason, long posMs, String deviceName, String deviceIp) {
+            this.kind = kind == null ? "" : kind;
+            this.reason = reason == null ? "" : reason;
+            this.posMs = Math.max(0, posMs);
+            this.deviceName = deviceName == null ? "" : deviceName;
+            this.deviceIp = deviceIp == null ? "" : deviceIp;
+            this.at = System.currentTimeMillis();
+        }
+    }
+
+    // ---- service-owned session state (main thread) ----
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final CastMediaProxy proxy = new CastMediaProxy();
+    private final ExecutorService exec = Executors.newCachedThreadPool(r -> {
+        Thread t = new Thread(r, "cast-service");
+        t.setDaemon(true);
+        return t;
+    });
+
+    private volatile boolean active;
+    private boolean stopping;
+    private int gen;
+    private DlnaSender.Device device;
+    private CastMediaProxy.SessionInfo session;
+    private DlnaSender.MediaInfo currentInfo;
+    private String sourceUrl = "";
+    private String pageUrl = "";
+    private String title = "";
+    private String userAgent = "";
+    private long posMs;
+    private long durMs;
+    private long startWall;
+    private String state = "";
+    private boolean seenActive;
+    private boolean muted;
+    private int pollFailures;
+    private Runnable pollRunnable;
+    private DlnaSender.EventSubscription events;
+    private String eventsHint = "";
+    private boolean fallbackNoticeShown;
+    private long eventsLastAt;
+    private String lastError = "";
+    private long lastNotifAt;
+    private String lastNotifTitle = "";
+    private String lastNotifText = "";
+
+    // retained for diagnostics after session ends
+    private String lastDeviceName = "";
+    private String lastDeviceIp = "";
+    private int lastProxyPort;
+    private String lastState = "";
+    private String lastEventsHint = "";
+    private String lastTitle = "";
+    private String lastSessionId = "";
+    private String lastEndReason = "";
+
+    private PowerManager.WakeLock wakeLock;
+    private WifiManager.WifiLock wifiLock;
+
+    // ------------------------------------------------------------------
+    // Static API used by SiteView
+    // ------------------------------------------------------------------
+
+    static boolean startCast(Context ctx, DlnaSender.MediaInfo info, DlnaSender.Device dev,
+                             String ua, String page, String pageTitle) {
+        if (ctx == null || info == null || dev == null || info.url == null || info.url.isEmpty()) {
+            return false;
+        }
+        Intent i = new Intent(ctx, CastService.class).setAction(ACTION_START);
+        i.putExtra(EXTRA_URL, info.url);
+        i.putExtra(EXTRA_KIND, info.kind == null ? "" : info.kind);
+        String t = info.title;
+        if (t == null || t.trim().isEmpty()) t = pageTitle == null ? "" : pageTitle;
+        i.putExtra(EXTRA_TITLE, t);
+        String pg = page != null && !page.isEmpty() ? page : (info.pageUrl == null ? "" : info.pageUrl);
+        i.putExtra(EXTRA_PAGE_URL, pg);
+        i.putExtra(EXTRA_UA, ua == null ? "" : ua);
+        i.putExtra(EXTRA_POS, info.currentMs);
+        i.putExtra(EXTRA_DUR, info.durationMs);
+        i.putExtra(EXTRA_DEV_NAME, dev.friendlyName == null ? "" : dev.friendlyName);
+        i.putExtra(EXTRA_DEV_IP, dev.ip == null ? "" : dev.ip);
+        i.putExtra(EXTRA_DEV_LOCATION, dev.location == null ? "" : dev.location);
+        i.putExtra(EXTRA_DEV_UDN, dev.udn == null ? "" : dev.udn);
+        i.putExtra(EXTRA_DEV_AV_CTRL, dev.avControlUrl == null ? "" : dev.avControlUrl);
+        i.putExtra(EXTRA_DEV_AV_TYPE, dev.avServiceType == null ? "" : dev.avServiceType);
+        i.putExtra(EXTRA_DEV_AV_EVENT, dev.avEventUrl == null ? "" : dev.avEventUrl);
+        i.putExtra(EXTRA_DEV_RC_CTRL, dev.rcControlUrl == null ? "" : dev.rcControlUrl);
+        i.putExtra(EXTRA_DEV_RC_TYPE, dev.rcServiceType == null ? "" : dev.rcServiceType);
+        i.putExtra(EXTRA_DEV_RC_EVENT, dev.rcEventUrl == null ? "" : dev.rcEventUrl);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i);
+            else ctx.startService(i);
+            return true;
+        } catch (Throwable e) {
+            Log.w(TAG, "startCast failed: " + e.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    static void addListener(Listener l) {
+        if (l != null && !listeners.contains(l)) listeners.add(l);
+    }
+
+    static void removeListener(Listener l) {
+        if (l != null) listeners.remove(l);
+    }
+
+    static CastService peek() {
+        return instance;
+    }
+
+    static boolean isCasting() {
+        CastService s = instance;
+        return s != null && s.active;
+    }
+
+    static Snapshot currentSnapshot() {
+        CastService s = instance;
+        if (s == null) return null;
+        return s.snapshotInternal();
+    }
+
+    static EndInfo consumePendingEnd() {
+        synchronized (LISTENER_LOCK) {
+            EndInfo e = pendingEnd;
+            pendingEnd = null;
+            return e;
+        }
+    }
+
+    static String diagnosticText() {
+        CastService s = instance;
+        if (s != null) {
+            String d = s.buildDiagInternal();
+            if (d != null && !d.isEmpty()) return d;
+        }
+        String d = lastDiag;
+        return d == null || d.isEmpty() ? "当前没有投屏会话。" : d;
+    }
+
+    private static void clearPendingEnd() {
+        synchronized (LISTENER_LOCK) {
+            pendingEnd = null;
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Lifecycle
+    // ------------------------------------------------------------------
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        instance = this;
+        ensureChannel();
+        proxy.setListener((sid, reason) -> main.post(() -> {
+            if (active && session != null && sid != null && sid.equals(session.sessionId)) {
+                fail("拉流失败（" + (reason == null ? "代理异常" : reason) + "）");
+            }
+        }));
+        Log.i(TAG, "service create");
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent == null || intent.getAction() == null) {
+            if (!active) stopForegroundAndSelf();
+            return START_NOT_STICKY;
+        }
+        String action = intent.getAction();
+        if (ACTION_STOP.equals(action)) {
+            Log.i(TAG, "notification stop requested");
+            if (active) endSession("notification", "已在通知栏停止投屏");
+            else stopForegroundAndSelf();
+            return START_NOT_STICKY;
+        }
+        if (ACTION_START.equals(action)) {
+            handleStart(intent, startId);
+        }
+        return START_NOT_STICKY;
+    }
+
+    private void handleStart(Intent intent, int startId) {
+        // Promote to foreground before any validation/diagnostics so Android O+
+        // never sees a startForegroundService() that skipped startForeground().
+        try {
+            startForeground(NOTIFY_ID, buildNotification());
+        } catch (Throwable e) {
+            Log.w(TAG, "early startForeground failed: " + e.getClass().getSimpleName());
+        }
+        DlnaSender.Device dev = deviceFromIntent(intent);
+        String url = safe(intent.getStringExtra(EXTRA_URL));
+        String kind = safe(intent.getStringExtra(EXTRA_KIND));
+        String t = safe(intent.getStringExtra(EXTRA_TITLE));
+        String pg = safe(intent.getStringExtra(EXTRA_PAGE_URL));
+        String ua = safe(intent.getStringExtra(EXTRA_UA));
+        long startPos = Math.max(0, intent.getLongExtra(EXTRA_POS, 0));
+        long startDur = Math.max(0, intent.getLongExtra(EXTRA_DUR, 0));
+        if (url.isEmpty() || dev == null) {
+            failStart("投屏参数不完整");
+            return;
+        }
+        if (active) {
+            // A fresh start while an old session is still alive: tear the old
+            // one down locally without triggering the UI end notice.
+            final DlnaSender.Device oldDev = device;
+            cancelPolling();
+            stopEvents();
+            gen++;
+            if (session != null) {
+                try { proxy.stopSession(session.sessionId); } catch (Throwable ignored) {}
+            }
+            try { proxy.stop(); } catch (Throwable ignored) {}
+            active = false;
+            if (oldDev != null) {
+                try { exec.execute(() -> { try { DlnaSender.stop(oldDev); } catch (Throwable ignored) {} }); }
+                catch (Throwable ignored) {}
+            }
+        }
+        // Set enough state to render the correct notification before any network I/O.
+        device = dev;
+        currentInfo = new DlnaSender.MediaInfo();
+        currentInfo.url = url;
+        currentInfo.kind = kind;
+        currentInfo.title = t;
+        currentInfo.pageUrl = pg;
+        currentInfo.currentMs = startPos;
+        currentInfo.durationMs = startDur;
+        sourceUrl = url;
+        pageUrl = pg;
+        title = t;
+        userAgent = ua;
+        posMs = startPos;
+        durMs = startDur;
+        state = "TRANSITIONING";
+        muted = false;
+        eventsHint = "";
+        lastError = "";
+        stopping = false;
+        active = true;
+        try {
+            startForeground(NOTIFY_ID, buildNotification());
+        } catch (Throwable e) {
+            Log.w(TAG, "startForeground failed: " + e.getClass().getSimpleName());
+        }
+        acquireLocks();
+        beginSession(dev, currentInfo, ua, pg);
+    }
+
+    private void beginSession(DlnaSender.Device dev, DlnaSender.MediaInfo info,
+                              String ua, String pg) {
+        String lanIp = DlnaSender.pickLanIp();
+        if (lanIp == null || lanIp.isEmpty()) {
+            failStart("未找到手机局域网地址，请先连接 Wi-Fi。");
+            return;
+        }
+        try {
+            proxy.start();
+        } catch (Throwable e) {
+            failStart("手机媒体代理端口（8170-8177）均不可用。");
+            return;
+        }
+        CastMediaProxy.SessionInfo sess;
+        try {
+            sess = proxy.createSession(info, lanIp, ua, pg);
+        } catch (Throwable e) {
+            try { proxy.stop(); } catch (Throwable ignored) {}
+            failStart("准备投屏会话失败：" + safe(e.getMessage()));
+            return;
+        }
+        clearPendingEnd();
+        final int g = ++gen;
+        session = sess;
+        startWall = System.currentTimeMillis();
+        seenActive = false;
+        pollFailures = 0;
+        fallbackNoticeShown = false;
+        eventsLastAt = 0;
+        lastError = "";
+        lastEndReason = "";
+        state = "TRANSITIONING";
+        Log.i(TAG, "session start gen=" + g + " device=" + dev.displayName() + " proxyPort=" + proxy.port());
+        notifyState();
+        updateNotification(true);
+
+        final DlnaSender.Device d = dev;
+        final CastMediaProxy.SessionInfo ss = sess;
+        final String castTitle = title;
+        final long castStart = info.currentMs;
+        try {
+            exec.execute(() -> DlnaSender.cast(d, ss.url, castTitle, ss.mime, castStart, out -> main.post(() -> {
+                if (g != gen || !active) return;
+                if (!out.ok) {
+                    fail("接收端投递失败：" + (out.error == null ? "接收端未响应" : out.error));
+                    return;
+                }
+                state = "PLAYING";
+                startWall = System.currentTimeMillis();
+                seenActive = true;
+                lastError = "";
+                saveLastDevice(d);
+                updateNotification(true);
+                notifyState();
+                if (!out.seekOk) notifyNotice("已投屏，但起始进度未能同步");
+                attachEvents(g);
+                startPolling(g);
+            })));
+        } catch (Throwable e) {
+            fail("投递任务启动失败：" + safe(e.getMessage()));
+        }
+    }
+
+    private DlnaSender.Device deviceFromIntent(Intent intent) {
+        DlnaSender.Device d = new DlnaSender.Device();
+        d.friendlyName = safe(intent.getStringExtra(EXTRA_DEV_NAME));
+        d.ip = safe(intent.getStringExtra(EXTRA_DEV_IP));
+        d.location = safe(intent.getStringExtra(EXTRA_DEV_LOCATION));
+        d.udn = safe(intent.getStringExtra(EXTRA_DEV_UDN));
+        d.avControlUrl = safe(intent.getStringExtra(EXTRA_DEV_AV_CTRL));
+        d.avServiceType = safe(intent.getStringExtra(EXTRA_DEV_AV_TYPE));
+        d.avEventUrl = safe(intent.getStringExtra(EXTRA_DEV_AV_EVENT));
+        d.rcControlUrl = safe(intent.getStringExtra(EXTRA_DEV_RC_CTRL));
+        d.rcServiceType = safe(intent.getStringExtra(EXTRA_DEV_RC_TYPE));
+        d.rcEventUrl = safe(intent.getStringExtra(EXTRA_DEV_RC_EVENT));
+        return (d.ip.isEmpty() && d.friendlyName.isEmpty() && d.avControlUrl.isEmpty()) ? null : d;
+    }
+
+    @Override
+    public void onDestroy() {
+        Log.i(TAG, "service destroy active=" + active);
+        cancelPolling();
+        stopEvents();
+        try { proxy.stop(); } catch (Throwable ignored) {}
+        releaseLocks();
+        exec.shutdownNow();
+        if (instance == this) instance = null;
+        super.onDestroy();
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    // ------------------------------------------------------------------
+    // Session state / failure
+    // ------------------------------------------------------------------
+
+    private void failStart(String reason) {
+        String r = safe(reason);
+        lastError = r;
+        lastEndReason = "投屏失败：" + r;
+        lastDeviceName = device != null ? device.displayName() : lastDeviceName;
+        lastDeviceIp = device != null ? device.ip : lastDeviceIp;
+        lastProxyPort = proxy.port();
+        lastState = "";
+        lastEventsHint = "";
+        lastTitle = title;
+        lastSessionId = "";
+        updateDiag();
+        EndInfo end = new EndInfo("start_failed", r, posMs, lastDeviceName, lastDeviceIp);
+        deliverEnd(end);
+        active = false;
+        stopForegroundAndSelf();
+        finishTeardownIfInactive();
+    }
+
+    private void fail(String reason) {
+        String r = safe(reason);
+        lastError = r;
+        Log.w(TAG, "cast session failed: " + r);
+        endSession("interrupted", r);
+    }
+
+    /** Called by UI for an unrecoverable capture/switch error. */
+    void failFromUi(String reason) {
+        fail(reason);
+    }
+
+    private void endSession(String kind, String reason) {
+        if (!active && session == null && device == null) {
+            if (!"navigation".equals(kind)) {
+                // Still make sure the foreground notification goes away.
+            }
+            stopForegroundAndSelf();
+            return;
+        }
+        final int g = ++gen;
+        cancelPolling();
+        stopEvents();
+        final DlnaSender.Device dev = device;
+        final CastMediaProxy.SessionInfo sess = session;
+        final long lastPos = Math.max(0, posMs);
+        final String devName = dev != null ? dev.displayName() : lastDeviceName;
+        final String devIp = dev != null ? dev.ip : lastDeviceIp;
+        final String r = safe(reason);
+
+        lastDeviceName = devName;
+        lastDeviceIp = devIp;
+        lastProxyPort = proxy.port();
+        lastState = state;
+        lastEventsHint = eventsHint;
+        lastTitle = title;
+        lastSessionId = sess != null ? sess.sessionId : "";
+        lastEndReason = r;
+        if (("interrupted".equals(kind) || "start_failed".equals(kind))
+                && !r.isEmpty() && (lastError == null || lastError.isEmpty())) {
+            lastError = r;
+        }
+        updateDiag();
+
+        active = false;
+        stopping = true;
+        device = null;
+        session = null;
+        state = "";
+        eventsHint = "";
+        if (sess != null) {
+            try { proxy.stopSession(sess.sessionId); } catch (Throwable ignored) {}
+        }
+        try { proxy.stop(); } catch (Throwable ignored) {}
+        Log.i(TAG, "session end kind=" + kind + " gen=" + g + " pos=" + lastPos + " reason=" + r);
+
+        stopForeground(true);
+        EndInfo end = new EndInfo(kind, r, lastPos, devName, devIp);
+        deliverEnd(end);
+
+        // Stop the remote renderer asynchronously, then stop ourselves. The proxy
+        // is already closed synchronously so the port is released immediately.
+        Runnable stopRemote = () -> {
+            if (dev != null) {
+                try { DlnaSender.stop(dev); } catch (Throwable ignored) {}
+            }
+            main.post(this::finishTeardownIfInactive);
+        };
+        try {
+            exec.execute(stopRemote);
+        } catch (Throwable e) {
+            try {
+                Thread t = new Thread(stopRemote, "cast-stop-remote");
+                t.setDaemon(true);
+                t.start();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private void finishTeardownIfInactive() {
+        if (active) return;
+        stopping = false;
+        releaseLocks();
+        try { stopSelf(); } catch (Throwable ignored) {}
+    }
+
+    private void stopForegroundAndSelf() {
+        stopForeground(true);
+        stopSelf();
+        releaseLocks();
+    }
+
+    private void deliverEnd(EndInfo end) {
+        if (listeners.isEmpty()) {
+            synchronized (LISTENER_LOCK) {
+                pendingEnd = end;
+            }
+            return;
+        }
+        for (Listener l : new ArrayList<>(listeners)) {
+            try { l.onCastEnded(end); } catch (Throwable ignored) {}
+        }
+    }
+
+    private void notifyState() {
+        CastService.Snapshot s = snapshotInternal();
+        if (s != null && !s.active) s = null;
+        for (Listener l : new ArrayList<>(listeners)) {
+            try { l.onCastState(s); } catch (Throwable ignored) {}
+        }
+    }
+
+    private void notifyNotice(String msg) {
+        if (msg == null || msg.isEmpty()) return;
+        for (Listener l : new ArrayList<>(listeners)) {
+            try { l.onCastNotice(msg); } catch (Throwable ignored) {}
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Controls (main thread entry points)
+    // ------------------------------------------------------------------
+
+    void togglePause() {
+        if (!active || device == null) return;
+        final int g = gen;
+        final DlnaSender.Device d = device;
+        final boolean doPause = !"PAUSED_PLAYBACK".equals(upper(state));
+        try {
+            exec.execute(() -> {
+                DlnaSender.Result r = doPause ? DlnaSender.pause(d) : DlnaSender.play(d);
+                main.post(() -> {
+                    if (!active || g != gen) return;
+                    if (r.ok) {
+                        state = doPause ? "PAUSED_PLAYBACK" : "PLAYING";
+                        seenActive = true;
+                        lastError = "";
+                        notifyState();
+                        updateNotification(true);
+                    } else {
+                        String msg = (doPause ? "暂停失败：" : "继续失败：") + safe(r.error);
+                        lastError = msg;
+                        notifyNotice(msg);
+                        notifyState();
+                    }
+                });
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    void seekTo(long ms) {
+        if (!active || device == null) return;
+        final int g = gen;
+        final DlnaSender.Device d = device;
+        long target = Math.max(0, ms);
+        if (durMs > 0) target = Math.min(target, durMs);
+        final long t = target;
+        try {
+            exec.execute(() -> {
+                DlnaSender.Result r = DlnaSender.seek(d, t);
+                main.post(() -> {
+                    if (!active || g != gen) return;
+                    if (r.ok) {
+                        posMs = t;
+                        lastError = "";
+                        notifyState();
+                        updateNotification(true);
+                    } else {
+                        String msg = "调整进度失败：" + safe(r.error);
+                        lastError = msg;
+                        notifyNotice(msg);
+                        notifyState();
+                    }
+                });
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    void adjustVolume(final int delta) {
+        if (!active || device == null) return;
+        final int g = gen;
+        final DlnaSender.Device d = device;
+        try {
+            exec.execute(() -> {
+                DlnaSender.Result gv = DlnaSender.getVolume(d);
+                if (!gv.ok) {
+                    main.post(() -> {
+                        if (!active || g != gen) return;
+                        lastError = "该设备不支持音量控制";
+                        notifyNotice("该设备不支持音量控制");
+                    });
+                    return;
+                }
+                int cur = 50;
+                try {
+                    cur = Integer.parseInt(DlnaSender.tag(gv.body, "CurrentVolume").trim());
+                } catch (Throwable ignored) {
+                }
+                int target = Math.max(0, Math.min(100, cur + delta));
+                DlnaSender.Result sv = DlnaSender.setVolume(d, target);
+                final int tv = target;
+                main.post(() -> {
+                    if (!active || g != gen) return;
+                    if (sv.ok) {
+                        lastError = "";
+                        notifyNotice("电视音量 " + tv);
+                    } else {
+                        lastError = "音量调节失败：" + safe(sv.error);
+                        notifyNotice("音量调节失败：" + safe(sv.error));
+                    }
+                });
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    void toggleMute() {
+        if (!active || device == null) return;
+        final int g = gen;
+        final DlnaSender.Device d = device;
+        final boolean target = !muted;
+        try {
+            exec.execute(() -> {
+                DlnaSender.Result r = DlnaSender.setMute(d, target);
+                main.post(() -> {
+                    if (!active || g != gen) return;
+                    if (r.ok) {
+                        muted = target;
+                        lastError = "";
+                        notifyState();
+                        updateNotification(true);
+                        notifyNotice(muted ? "已静音" : "已取消静音");
+                    } else {
+                        String msg = "静音切换失败：" + safe(r.error);
+                        lastError = msg;
+                        notifyNotice(msg);
+                        notifyState();
+                    }
+                });
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    void switchDevice(final DlnaSender.Device newDev) {
+        if (!active || device == null || newDev == null) return;
+        if (sameDevice(device, newDev)) {
+            notifyNotice("当前已投屏到该设备");
+            return;
+        }
+        final DlnaSender.Device oldDev = device;
+        final DlnaSender.MediaInfo info = newInfoForSwitch(sourceUrl, currentInfo == null ? "" : currentInfo.kind,
+                title, pageUrl, posMs, durMs);
+        final String uaCopy = userAgent;
+        final String pgCopy = pageUrl;
+        final long startPos = Math.max(0, posMs);
+        final int g = ++gen;
+        cancelPolling();
+        stopEvents();
+        if (session != null) {
+            try { proxy.stopSession(session.sessionId); } catch (Throwable ignored) {}
+        }
+        device = newDev;
+        session = null;
+        state = "TRANSITIONING";
+        seenActive = false;
+        pollFailures = 0;
+        eventsHint = "";
+        fallbackNoticeShown = false;
+        eventsLastAt = 0;
+        startWall = System.currentTimeMillis();
+        lastError = "";
+        CastMediaProxy.SessionInfo newSess;
+        try {
+            String lanIp = DlnaSender.pickLanIp();
+            if (proxy.port() <= 0) proxy.start();
+            newSess = proxy.createSession(info, lanIp, uaCopy, pgCopy);
+        } catch (Throwable e) {
+            fail("切换设备失败：" + safe(e.getMessage()));
+            return;
+        }
+        session = newSess;
+        Log.i(TAG, "switchDevice gen=" + g + " -> " + newDev.displayName());
+        notifyState();
+        updateNotification(true);
+        try {
+            exec.execute(() -> {
+                try { DlnaSender.stop(oldDev); } catch (Throwable ignored) {}
+                main.post(() -> {
+                    if (g != gen || !active) return;
+                    DlnaSender.cast(newDev, newSess.url, title, newSess.mime, startPos, out -> main.post(() -> {
+                        if (g != gen || !active) return;
+                        if (!out.ok) {
+                            fail("接收端投递失败：" + (out.error == null ? "接收端未响应" : out.error));
+                            return;
+                        }
+                        state = "PLAYING";
+                        startWall = System.currentTimeMillis();
+                        seenActive = true;
+                        lastError = "";
+                        saveLastDevice(newDev);
+                        updateNotification(true);
+                        notifyState();
+                        if (!out.seekOk) notifyNotice("已切到新设备，但起始进度未能同步");
+                        attachEvents(g);
+                        startPolling(g);
+                    }));
+                });
+            });
+        } catch (Throwable e) {
+            fail("切换设备失败：" + safe(e.getMessage()));
+        }
+    }
+
+    void switchMedia(final DlnaSender.MediaInfo info) {
+        if (!active || device == null || info == null || info.url == null || info.url.isEmpty()) return;
+        final DlnaSender.Device dev = device;
+        final String uaCopy = userAgent;
+        String pg = pageUrl;
+        if (info.pageUrl != null && !info.pageUrl.isEmpty()) pg = info.pageUrl;
+        final String pgCopy = pg;
+        currentInfo = info;
+        sourceUrl = info.url;
+        title = info.title == null || info.title.trim().isEmpty()
+                ? (title == null ? "AgentOS 投屏" : title) : info.title;
+        pageUrl = pgCopy;
+        final int g = ++gen;
+        cancelPolling();
+        stopEvents();
+        if (session != null) {
+            try { proxy.stopSession(session.sessionId); } catch (Throwable ignored) {}
+        }
+        session = null;
+        posMs = 0;
+        durMs = Math.max(0, info.durationMs);
+        state = "TRANSITIONING";
+        seenActive = false;
+        pollFailures = 0;
+        eventsHint = "";
+        fallbackNoticeShown = false;
+        eventsLastAt = 0;
+        startWall = System.currentTimeMillis();
+        lastError = "";
+        CastMediaProxy.SessionInfo newSess;
+        try {
+            String lanIp = DlnaSender.pickLanIp();
+            if (proxy.port() <= 0) proxy.start();
+            newSess = proxy.createSession(info, lanIp, uaCopy, pgCopy);
+        } catch (Throwable e) {
+            fail("切换剧集失败：" + safe(e.getMessage()));
+            return;
+        }
+        session = newSess;
+        Log.i(TAG, "switchMedia gen=" + g + " title=" + title);
+        notifyState();
+        updateNotification(true);
+        final String castTitle = title;
+        try {
+            exec.execute(() -> {
+                try { DlnaSender.stop(dev); } catch (Throwable ignored) {}
+                main.post(() -> {
+                    if (g != gen || !active) return;
+                    DlnaSender.cast(dev, newSess.url, castTitle, newSess.mime, 0, out -> main.post(() -> {
+                        if (g != gen || !active) return;
+                        if (!out.ok) {
+                            fail("接收端投递失败：" + (out.error == null ? "接收端未响应" : out.error));
+                            return;
+                        }
+                        state = "PLAYING";
+                        startWall = System.currentTimeMillis();
+                        seenActive = true;
+                        lastError = "";
+                        saveLastDevice(dev);
+                        updateNotification(true);
+                        notifyState();
+                        attachEvents(g);
+                        startPolling(g);
+                    }));
+                });
+            });
+        } catch (Throwable e) {
+            fail("切换剧集失败：" + safe(e.getMessage()));
+        }
+    }
+
+    void stopForUser() {
+        if (!active) return;
+        endSession("manual", "已停止投屏，回到本地播放");
+    }
+
+    void stopForNavigation() {
+        if (!active) return;
+        endSession("navigation", "离开播放页");
+    }
+
+    void requestStopFromNotification() {
+        if (!active) {
+            stopForegroundAndSelf();
+            return;
+        }
+        endSession("notification", "投屏已在通知栏停止，回到本地播放");
+    }
+
+    // ------------------------------------------------------------------
+    // GENA / polling
+    // ------------------------------------------------------------------
+
+    private void attachEvents(final int g) {
+        stopEvents();
+        eventsHint = "1.5s 轮询";
+        eventsLastAt = 0;
+        final DlnaSender.Device d = device;
+        if (d == null || d.avEventUrl == null || d.avEventUrl.isEmpty()) {
+            Log.i(TAG, "cast GENA skipped: no eventSubURL, using 1.5s polling");
+            if (!fallbackNoticeShown) {
+                fallbackNoticeShown = true;
+                notifyNotice("该设备不支持事件订阅，使用 1.5 秒轮询");
+            }
+            notifyState();
+            updateNotification(true);
+            return;
+        }
+        String lanIp = session != null && session.lanIp != null && !session.lanIp.isEmpty()
+                ? session.lanIp : DlnaSender.pickLanIp();
+        try {
+            events = DlnaSender.subscribeEvents(lanIp, d, new DlnaSender.EventListener() {
+                @Override
+                public void onEvent(DlnaSender.TransportStatus st) {
+                    main.post(() -> {
+                        if (!active || g != gen) return;
+                        onTransportEvent(st, g);
+                    });
+                }
+
+                @Override
+                public void onFallback(String reason) {
+                    main.post(() -> {
+                        if (!active || g != gen) return;
+                        onEventsFallback(reason, g);
+                    });
+                }
+            });
+            if (events != null) {
+                eventsHint = "实时事件";
+                eventsLastAt = System.currentTimeMillis();
+                Log.i(TAG, "cast GENA attached, polling fallback kept");
+            } else {
+                eventsHint = "1.5s 轮询";
+                Log.i(TAG, "cast GENA unavailable, polling fallback");
+                if (!fallbackNoticeShown) {
+                    fallbackNoticeShown = true;
+                    notifyNotice("事件订阅不可用，已使用 1.5 秒轮询");
+                }
+            }
+        } catch (Throwable e) {
+            events = null;
+            eventsHint = "1.5s 轮询";
+            Log.w(TAG, "cast GENA subscribe failed: " + e.getClass().getSimpleName());
+            if (!fallbackNoticeShown) {
+                fallbackNoticeShown = true;
+                notifyNotice("事件订阅不可用，已自动回落 1.5 秒轮询");
+            }
+        }
+        notifyState();
+        updateNotification(true);
+    }
+
+    private void stopEvents() {
+        DlnaSender.EventSubscription old = events;
+        events = null;
+        if (old != null) {
+            try { old.stop(); } catch (Throwable ignored) {}
+        }
+    }
+
+    private void onEventsFallback(String reason, int g) {
+        if (!active || g != gen) return;
+        stopEvents();
+        eventsHint = "1.5s 轮询";
+        Log.i(TAG, "cast GENA fallback -> 1.5s polling (" + safe(reason) + ")");
+        if (!fallbackNoticeShown) {
+            fallbackNoticeShown = true;
+            notifyNotice("事件订阅不可用，已自动回落 1.5 秒轮询");
+        }
+        notifyState();
+        updateNotification(true);
+    }
+
+    private void startPolling(final int g) {
+        cancelPolling();
+        pollRunnable = new Runnable() {
+            @Override
+            public void run() {
+                if (!active || g != gen) return;
+                final DlnaSender.Device d = device;
+                final CastMediaProxy.SessionInfo sess = session;
+                if (d == null || sess == null) return;
+                try { proxy.touchSession(sess.sessionId); } catch (Throwable ignored) {}
+                try {
+                    exec.execute(() -> {
+                        DlnaSender.TransportStatus st = DlnaSender.status(d);
+                        main.post(() -> {
+                            if (!active || g != gen) return;
+                            onPollResult(st, g);
+                        });
+                    });
+                } catch (Throwable ignored) {
+                }
+                main.postDelayed(this, 1500);
+            }
+        };
+        main.postDelayed(pollRunnable, 1200);
+    }
+
+    private void cancelPolling() {
+        if (pollRunnable != null) {
+            main.removeCallbacks(pollRunnable);
+            pollRunnable = null;
+        }
+    }
+
+    private void onPollResult(DlnaSender.TransportStatus st, int g) {
+        if (!active || g != gen) return;
+        if (session != null) {
+            try { proxy.touchSession(session.sessionId); } catch (Throwable ignored) {}
+        }
+        if (st == null || !st.ok) {
+            pollFailures++;
+            if (pollFailures >= 3) {
+                fail("设备无响应（" + (st == null ? "超时" : safe(st.error)) + "）");
+            }
+            return;
+        }
+        pollFailures = 0;
+        String prev = upper(state);
+        String up = upper(st.state);
+        if (events != null && events.isSubscribed() && "实时事件".equals(eventsHint)
+                && eventsLastAt > 0 && System.currentTimeMillis() - eventsLastAt > 15000
+                && !up.isEmpty() && !up.equals(prev)) {
+            onEventsFallback("events silent >15s, polling recovered state=" + up, g);
+        }
+        if ("PLAYING".equals(up) || "PAUSED_PLAYBACK".equals(up) || "TRANSITIONING".equals(up)) {
+            state = up;
+            if (!"TRANSITIONING".equals(up)) seenActive = true;
+        } else if ("STOPPED".equals(up) || "NO_MEDIA_PRESENT".equals(up)) {
+            long elapsed = System.currentTimeMillis() - startWall;
+            if (seenActive || elapsed > 12000) {
+                if (st.positionOk) posMs = Math.max(0, st.positionMs);
+                fail("接收端已停止播放");
+                return;
+            }
+            state = up;
+        } else {
+            state = up;
+        }
+        if (st.positionOk) {
+            posMs = Math.max(0, st.positionMs);
+            if (st.durationMs > 0) durMs = st.durationMs;
+        }
+        notifyState();
+        updateNotification(false);
+    }
+
+    private void onTransportEvent(DlnaSender.TransportStatus st, int g) {
+        if (!active || g != gen || st == null || !st.ok) return;
+        String up = upper(st.state);
+        if (up.isEmpty()) return;
+        if (session != null) {
+            try { proxy.touchSession(session.sessionId); } catch (Throwable ignored) {}
+        }
+        eventsLastAt = System.currentTimeMillis();
+        if ("1.5s 轮询".equals(eventsHint) && events != null && events.isSubscribed()) {
+            eventsHint = "实时事件";
+        }
+        pollFailures = 0;
+        Log.i(TAG, "GENA event state=" + up + " pos=" + st.positionMs + " dur=" + st.durationMs);
+        if ("PLAYING".equals(up) || "PAUSED_PLAYBACK".equals(up) || "TRANSITIONING".equals(up)) {
+            state = up;
+            if (!"TRANSITIONING".equals(up)) seenActive = true;
+        } else if ("STOPPED".equals(up) || "NO_MEDIA_PRESENT".equals(up)) {
+            long elapsed = System.currentTimeMillis() - startWall;
+            if (seenActive || elapsed > 12000) {
+                if (st.positionOk) posMs = Math.max(0, st.positionMs);
+                if (st.durationMs > 0) durMs = st.durationMs;
+                fail("接收端已停止播放");
+                return;
+            }
+            state = up;
+        } else {
+            state = up;
+        }
+        if (st.positionOk) posMs = Math.max(0, st.positionMs);
+        if (st.durationMs > 0) durMs = st.durationMs;
+        notifyState();
+        updateNotification(false);
+    }
+
+    // ------------------------------------------------------------------
+    // Snapshot / diagnostics / prefs
+    // ------------------------------------------------------------------
+
+    private Snapshot snapshotInternal() {
+        Snapshot s = new Snapshot();
+        s.active = active && device != null;
+        DlnaSender.Device d = device;
+        if (d != null) {
+            s.deviceName = d.displayName();
+            s.deviceIp = d.ip == null ? "" : d.ip;
+        }
+        s.proxyPort = active ? proxy.port() : 0;
+        s.state = state == null ? "" : state;
+        s.eventsHint = eventsHint == null ? "" : eventsHint;
+        s.title = title == null ? "" : title;
+        s.sourceUrl = sourceUrl == null ? "" : sourceUrl;
+        s.pageUrl = pageUrl == null ? "" : pageUrl;
+        s.sessionId = session != null ? session.sessionId : "";
+        s.lastError = lastError == null ? "" : lastError;
+        s.posMs = Math.max(0, posMs);
+        s.durMs = Math.max(0, durMs);
+        s.updatedAt = System.currentTimeMillis();
+        s.muted = muted;
+        if (s.active) {
+            lastDeviceName = s.deviceName;
+            lastDeviceIp = s.deviceIp;
+            lastProxyPort = s.proxyPort;
+            lastState = s.state;
+            lastEventsHint = s.eventsHint;
+            lastTitle = s.title;
+            lastSessionId = s.sessionId;
+        }
+        return s;
+    }
+
+    private String buildDiagInternal() {
+        if (active) {
+            Snapshot s = snapshotInternal();
+            return formatDiag(s.active ? "投屏中" : "未投屏", s.deviceName, s.deviceIp, s.proxyPort,
+                    s.state, s.eventsHint, s.title, s.sessionId, lastError, lastEndReason);
+        }
+        if (lastDeviceName.isEmpty() && lastDeviceIp.isEmpty() && lastEndReason.isEmpty() && lastError.isEmpty()) {
+            String old = lastDiag;
+            return old == null || old.isEmpty() ? "当前没有投屏会话。" : old;
+        }
+        return formatDiag("未投屏", lastDeviceName, lastDeviceIp, lastProxyPort,
+                lastState, lastEventsHint, lastTitle, lastSessionId, lastError, lastEndReason);
+    }
+
+    private String formatDiag(String status, String devName, String devIp, int port,
+                              String st, String hint, String t, String sid, String err, String endReason) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("投屏诊断（3.5.114）\n");
+        sb.append("状态：").append(status);
+        if (st != null && !st.isEmpty()) sb.append(" · ").append(stateLabel(st));
+        sb.append("\n设备：").append(devName == null || devName.isEmpty() ? "无" : devName);
+        if (devIp != null && !devIp.isEmpty()) sb.append("（").append(devIp).append("）");
+        sb.append("\n手机代理端口：").append(port > 0 ? String.valueOf(port) : "未开启");
+        if (sid != null && !sid.isEmpty()) sb.append("\n会话 ID：").append(sid);
+        sb.append("\n控制方式：").append(hint == null || hint.isEmpty() ? "未连接" : hint);
+        if (t != null && !t.isEmpty()) sb.append("\n片名：").append(t);
+        sb.append("\n最近一次错误：").append(err == null || err.isEmpty() ? "无" : err);
+        if (endReason != null && !endReason.isEmpty()) sb.append("\n最近结束原因：").append(endReason);
+        return sb.toString();
+    }
+
+    private void updateDiag() {
+        DlnaSender.Device d = device;
+        String dn = d != null ? d.displayName() : lastDeviceName;
+        String di = d != null ? d.ip : lastDeviceIp;
+        int port = active ? proxy.port() : lastProxyPort;
+        String st = active ? state : lastState;
+        String hint = active ? eventsHint : lastEventsHint;
+        String t = active ? title : lastTitle;
+        String sid = active && session != null ? session.sessionId : lastSessionId;
+        String dText = formatDiag(active ? "投屏中" : "未投屏", dn, di, port, st, hint, t, sid,
+                lastError, lastEndReason);
+        lastDiag = dText;
+    }
+
+    private void saveLastDevice(DlnaSender.Device d) {
+        if (d == null) return;
+        try {
+            SharedPreferences sp = getSharedPreferences(CAST_PREF, MODE_PRIVATE);
+            sp.edit()
+                    .putString("lastUdn", d.udn == null ? "" : d.udn)
+                    .putString("lastIp", d.ip == null ? "" : d.ip)
+                    .putString("lastName", d.displayName())
+                    .putLong("lastAt", System.currentTimeMillis())
+                    .apply();
+        } catch (Throwable ignored) {
+        }
+        updateDiag();
+    }
+
+    private DlnaSender.MediaInfo newInfoForSwitch(String url, String kind, String title,
+                                                  String pg, long pos, long dur) {
+        DlnaSender.MediaInfo info = new DlnaSender.MediaInfo();
+        info.url = url == null ? "" : url;
+        info.kind = kind == null ? "" : kind;
+        info.title = title == null ? "" : title;
+        info.pageUrl = pg == null ? "" : pg;
+        info.currentMs = Math.max(0, pos);
+        info.durationMs = Math.max(0, dur);
+        return info;
+    }
+
+    private static boolean sameDevice(DlnaSender.Device a, DlnaSender.Device b) {
+        if (a == null || b == null) return false;
+        if (a.udn != null && !a.udn.isEmpty() && b.udn != null && !b.udn.isEmpty()) {
+            return a.udn.equalsIgnoreCase(b.udn);
+        }
+        return a.ip != null && a.ip.equals(b.ip) && a.displayName().equals(b.displayName());
+    }
+
+    // ------------------------------------------------------------------
+    // Notification
+    // ------------------------------------------------------------------
+
+    private void ensureChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (nm == null) return;
+        NotificationChannel ch = new NotificationChannel(CHANNEL_ID, "投屏到设备",
+                NotificationManager.IMPORTANCE_DEFAULT);
+        ch.setShowBadge(false);
+        ch.setSound(null, null);
+        ch.enableVibration(false);
+        ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+        ch.setDescription("正在投屏到电视/盒子时保持会话运行");
+        nm.createNotificationChannel(ch);
+    }
+
+    private void updateNotification(boolean force) {
+        if (!active) return;
+        long now = System.currentTimeMillis();
+        String devName = device != null ? device.displayName() : "设备";
+        String t = "正在投屏到 " + devName;
+        String text = stateLabel(state);
+        if (durMs > 0) {
+            text += " · " + fmtTime(posMs) + " / " + fmtTime(durMs);
+        } else if (posMs > 0) {
+            text += " · " + fmtTime(posMs);
+        }
+        int port = proxy.port();
+        if (port > 0) text += " · 代理 :" + port;
+        if (!force && now - lastNotifAt < 1500 && t.equals(lastNotifTitle) && text.equals(lastNotifText)) {
+            return;
+        }
+        lastNotifAt = now;
+        lastNotifTitle = t;
+        lastNotifText = text;
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (nm != null) nm.notify(NOTIFY_ID, buildNotification());
+            updateDiag();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private Notification buildNotification() {
+        ensureChannel();
+        String devName = device != null ? device.displayName() : "设备";
+        String st = stateLabel(state);
+        String text = st;
+        if (durMs > 0) {
+            text += " · " + fmtTime(posMs) + " / " + fmtTime(durMs);
+        } else if (posMs > 0) {
+            text += " · " + fmtTime(posMs);
+        }
+        int port = proxy.port();
+        if (port > 0) text += " · 代理 :" + port;
+
+        Intent open = new Intent(this, SiteView.class);
+        open.setAction(Intent.ACTION_VIEW);
+        String pg = pageUrl == null || pageUrl.isEmpty() ? "http://127.0.0.1:8091/" : pageUrl;
+        try { open.setData(Uri.parse(pg)); } catch (Throwable ignored) {}
+        open.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent contentPi = PendingIntent.getActivity(this, 0, open,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+        Intent stop = new Intent(this, CastService.class).setAction(ACTION_STOP);
+        PendingIntent stopPi = PendingIntent.getService(this, 1, stop,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+        Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? new Notification.Builder(this, CHANNEL_ID)
+                : new Notification.Builder(this);
+        b.setContentTitle("正在投屏到 " + devName)
+                .setContentText(text)
+                .setSmallIcon(android.R.drawable.stat_notify_sync)
+                .setOngoing(true)
+                .setShowWhen(false)
+                .setOnlyAlertOnce(true)
+                .setContentIntent(contentPi)
+                .addAction(0, "停止投屏", stopPi)
+                .setCategory(Notification.CATEGORY_TRANSPORT)
+                .setVisibility(Notification.VISIBILITY_PUBLIC);
+        return b.build();
+    }
+
+    private static String stateLabel(String st) {
+        String up = upper(st);
+        if ("PLAYING".equals(up)) return "正在播放";
+        if ("PAUSED_PLAYBACK".equals(up)) return "已暂停";
+        if ("TRANSITIONING".equals(up)) return "缓冲中…";
+        if ("STOPPED".equals(up)) return "已停止";
+        if ("NO_MEDIA_PRESENT".equals(up)) return "无媒体";
+        return "已连接";
+    }
+
+    // ------------------------------------------------------------------
+    // Locks / helpers
+    // ------------------------------------------------------------------
+
+    private void acquireLocks() {
+        try {
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            if (pm != null) {
+                if (wakeLock == null) {
+                    wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "agentos:cast");
+                    wakeLock.setReferenceCounted(false);
+                }
+                if (!wakeLock.isHeld()) wakeLock.acquire();
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            WifiManager wm = (WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+            if (wm != null) {
+                if (wifiLock == null) {
+                    wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL, "agentos:cast");
+                    wifiLock.setReferenceCounted(false);
+                }
+                if (!wifiLock.isHeld()) wifiLock.acquire();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void releaseLocks() {
+        try {
+            if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static String safe(String s) {
+        return s == null ? "" : s;
+    }
+
+    private static String upper(String s) {
+        return s == null ? "" : s.toUpperCase(Locale.US);
+    }
+
+    private static String fmtTime(long ms) {
+        if (ms < 0) ms = 0;
+        long sec = ms / 1000;
+        long h = sec / 3600;
+        long m = (sec % 3600) / 60;
+        long s = sec % 60;
+        if (h > 0) return String.format(Locale.US, "%d:%02d:%02d", h, m, s);
+        return String.format(Locale.US, "%02d:%02d", m, s);
+    }
+}

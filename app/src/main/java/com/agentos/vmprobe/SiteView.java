@@ -390,15 +390,8 @@ public class SiteView extends Activity {
     /** 3.4.72：本机自签证书的 DER-SHA256（site.crt / ca.crt 都收），用来放行 https 门户 */
     private java.util.Set<String> trustFp;
 
-    // ---------------- 3.5.111：DLNA 投屏发送端（DMC）+ 局域网媒体代理 ----------------
-    private final CastMediaProxy castProxy = new CastMediaProxy();
+    // ---------------- 3.5.114：DLNA 投屏 UI（会话由 CastService 前台服务持有） ----------------
     private final Handler castUi = new Handler(Looper.getMainLooper());
-    private final ExecutorService castExec = Executors.newCachedThreadPool(r -> {
-        Thread t = new Thread(r, "site-cast");
-        t.setDaemon(true);
-        return t;
-    });
-    private static final AtomicInteger CAST_SEQ = new AtomicInteger(1);
 
     private TextView castBtn;
     private LinearLayout castPanel;
@@ -418,27 +411,54 @@ public class SiteView extends Activity {
     private DlnaSender.Device lastSeenDevice;
     private int discoverySeq;
 
+    /** 本地 UI 镜像（真实会话状态在 CastService 中） */
     private volatile boolean casting;
-    private int castGen;
-    private DlnaSender.Device castDevice;
-    private CastMediaProxy.SessionInfo castSession;
     private DlnaSender.MediaInfo pendingMedia;
     private String castSourceUrl = "";
     private String castPageUrl = "";
+    private String castDeviceName = "";
+    private String castDeviceIp = "";
+    private String castTitle = "";
+    private int castProxyPort;
+    private String castSessionId = "";
     private long castPosMs;
     private long castDurMs;
-    private long castStartWall;
     private String castState = "";
-    private boolean castSeenActive;
     private boolean castSeeking;
     private boolean castMuted;
-    private int castPollFailures;
-    private Runnable pollRunnable;
-    private DlnaSender.EventSubscription castEvents;
     private String castEventsHint = "";
-    private boolean castFallbackToastShown;
-    private long castEventsLastAt;
+    private String castLastError = "";
     private boolean castLeaving;
+
+    private final CastService.Listener castListener = new CastService.Listener() {
+        @Override
+        public void onCastState(CastService.Snapshot s) {
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (s == null || !s.active) {
+                    clearCastLocalUi();
+                    return;
+                }
+                applyCastSnapshot(s);
+            });
+        }
+
+        @Override
+        public void onCastEnded(CastService.EndInfo end) {
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                handleCastEnded(end);
+            });
+        }
+
+        @Override
+        public void onCastNotice(String message) {
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (message != null && !message.isEmpty()) toast(message);
+            });
+        }
+    };
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -528,11 +548,6 @@ public class SiteView extends Activity {
 
         setupWeb();
         buildCastPanel();
-        castProxy.setListener((sid, reason) -> castUi.post(() -> {
-            if (casting && castSession != null && sid.equals(castSession.sessionId)) {
-                onCastTransportFailed("拉流失败（" + (reason == null ? "代理异常" : reason) + "）");
-            }
-        }));
         setContentView(root);
         /* 3.5.104：go2rtc 走 HTTP Basic（realm=go2rtc）；加载前先把随机密码注册给 WebView，
            避免 Android 10 上首次挑战时回调时机不稳而弹系统登录框 */
@@ -705,7 +720,7 @@ public class SiteView extends Activity {
                 // 换页了就把全屏态收回来，免得工具栏一直藏着
                 applyImmersive(false);
                 // 3.5.111：主框架离开当前播放页（返回详情/跳转新页面）时停掉投屏并回收代理会话
-                if (casting && url != null && !url.equals(castPageUrl)) {
+                if ((casting || CastService.isCasting()) && url != null && !url.equals(castPageUrl)) {
                     stopCastForNavigation();
                 }
             }
@@ -926,7 +941,7 @@ public class SiteView extends Activity {
     }
 
     private void goBackOrFinish() {
-        if (casting) stopCastForNavigation();
+        if (casting || CastService.isCasting()) stopCastForNavigation();
         if (web.canGoBack()) {
             web.goBack();
             /* 3.4.33：从播放页后退回详情页时，WebView 常把上一页直接交给 bfcache，
@@ -997,11 +1012,121 @@ public class SiteView extends Activity {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        attachCastUi();
+    }
+
+    @Override
+    protected void onStop() {
+        CastService.removeListener(castListener);
+        super.onStop();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (intent != null) setIntent(intent);
+        CastService.Snapshot s = CastService.currentSnapshot();
+        String target = intent != null && intent.getData() != null ? intent.getData().toString() : "";
+        if (s != null && s.active && s.pageUrl != null && !s.pageUrl.isEmpty()) target = s.pageUrl;
+        if (web != null && !target.isEmpty() && !target.equals(web.getUrl())) {
+            try { web.loadUrl(target); } catch (Throwable ignored) {}
+        }
+        attachCastUi();
+    }
+
+    private void attachCastUi() {
+        CastService.addListener(castListener);
+        CastService.Snapshot s = CastService.currentSnapshot();
+        if (s != null && s.active) {
+            applyCastSnapshot(s);
+        } else {
+            clearCastLocalUi();
+        }
+        CastService.EndInfo end = CastService.consumePendingEnd();
+        if (end != null) handleCastEnded(end);
+    }
+
+    private void applyCastSnapshot(CastService.Snapshot s) {
+        if (s == null || !s.active) return;
+        casting = true;
+        castDeviceName = s.deviceName == null ? "" : s.deviceName;
+        castDeviceIp = s.deviceIp == null ? "" : s.deviceIp;
+        castProxyPort = s.proxyPort;
+        castSessionId = s.sessionId == null ? "" : s.sessionId;
+        castSourceUrl = s.sourceUrl == null ? "" : s.sourceUrl;
+        castPageUrl = s.pageUrl == null ? "" : s.pageUrl;
+        castTitle = s.title == null ? "" : s.title;
+        castPosMs = Math.max(0, s.posMs);
+        castDurMs = Math.max(0, s.durMs);
+        castState = s.state == null ? "" : s.state;
+        castMuted = s.muted;
+        castEventsHint = s.eventsHint == null ? "" : s.eventsHint;
+        castLastError = s.lastError == null ? "" : s.lastError;
+        if (castBtn != null) castBtn.setText("投屏中");
+        if (castPanel != null) castPanel.setVisibility(View.VISIBLE);
+        updateCastPanel();
+    }
+
+    private void clearCastLocalUi() {
+        casting = false;
+        castDeviceName = "";
+        castDeviceIp = "";
+        castProxyPort = 0;
+        castSessionId = "";
+        castSourceUrl = "";
+        castPageUrl = "";
+        castTitle = "";
+        castPosMs = 0;
+        castDurMs = 0;
+        castState = "";
+        castSeeking = false;
+        castMuted = false;
+        castEventsHint = "";
+        castLastError = "";
+        if (castPanel != null) castPanel.setVisibility(View.GONE);
+        if (castBtn != null) castBtn.setText("投屏");
+    }
+
+    private void handleCastEnded(CastService.EndInfo e) {
+        if (e == null) return;
+        clearCastLocalUi();
+        String kind = e.kind == null ? "" : e.kind;
+        if ("navigation".equals(kind)) return;
+        if (isFinishing() || isDestroyed() || castLeaving) return;
+        if ("manual".equals(kind)) {
+            resumeLocalAt(e.posMs);
+            toast("已停止投屏，回到本地播放");
+            return;
+        }
+        if ("notification".equals(kind)) {
+            resumeLocalAt(e.posMs);
+            toast(e.reason == null || e.reason.isEmpty() ? "投屏已在通知栏停止，回到本地播放" : e.reason);
+            return;
+        }
+        if ("start_failed".equals(kind)) {
+            resumeLocalAt(e.posMs);
+            String reason = e.reason == null || e.reason.trim().isEmpty() ? "接收端未响应" : e.reason;
+            showCastDialog("投屏失败", "接收端投递失败：" + reason
+                    + "\n已保持本地播放（进度 " + fmtTime(e.posMs) + "）。");
+            return;
+        }
+        if ("interrupted".equals(kind)) {
+            resumeLocalAt(e.posMs);
+            String msg = e.reason == null || e.reason.trim().isEmpty() ? "投屏会话异常" : e.reason;
+            showCastDialog("投屏中断", msg + "\n已自动切回本地播放，保留进度 " + fmtTime(e.posMs) + "。");
+        }
+    }
+
+    @Override
     protected void onDestroy() {
-        // 3.5.111：退出播放页/Activity 销毁时 Stop 远端、回收代理会话并关停监听端口
+        // 3.5.114：投屏会话由前台服务持有；只有真正退出页面（finishing）才停止并清理，
+        // 系统回收后台 Activity 或返回 App 时改为重新连接当前会话。
+        castLeaving = true;
         try {
-            castLeaving = true;
-            stopCastForNavigation();
+            if (isFinishing()) stopCastForNavigation();
+            CastService.removeListener(castListener);
             castUi.removeCallbacksAndMessages(null);
             if (deviceDialog != null) {
                 try {
@@ -1010,9 +1135,6 @@ public class SiteView extends Activity {
                 }
                 deviceDialog = null;
             }
-            castProxy.setListener(null);
-            castProxy.stop();
-            castExec.shutdownNow();
         } catch (Throwable ignored) {
         }
         try {
@@ -1107,6 +1229,9 @@ public class SiteView extends Activity {
         TextView volUp = smallBtn("音量+");
         volUp.setOnClickListener(v -> adjustCastVolume(5));
         btnRow.addView(volUp);
+        TextView diagBtn = smallBtn("诊断");
+        diagBtn.setOnClickListener(v -> showCastDiagnostic());
+        btnRow.addView(diagBtn);
         castPanel.addView(btnRow);
 
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
@@ -1136,6 +1261,12 @@ public class SiteView extends Activity {
     }
 
     private void onCastButton() {
+        if (CastService.isCasting()) {
+            CastService.Snapshot s = CastService.currentSnapshot();
+            if (s != null && s.active) applyCastSnapshot(s);
+            if (castPanel != null) castPanel.setVisibility(View.VISIBLE);
+            return;
+        }
         if (casting) {
             if (castPanel != null) castPanel.setVisibility(View.VISIBLE);
             return;
@@ -1260,11 +1391,12 @@ public class SiteView extends Activity {
         }
         pendingMedia = info;
         deviceDialogSwitchMode = false;
-        // 3.5.113：FLV/MKV 直链可经代理原样投递，但通用电视/盒子兼容性不如 HLS/MP4，明确提示风险
+        // 3.5.114：标准 ffmpeg H.264/AAC MKV 经 AgentOS 投屏 1.0.1 接收端验证可播，放开 MKV 投递；
+        // 旧重封装样本仍可能被 Media3 拒绝，提示接收端升级 1.0.1；通用电视/盒子兼容性仍提示。
         if ("flv".equals(pickedKind) || "mkv".equals(pickedKind)) {
             final String fmt = pickedKind.toUpperCase(Locale.US);
             final String receiverNote = "mkv".equals(pickedKind)
-                    ? "• AgentOS 投屏 接收端对 MKV 兼容性有限（部分 MKV 可能解析失败，建议优先改用 HLS/MP4/FLV）\n"
+                    ? "• AgentOS 投屏 1.0.1 接收端已验证可播放（旧版 1.0.0 对部分非标准封装 MKV 可能解析失败，建议接收端升级到 1.0.1）\n"
                     : "• AgentOS 投屏 接收端已验证可播放\n";
             new AlertDialog.Builder(this)
                     .setTitle(fmt + " 投屏兼容性提示")
@@ -1472,7 +1604,7 @@ public class SiteView extends Activity {
     }
 
     private void openDeviceDialogForSwitch() {
-        if (!casting || castDevice == null) return;
+        if (!casting && !CastService.isCasting()) return;
         if (castSourceUrl == null || castSourceUrl.isEmpty()) {
             toast("未找到当前剧集地址，请停止后重新投屏");
             return;
@@ -1481,7 +1613,8 @@ public class SiteView extends Activity {
         info.url = castSourceUrl;
         info.kind = CastMediaProxy.kindForUrl(castSourceUrl);
         try {
-            info.title = title != null ? String.valueOf(title.getText()) : "AgentOS 投屏";
+            info.title = castTitle != null && !castTitle.isEmpty()
+                    ? castTitle : (title != null ? String.valueOf(title.getText()) : "AgentOS 投屏");
         } catch (Throwable ignored) {
             info.title = "AgentOS 投屏";
         }
@@ -1494,30 +1627,29 @@ public class SiteView extends Activity {
     }
 
     private void switchCastingTo(final DlnaSender.Device newDev) {
-        if (!casting || castDevice == null || newDev == null) return;
-        if (sameDevice(castDevice, newDev)) {
+        if ((!casting && !CastService.isCasting()) || newDev == null) return;
+        if (castDeviceName != null && !castDeviceName.isEmpty()
+                && sameDeviceNameIp(castDeviceName, castDeviceIp, newDev)) {
             pendingMedia = null;
             toast("当前已投屏到该设备");
             return;
         }
-        DlnaSender.MediaInfo info = pendingMedia;
         pendingMedia = null;
-        if (info == null || info.url == null || info.url.isEmpty()) {
-            toast("未找到当前剧集地址，请停止后重新投屏");
+        CastService svc = CastService.peek();
+        if (svc == null || !CastService.isCasting()) {
+            clearCastLocalUi();
+            toast("投屏会话已结束");
             return;
         }
-        if (info.title == null || info.title.trim().isEmpty()) {
-            try {
-                info.title = String.valueOf(title.getText());
-            } catch (Throwable ignored) {
-                info.title = "AgentOS 投屏";
-            }
+        svc.switchDevice(newDev);
+    }
+
+    private static boolean sameDeviceNameIp(String name, String ip, DlnaSender.Device d) {
+        if (d == null) return false;
+        if (ip != null && !ip.isEmpty() && ip.equals(d.ip)) {
+            return name == null || name.isEmpty() || name.equals(d.displayName());
         }
-        info.currentMs = Math.max(0, castPosMs);
-        info.durationMs = Math.max(0, castDurMs);
-        cleanupCastSession(true, true);
-        pendingMedia = info;
-        startCasting(newDev);
+        return false;
     }
 
     private void refreshDiscovery() {
@@ -1598,8 +1730,8 @@ public class SiteView extends Activity {
 
     // ---------------- 建立投屏会话 / 控制 ----------------
 
-    private void startCasting(DlnaSender.Device d) {
-        if (d == null || casting) return;
+private void startCasting(DlnaSender.Device d) {
+        if (d == null || casting || CastService.isCasting()) return;
         DlnaSender.MediaInfo info = pendingMedia;
         pendingMedia = null;
         if (info == null || info.url == null || info.url.isEmpty()) return;
@@ -1608,64 +1740,58 @@ public class SiteView extends Activity {
             showCastDialog("投屏失败", "未找到手机局域网地址，请先连接 Wi-Fi。\n本地播放不受影响。");
             return;
         }
+        String ua = web != null ? web.getSettings().getUserAgentString() : "";
+        String page = web != null ? web.getUrl() : "";
+        String pageTitle;
         try {
-            castProxy.start();
-        } catch (Throwable e) {
-            showCastDialog("投屏失败", "手机媒体代理端口（8170-8177）均不可用。\n本地播放不受影响。");
-            return;
+            pageTitle = title != null ? String.valueOf(title.getText()) : "AgentOS 投屏";
+        } catch (Throwable ignored) {
+            pageTitle = "AgentOS 投屏";
         }
-        CastMediaProxy.SessionInfo sess;
-        try {
-            String ua = web != null ? web.getSettings().getUserAgentString() : "";
-            String page = web != null ? web.getUrl() : "";
-            sess = castProxy.createSession(info, lanIp, ua, page);
-        } catch (Throwable e) {
-            castProxy.stop();
-            showCastDialog("投屏失败", "准备投屏会话失败：" + e.getMessage() + "\n本地播放不受影响。");
-            return;
-        }
-        final int gen = ++castGen;
+        // 先把 UI 镜像切到「连接中」，真实代理/远端状态由 CastService 回调刷新。
         casting = true;
-        castLeaving = false;
-        castDevice = d;
-        castSession = sess;
+        castDeviceName = d.displayName();
+        castDeviceIp = d.ip == null ? "" : d.ip;
+        castProxyPort = 0;
+        castSessionId = "";
         castSourceUrl = info.url;
-        castPageUrl = web != null && web.getUrl() != null ? web.getUrl() : "";
-        castPosMs = info.currentMs;
-        castDurMs = info.durationMs;
+        castPageUrl = page == null ? "" : page;
+        castTitle = info.title == null || info.title.trim().isEmpty() ? pageTitle : info.title;
+        castPosMs = Math.max(0, info.currentMs);
+        castDurMs = Math.max(0, info.durationMs);
         castState = "TRANSITIONING";
-        castSeenActive = false;
-        castPollFailures = 0;
-        castSeeking = false;
         castMuted = false;
         castEventsHint = "";
-        castFallbackToastShown = false;
-        castEventsLastAt = 0;
-        castStartWall = System.currentTimeMillis();
+        castLastError = "";
         if (castBtn != null) castBtn.setText("投屏中");
         if (castPanel != null) castPanel.setVisibility(View.VISIBLE);
         updateCastPanel();
         // 手机本地先暂停（保留播放器与进度），投屏失败/停止时再按远端进度恢复
         pauseLocalMedia();
-        DlnaSender.cast(d, sess.url, info.title, sess.mime, info.currentMs, out -> castUi.post(() -> {
-            if (gen != castGen || !casting) return;
-            if (!out.ok) {
-                onCastStartFailed(out.error);
-                return;
+        ensureCastNotificationPermission();
+        final long resumePos = castPosMs;
+        boolean started = CastService.startCast(this, info, d, ua, castPageUrl, pageTitle);
+        if (!started) {
+            clearCastLocalUi();
+            resumeLocalAt(resumePos);
+            showCastDialog("投屏失败", "无法启动投屏前台服务。\n本地播放不受影响。");
+        }
+    }
+
+    private void ensureCastNotificationPermission() {
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 33
+                    && checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 90114);
             }
-            castState = "PLAYING";
-            castStartWall = System.currentTimeMillis();
-            saveLastDevice(d);
-            updateCastPanel();
-            if (!out.seekOk) toast("已投屏，但起始进度未能同步");
-            attachCastEvents(d, gen);
-            startPolling(gen);
-        }));
+        } catch (Throwable ignored) {
+        }
     }
 
     private void updateCastPanel() {
         if (castPanel == null || castStatusTv == null) return;
-        if (!casting || castDevice == null) {
+        if (!casting || castDeviceName == null || castDeviceName.isEmpty()) {
             castPanel.setVisibility(View.GONE);
             return;
         }
@@ -1677,8 +1803,10 @@ public class SiteView extends Activity {
         else if ("STOPPED".equals(up)) label = "已停止";
         else if ("NO_MEDIA_PRESENT".equals(up)) label = "无媒体";
         else label = "已连接";
-        String status = "投屏到 " + castDevice.displayName() + "（" + castDevice.ip + "）· " + label;
-        if (castSession != null) status += " · 手机代理 :" + castProxy.port();
+        String status = "投屏到 " + castDeviceName
+                + (castDeviceIp == null || castDeviceIp.isEmpty() ? "" : "（" + castDeviceIp + "）")
+                + " · " + label;
+        if (castProxyPort > 0) status += " · 手机代理 :" + castProxyPort;
         if (castEventsHint != null && !castEventsHint.isEmpty()) status += " · " + castEventsHint;
         castStatusTv.setText(status);
         if (castPauseBtn != null) {
@@ -1700,402 +1828,90 @@ public class SiteView extends Activity {
         }
     }
 
-    private void startPolling(final int gen) {
-        cancelPolling();
-        pollRunnable = new Runnable() {
-            @Override
-            public void run() {
-                if (!casting || gen != castGen) return;
-                final DlnaSender.Device d = castDevice;
-                final CastMediaProxy.SessionInfo sess = castSession;
-                if (d == null || sess == null) return;
-                castProxy.touchSession(sess.sessionId);
-                try {
-                    castExec.execute(() -> {
-                        DlnaSender.TransportStatus st = DlnaSender.status(d);
-                        castUi.post(() -> {
-                            if (!casting || gen != castGen) return;
-                            onPollResult(st, gen);
-                        });
-                    });
-                } catch (Throwable ignored) {
-                }
-                castUi.postDelayed(this, 1500);
-            }
-        };
-        castUi.postDelayed(pollRunnable, 1200);
-    }
-
-    private void onPollResult(DlnaSender.TransportStatus st, int gen) {
-        if (!casting || gen != castGen) return;
-        if (castSession != null) castProxy.touchSession(castSession.sessionId);
-        if (st == null || !st.ok) {
-            castPollFailures++;
-            if (castPollFailures >= 3) {
-                onCastTransportFailed("设备无响应（" + (st == null ? "超时" : st.error) + "）");
-            }
-            return;
-        }
-        castPollFailures = 0;
-        String prev = castState == null ? "" : castState.toUpperCase(Locale.US);
-        String up = st.state == null ? "" : st.state.toUpperCase(Locale.US);
-        // 3.5.113：GENA 订阅存在但超过 15s 没有任何事件、而轮询已拿到不同状态 -> 自动回落轮询并提示
-        if (castEvents != null && castEvents.isSubscribed() && "实时事件".equals(castEventsHint)
-                && castEventsLastAt > 0 && System.currentTimeMillis() - castEventsLastAt > 15000
-                && !up.isEmpty() && !up.equals(prev)) {
-            onCastEventsFallback("events silent >15s, polling recovered state=" + up);
-        }
-        if ("PLAYING".equals(up) || "PAUSED_PLAYBACK".equals(up) || "TRANSITIONING".equals(up)) {
-            castState = up;
-            if (!"TRANSITIONING".equals(up)) castSeenActive = true;
-        } else if ("STOPPED".equals(up) || "NO_MEDIA_PRESENT".equals(up)) {
-            long elapsed = System.currentTimeMillis() - castStartWall;
-            if (castSeenActive || elapsed > 12000) {
-                if (st.positionOk) castPosMs = st.positionMs;
-                onCastTransportFailed("接收端已停止播放");
-                return;
-            }
-            castState = up; // 起播瞬间的 STOPPED 不立刻降级，等下一轮
-        } else {
-            castState = up;
-        }
-        if (st.positionOk) {
-            castPosMs = Math.max(0, st.positionMs);
-            if (st.durationMs > 0) castDurMs = st.durationMs;
-        }
-        updateCastPanel();
-    }
-
-    private void cancelPolling() {
-        if (pollRunnable != null) {
-            castUi.removeCallbacks(pollRunnable);
-            pollRunnable = null;
-        }
-    }
-
-    // 3.5.112：AVTransport GENA 事件订阅；3.5.113：方言宽容 + 无 eventSubURL/订阅失败/事件静默时回退 1.5s 轮询并提示
-    private void attachCastEvents(DlnaSender.Device d, final int gen) {
-        stopCastEvents();
-        castEventsHint = "1.5s 轮询";
-        castEventsLastAt = 0;
-        if (d == null || d.avEventUrl == null || d.avEventUrl.isEmpty()) {
-            Log.i("SiteView", "cast GENA skipped: no eventSubURL, using 1.5s polling");
-            if (!castFallbackToastShown) {
-                castFallbackToastShown = true;
-                toast("该设备不支持事件订阅，使用 1.5 秒轮询");
-            }
-            updateCastPanel();
-            return;
-        }
-        String lanIp = castSession != null && castSession.lanIp != null && !castSession.lanIp.isEmpty()
-                ? castSession.lanIp : DlnaSender.pickLanIp();
-        try {
-            castEvents = DlnaSender.subscribeEvents(lanIp, d, new DlnaSender.EventListener() {
-                @Override
-                public void onEvent(DlnaSender.TransportStatus st) {
-                    castUi.post(() -> {
-                        if (!casting || gen != castGen) return;
-                        onTransportEvent(st);
-                    });
-                }
-
-                @Override
-                public void onFallback(String reason) {
-                    castUi.post(() -> {
-                        if (!casting || gen != castGen) return;
-                        onCastEventsFallback(reason);
-                    });
-                }
-            });
-            if (castEvents != null) {
-                castEventsHint = "实时事件";
-                castEventsLastAt = System.currentTimeMillis();
-                Log.i("SiteView", "cast GENA attached, 1.5s polling fallback kept");
-            } else {
-                castEventsHint = "1.5s 轮询";
-                Log.i("SiteView", "cast GENA unavailable, using 1.5s polling");
-                if (!castFallbackToastShown) {
-                    castFallbackToastShown = true;
-                    toast("事件订阅不可用，已使用 1.5 秒轮询");
-                }
-            }
-        } catch (Throwable e) {
-            castEvents = null;
-            castEventsHint = "1.5s 轮询";
-            Log.w("SiteView", "cast GENA subscribe failed: " + e.getClass().getSimpleName());
-            if (!castFallbackToastShown) {
-                castFallbackToastShown = true;
-                toast("事件订阅不可用，已自动回落 1.5 秒轮询");
-            }
-        }
-        updateCastPanel();
-    }
-
-    private void stopCastEvents() {
-        DlnaSender.EventSubscription old = castEvents;
-        castEvents = null;
-        if (old != null) {
-            try {
-                old.stop();
-            } catch (Throwable ignored) {
-            }
-        }
-    }
-
-    private void onCastEventsFallback(String reason) {
-        if (!casting) return;
-        stopCastEvents();
-        castEventsHint = "1.5s 轮询";
-        Log.i("SiteView", "cast GENA fallback -> 1.5s polling (" + (reason == null ? "" : reason) + ")");
-        if (!castFallbackToastShown) {
-            castFallbackToastShown = true;
-            toast("事件订阅不可用，已自动回落 1.5 秒轮询");
-        }
-        updateCastPanel();
-    }
-
-    private void onTransportEvent(DlnaSender.TransportStatus st) {
-        if (!casting || st == null || !st.ok) return;
-        String up = st.state == null ? "" : st.state.toUpperCase(Locale.US);
-        if (up.isEmpty()) return;
-        if (castSession != null) castProxy.touchSession(castSession.sessionId);
-        castEventsLastAt = System.currentTimeMillis();
-        if ("1.5s 轮询".equals(castEventsHint) && castEvents != null && castEvents.isSubscribed()) {
-            castEventsHint = "实时事件";
-        }
-        castPollFailures = 0;
-        Log.i("SiteView", "GENA event state=" + up + " pos=" + st.positionMs + " dur=" + st.durationMs);
-        if ("PLAYING".equals(up) || "PAUSED_PLAYBACK".equals(up) || "TRANSITIONING".equals(up)) {
-            castState = up;
-            if (!"TRANSITIONING".equals(up)) castSeenActive = true;
-        } else if ("STOPPED".equals(up) || "NO_MEDIA_PRESENT".equals(up)) {
-            long elapsed = System.currentTimeMillis() - castStartWall;
-            if (castSeenActive || elapsed > 12000) {
-                if (st.positionOk) castPosMs = Math.max(0, st.positionMs);
-                if (st.durationMs > 0) castDurMs = st.durationMs;
-                onCastTransportFailed("接收端已停止播放");
-                return;
-            }
-            castState = up;
-        } else {
-            castState = up;
-        }
-        if (st.positionOk) castPosMs = Math.max(0, st.positionMs);
-        if (st.durationMs > 0) castDurMs = st.durationMs;
-        updateCastPanel();
-    }
-
     private void onCastPauseClicked() {
-        if (!casting || castDevice == null) return;
-        final int gen = castGen;
-        final DlnaSender.Device d = castDevice;
-        final boolean doPause = !"PAUSED_PLAYBACK".equals(castState.toUpperCase(Locale.US));
-        try {
-            castExec.execute(() -> {
-                DlnaSender.Result r = doPause ? DlnaSender.pause(d) : DlnaSender.play(d);
-                castUi.post(() -> {
-                    if (!casting || gen != castGen) return;
-                    if (r.ok) {
-                        castState = doPause ? "PAUSED_PLAYBACK" : "PLAYING";
-                        castSeenActive = true;
-                        updateCastPanel();
-                    } else {
-                        toast((doPause ? "暂停失败：" : "继续失败：") + r.error);
-                    }
-                });
-            });
-        } catch (Throwable ignored) {
+        CastService svc = CastService.peek();
+        if (svc == null || !CastService.isCasting()) {
+            clearCastLocalUi();
+            toast("投屏会话已结束");
+            return;
         }
+        svc.togglePause();
     }
 
     private void doCastSeek(long ms) {
-        if (!casting || castDevice == null) return;
-        final int gen = castGen;
-        final DlnaSender.Device d = castDevice;
-        if (ms < 0) ms = 0;
-        final long target = ms;
-        try {
-            castExec.execute(() -> {
-                DlnaSender.Result r = DlnaSender.seek(d, target);
-                castUi.post(() -> {
-                    if (!casting || gen != castGen) return;
-                    if (r.ok) {
-                        castPosMs = target;
-                        updateCastPanel();
-                    } else {
-                        toast("调整进度失败：" + r.error);
-                        updateCastPanel();
-                    }
-                });
-            });
-        } catch (Throwable ignored) {
+        CastService svc = CastService.peek();
+        if (svc == null || !CastService.isCasting()) {
+            clearCastLocalUi();
+            return;
         }
+        svc.seekTo(ms);
     }
 
     private void adjustCastVolume(final int delta) {
-        if (!casting || castDevice == null) return;
-        final int gen = castGen;
-        final DlnaSender.Device d = castDevice;
-        try {
-            castExec.execute(() -> {
-                DlnaSender.Result gv = DlnaSender.getVolume(d);
-                if (!gv.ok) {
-                    castUi.post(() -> {
-                        if (casting && gen == castGen) toast("该设备不支持音量控制");
-                    });
-                    return;
-                }
-                int cur = 50;
-                try {
-                    cur = Integer.parseInt(DlnaSender.tag(gv.body, "CurrentVolume").trim());
-                } catch (Throwable ignored) {
-                }
-                int target = Math.max(0, Math.min(100, cur + delta));
-                DlnaSender.Result sv = DlnaSender.setVolume(d, target);
-                final int tv = target;
-                castUi.post(() -> {
-                    if (!casting || gen != castGen) return;
-                    if (sv.ok) toast("电视音量 " + tv);
-                    else toast("音量调节失败：" + sv.error);
-                });
-            });
-        } catch (Throwable ignored) {
+        CastService svc = CastService.peek();
+        if (svc == null || !CastService.isCasting()) {
+            clearCastLocalUi();
+            toast("投屏会话已结束");
+            return;
         }
+        svc.adjustVolume(delta);
     }
 
     private void toggleCastMute() {
-        if (!casting || castDevice == null) return;
-        final int gen = castGen;
-        final DlnaSender.Device d = castDevice;
-        final boolean target = !castMuted;
-        try {
-            castExec.execute(() -> {
-                DlnaSender.Result r = DlnaSender.setMute(d, target);
-                castUi.post(() -> {
-                    if (!casting || gen != castGen) return;
-                    if (r.ok) {
-                        castMuted = target;
-                        updateCastPanel();
-                        toast(castMuted ? "已静音" : "已取消静音");
-                    } else {
-                        toast("静音切换失败：" + r.error);
-                    }
-                });
-            });
-        } catch (Throwable ignored) {
+        CastService svc = CastService.peek();
+        if (svc == null || !CastService.isCasting()) {
+            clearCastLocalUi();
+            toast("投屏会话已结束");
+            return;
         }
+        svc.toggleMute();
     }
 
     private void onCastStopClicked() {
-        if (!casting) return;
-        long resumePos = castPosMs;
-        DlnaSender.Device d = castDevice;
-        cleanupCastSession(true, true);
-        resumeLocalAt(resumePos);
+        CastService svc = CastService.peek();
+        if (svc != null && CastService.isCasting()) {
+            svc.stopForUser();
+            return;
+        }
+        long pos = castPosMs;
+        clearCastLocalUi();
+        resumeLocalAt(pos);
         toast("已停止投屏，回到本地播放");
     }
 
+    private void showCastDiagnostic() {
+        final String text = CastService.diagnosticText();
+        new AlertDialog.Builder(this)
+                .setTitle("投屏诊断")
+                .setMessage(text)
+                .setPositiveButton("复制", (d, w) -> {
+                    try {
+                        android.content.ClipboardManager cm = (android.content.ClipboardManager)
+                                getSystemService(CLIPBOARD_SERVICE);
+                        if (cm != null) {
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("投屏诊断", text));
+                            toast("诊断信息已复制");
+                        }
+                    } catch (Throwable e) {
+                        toast("复制失败");
+                    }
+                })
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
     private void stopCastForNavigation() {
-        if (!casting && castSession == null) {
-            try {
-                castProxy.stop();
-            } catch (Throwable ignored) {
-            }
-            return;
+        CastService svc = CastService.peek();
+        if (svc != null && CastService.isCasting()) {
+            svc.stopForNavigation();
         }
-        cleanupCastSession(true, true);
-    }
-
-    private void cleanupCastSession(boolean stopRemote, boolean stopServer) {
-        cancelPolling();
-        stopCastEvents();
-        final DlnaSender.Device dev = castDevice;
-        final CastMediaProxy.SessionInfo sess = castSession;
-        casting = false;
-        castGen++;
-        castDevice = null;
-        castSession = null;
-        castSourceUrl = "";
-        castPageUrl = "";
-        castState = "";
-        castSeenActive = false;
-        castPollFailures = 0;
-        castSeeking = false;
-        castMuted = false;
-        castEventsHint = "";
-        castFallbackToastShown = false;
-        castEventsLastAt = 0;
-        if (sess != null) {
-            try {
-                castProxy.stopSession(sess.sessionId);
-            } catch (Throwable ignored) {
-            }
-        }
-        if (stopServer) {
-            try {
-                castProxy.stop();
-            } catch (Throwable ignored) {
-            }
-        }
-        if (castPanel != null) castPanel.setVisibility(View.GONE);
-        if (castBtn != null) castBtn.setText("投屏");
-        if (stopRemote && dev != null) stopRemoteBestEffort(dev);
-    }
-
-    private void stopRemoteBestEffort(final DlnaSender.Device dev) {
-        Runnable r = () -> {
-            try {
-                DlnaSender.stop(dev);
-            } catch (Throwable ignored) {
-            }
-        };
-        if (castLeaving || castExec.isShutdown()) {
-            try {
-                Thread t = new Thread(r, "dlna-stop-exit");
-                t.setDaemon(true);
-                t.start();
-            } catch (Throwable ignored) {
-            }
-            return;
-        }
-        try {
-            castExec.execute(r);
-        } catch (Throwable e) {
-            try {
-                Thread t = new Thread(r, "dlna-stop-fallback");
-                t.setDaemon(true);
-                t.start();
-            } catch (Throwable ignored) {
-            }
-        }
-    }
-
-    private void onCastStartFailed(String err) {
-        if (!casting) return;
-        long resume = castPosMs;
-        String reason = err == null || err.trim().isEmpty() ? "接收端未响应" : err;
-        cleanupCastSession(true, true);
-        if (!castLeaving && !isFinishing()) {
-            resumeLocalAt(resume);
-            showCastDialog("投屏失败", "接收端投递失败：" + reason
-                    + "\n已保持本地播放（进度 " + fmtTime(resume) + "）。");
-        }
-    }
-
-    private void onCastTransportFailed(String reason) {
-        if (!casting) return;
-        long resume = Math.max(0, castPosMs);
-        String msg = reason == null || reason.trim().isEmpty() ? "投屏会话异常" : reason;
-        cleanupCastSession(true, true);
-        if (castLeaving || isFinishing()) return;
-        resumeLocalAt(resume);
-        showCastDialog("投屏中断", msg + "\n已自动切回本地播放，保留进度 " + fmtTime(resume) + "。");
+        clearCastLocalUi();
     }
 
     // ---------------- 换集检测（原地换源不导航） ----------------
 
     private void handlePlayerMessage(String json) {
-        if (!casting || castLeaving || json == null) return;
+        if ((!casting && !CastService.isCasting()) || castLeaving || json == null) return;
         String type = "";
         try {
             JSONObject o = new JSONObject(json);
@@ -2109,11 +1925,11 @@ public class SiteView extends Activity {
     }
 
     private void checkMediaChanged() {
-        if (!casting || castLeaving || web == null) return;
-        final int gen = castGen;
+        if ((!casting && !CastService.isCasting()) || castLeaving || web == null) return;
+        final String oldSource = castSourceUrl == null ? "" : castSourceUrl;
         try {
             web.evaluateJavascript(CAPTURE_AND_HOOKS_JS, raw -> {
-                if (!casting || gen != castGen) return;
+                if ((!casting && !CastService.isCasting()) || castLeaving) return;
                 try {
                     JSONObject o = parseJsObject(raw);
                     DlnaSender.MediaInfo info = mediaInfoFrom(o);
@@ -2138,12 +1954,15 @@ public class SiteView extends Activity {
                     if (picked.isEmpty()) {
                         String rawNew = info.url == null ? "" : info.url;
                         if (!rawNew.isEmpty() && !rawNew.startsWith("blob:")
-                                && !rawNew.equals(castSourceUrl)) {
-                            onCastTransportFailed("新片源格式暂不支持投屏");
+                                && !rawNew.equals(oldSource)) {
+                            CastService svc = CastService.peek();
+                            if (svc != null && CastService.isCasting()) {
+                                svc.failFromUi("新片源格式暂不支持投屏");
+                            }
                         }
                         return;
                     }
-                    if (picked.equals(castSourceUrl)) return;
+                    if (picked.equals(oldSource)) return;
                     if (info.title == null || info.title.trim().isEmpty()) {
                         info.title = "AgentOS 投屏";
                     }
@@ -2158,68 +1977,24 @@ public class SiteView extends Activity {
     }
 
     private void switchCastTo(final DlnaSender.MediaInfo info) {
-        if (!casting || castDevice == null) return;
-        final DlnaSender.Device dev = castDevice;
-        final CastMediaProxy.SessionInfo oldSess = castSession;
-        final int gen = ++castGen;
-        cancelPolling();
-        stopCastEvents();
+        if ((!casting && !CastService.isCasting()) || info == null
+                || info.url == null || info.url.isEmpty()) return;
+        CastService svc = CastService.peek();
+        if (svc == null || !CastService.isCasting()) {
+            clearCastLocalUi();
+            return;
+        }
         castSourceUrl = info.url;
+        castTitle = info.title == null ? "" : info.title;
         castPosMs = 0;
         castDurMs = Math.max(0, info.durationMs);
         castState = "TRANSITIONING";
-        castSeenActive = false;
-        castPollFailures = 0;
         castEventsHint = "";
-        castFallbackToastShown = false;
-        castEventsLastAt = 0;
-        castStartWall = System.currentTimeMillis();
-        if (oldSess != null) {
-            try {
-                castProxy.stopSession(oldSess.sessionId);
-            } catch (Throwable ignored) {
-            }
-        }
-        CastMediaProxy.SessionInfo newSess;
-        try {
-            String lanIp = DlnaSender.pickLanIp();
-            if (castProxy.port() <= 0) castProxy.start();
-            newSess = castProxy.createSession(info, lanIp,
-                    web != null ? web.getSettings().getUserAgentString() : "",
-                    web != null ? web.getUrl() : "");
-        } catch (Throwable e) {
-            onCastTransportFailed("切换剧集失败：" + e.getMessage());
-            return;
-        }
-        castSession = newSess;
+        castLastError = "";
         if (castPanel != null) castPanel.setVisibility(View.VISIBLE);
         updateCastPanel();
         pauseLocalMedia();
-        try {
-            castExec.execute(() -> {
-                try {
-                    DlnaSender.stop(dev);
-                } catch (Throwable ignored) {
-                }
-                castUi.post(() -> {
-                    if (gen != castGen || !casting) return;
-                    DlnaSender.cast(dev, newSess.url, info.title, newSess.mime, 0, out -> castUi.post(() -> {
-                        if (gen != castGen || !casting) return;
-                        if (!out.ok) {
-                            onCastStartFailed(out.error);
-                            return;
-                        }
-                        castState = "PLAYING";
-                        castStartWall = System.currentTimeMillis();
-                        saveLastDevice(dev);
-                        updateCastPanel();
-                        attachCastEvents(dev, gen);
-                        startPolling(gen);
-                    }));
-                });
-            });
-        } catch (Throwable ignored) {
-        }
+        svc.switchMedia(info);
     }
 
     // ---------------- 本地播放器 JS 控制 ----------------

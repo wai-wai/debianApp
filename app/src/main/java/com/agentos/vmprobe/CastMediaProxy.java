@@ -605,6 +605,12 @@ final class CastMediaProxy {
                 Log.i(TAG, "resource: client closed session=" + s.shortId() + " (" + e.getClass().getSimpleName() + ")");
                 return;
             }
+            if (e instanceof java.net.ProtocolException) {
+                // MKV 等随机读片源会并发/连续发起多个 Range 请求；个别连接在客户端读取完就关闭时
+                // 上游 HTTP 栈可能抛 ProtocolException，不应据此判定整条投屏拉流失败。
+                Log.i(TAG, "resource: protocol glitch ignored session=" + s.shortId() + " (" + e.getMessage() + ")", e);
+                return;
+            }
             Log.w(TAG, "resource: " + e.getClass().getSimpleName() + " session=" + s.shortId());
             notifyFailure(s, isMain, e.getClass().getSimpleName());
             try {
@@ -698,7 +704,8 @@ final class CastMediaProxy {
             if (range != null) conn.setRequestProperty("Range", range);
             conn.setRequestProperty("Accept", "*/*");
             conn.setRequestProperty("Accept-Encoding", "identity");
-            conn.setRequestProperty("Connection", "close");
+            // 不主动要求 Connection: close：部分 Android 版本 OkHttp 在服务端按请求关闭连接、
+            // 响应体接近 1MB 时可能抛 ProtocolException: unexpected end of stream；按 Content-Length 读完即可。
             trustLocalTlsIfNeeded(conn, cur);
             int code = conn.getResponseCode();
             if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
