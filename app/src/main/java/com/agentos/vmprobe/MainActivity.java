@@ -24924,6 +24924,12 @@ public class MainActivity extends Activity {
             public boolean castStop() {
                 return LanCastBridge.stopCast(MainActivity.this);
             }
+
+            @Override
+            public LanCastBridge.ControlResult castControl(String action, boolean hasPos, long posMs,
+                                                           int volumeSet, int volumeDelta, int muteTarget) {
+                return LanCastBridge.control(MainActivity.this, action, hasPos, posMs, volumeSet, volumeDelta, muteTarget);
+            }
         };
         int actual = LanPortal.start(this, host, prefer);
         if (actual > 0) lanPortalPrefs().edit().putInt("port", actual).apply();

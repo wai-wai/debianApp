@@ -312,8 +312,10 @@ public final class LanCastBridge {
             }
             return a.media;
         }
-        // 刚启动时 Service 可能还没完成 onCreate/onStartCommand，留短暂启动宽限
-        if (now - a.startedAt <= START_GRACE_MS) return a.media;
+        // 刚启动时 Service 可能还没完成 onCreate/onStartCommand，留短暂启动宽限；
+        // 若已有标题/页面信息且 active=false，说明会话已结束，不能继续放行 token。
+        if (now - a.startedAt <= START_GRACE_MS
+                && (s == null || s.title == null || s.title.isEmpty())) return a.media;
         clearIfSame(a);
         return null;
     }
@@ -337,15 +339,20 @@ public final class LanCastBridge {
         CastService.Snapshot s = CastService.currentSnapshot();
         long now = System.currentTimeMillis();
         if (a != null) {
+            boolean withinGrace = now - a.startedAt <= START_GRACE_MS;
+            // 仅“新 Service 已创建但尚未处理 start Intent”（无标题）时才按启动宽限算存活；
+            // 已结束的会话（有标题、active=false）必须立即清掉，避免失败后 20s 内仍显示 owned/tokenValid。
+            boolean preStart = s == null || (!s.active && (s.title == null || s.title.isEmpty()));
             boolean alive = (s != null && s.active && s.direct && PAGE_URL.equals(s.pageUrl))
-                    || (s == null && now - a.startedAt <= START_GRACE_MS);
+                    || (preStart && withinGrace);
             if (!alive || now > a.media.expiresAt) {
                 clearIfSame(a);
                 a = null;
             }
         }
         boolean owned = s != null && s.active && s.direct && PAGE_URL.equals(s.pageUrl);
-        if (!owned && a != null && (s == null || !s.active)) {
+        if (!owned && a != null && (s == null || !s.active)
+                && (s == null || s.title == null || s.title.isEmpty())) {
             // 启动宽限内 Service 还没起来：视为 owned 的过渡态
             if (now - a.startedAt <= START_GRACE_MS) owned = true;
         }
@@ -363,8 +370,70 @@ public final class LanCastBridge {
         sb.append(",\"durMs\":").append(s == null ? 0 : Math.max(0, s.durMs));
         sb.append(",\"lastError\":\"").append(js(s == null ? "" : s.lastError)).append("\"");
         sb.append(",\"tokenValid\":").append(a != null);
+        // 3.5.119：完整控制面板所需状态
+        String mime = s == null ? "" : (s.mime == null ? "" : s.mime);
+        boolean image = mime.toLowerCase(Locale.ROOT).startsWith("image/");
+        sb.append(",\"deviceName\":\"").append(js(s == null ? "" : s.deviceName)).append("\"");
+        sb.append(",\"paused\":").append(s != null && "PAUSED_PLAYBACK".equalsIgnoreCase(s.state));
+        sb.append(",\"playing\":").append(s != null && "PLAYING".equalsIgnoreCase(s.state));
+        sb.append(",\"positionMs\":").append(s == null ? 0 : Math.max(0, s.posMs));
+        sb.append(",\"durationMs\":").append(s == null ? 0 : Math.max(0, s.durMs));
+        sb.append(",\"canSeek\":").append(owned && s != null && s.canSeek);
+        sb.append(",\"canPause\":").append(owned && s != null && s.canPause);
+        sb.append(",\"canVolume\":").append(owned && s != null && s.canVolume);
+        sb.append(",\"volume\":").append(s == null ? -1 : s.volume);
+        sb.append(",\"volumeKnown\":").append(s != null && s.volumeKnown);
+        sb.append(",\"muted\":").append(s != null && s.muted);
+        sb.append(",\"mime\":\"").append(js(mime)).append("\"");
+        sb.append(",\"image\":").append(image);
         sb.append("}");
         return sb.toString();
+    }
+
+    /** 3.5.119：LanPortal 投屏控制（仅当前 LanPortal 直连共享文件会话）。 */
+    static final class ControlResult {
+        boolean ok;
+        int httpStatus = 200;
+        String error = "";
+        String message = "";
+        String action = "";
+    }
+
+    static ControlResult control(Context ctx, String action, boolean hasPos, long posMs,
+                                 int volumeSet, int volumeDelta, int muteTarget) {
+        ControlResult r = new ControlResult();
+        r.action = action == null ? "" : action;
+        CastService.Snapshot s = CastService.currentSnapshot();
+        if (s == null || !s.active) {
+            r.httpStatus = 409;
+            r.error = "当前没有进行中的投屏会话";
+            return r;
+        }
+        if (!s.direct || !PAGE_URL.equals(s.pageUrl)) {
+            r.httpStatus = 409;
+            r.error = "当前投屏会话不属于内网共享文件投屏，无法控制";
+            return r;
+        }
+        CastService svc = CastService.peek();
+        if (svc == null) {
+            r.httpStatus = 409;
+            r.error = "投屏服务未就绪，请稍后重试";
+            return r;
+        }
+        CastService.ControlOutcome out = svc.controlForBridge(action, hasPos, posMs, volumeSet, volumeDelta, muteTarget);
+        if (out == null || !out.ok) {
+            r.ok = false;
+            r.error = out == null || out.error == null || out.error.isEmpty() ? "控制失败，请稍后重试" : out.error;
+            boolean conflict = r.error.contains("不属于") || r.error.contains("没有进行中")
+                    || r.error.contains("已结束") || r.error.contains("图片投屏不支持")
+                    || r.error.contains("缺少进度") || r.error.contains("不支持的控制动作");
+            r.httpStatus = conflict ? 409 : 502;
+        } else {
+            r.ok = true;
+            r.message = out.message == null ? "" : out.message;
+        }
+        Log.i(TAG, "lan cast control action=" + r.action + " ok=" + r.ok + " err=" + r.error);
+        return r;
     }
 
     static String devicesJson(List<DeviceInfo> list) {
