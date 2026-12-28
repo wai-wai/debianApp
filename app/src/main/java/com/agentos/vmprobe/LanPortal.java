@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.RandomAccessFile;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.URLDecoder;
@@ -82,6 +83,12 @@ public final class LanPortal {
         File caFile();
         /** 证书一句话摘要（到期 + 指纹前 6 字节） */
         String certSummary();
+        /** 3.5.118：LanPortal 共享文件投屏（由 App 桥接 CastService / DlnaSender 实现） */
+        List<LanCastBridge.DeviceInfo> castDevices(boolean refresh);
+        LanCastBridge.StartResult castStart(File file, String rel, String mime, String kind,
+                                            long startMs, String udn, String lanIp, int portalPort);
+        String castStatusJson();
+        boolean castStop();
     }
 
     private static final int[] PORTS = {8086, 8087, 8089, 8091, 8094, 8096, 8097};
@@ -428,6 +435,12 @@ public final class LanPortal {
                         lines[i].substring(c + 1).trim());
             }
 
+            /* 3.5.118：只读随机 token 媒体端点（免 Basic，仅局域网 + 有效 token + 当前投屏文件） */
+            if (path.startsWith("/castmedia/")) {
+                handleCastMedia(out, s, method, path, hd);
+                return;
+            }
+
             if (!authorized(hd.get("authorization"), h.password())) {
                 drainBody(in, hd);
                 send(out, 401, "Unauthorized", "text/html; charset=utf-8",
@@ -441,6 +454,23 @@ public final class LanPortal {
 
             if ("GET".equals(method) && "/api/status".equals(path)) {
                 sendJson(out, statusJson(h));
+                return;
+            }
+            /* 3.5.118：LanPortal 共享文件投屏 API（全部需 Basic 鉴权） */
+            if ("GET".equals(method) && "/api/cast/devices".equals(path)) {
+                handleCastDevices(out, h, query);
+                return;
+            }
+            if ("POST".equals(method) && "/api/cast/start".equals(path)) {
+                handleCastStart(in, out, h, hd);
+                return;
+            }
+            if ("GET".equals(method) && "/api/cast/status".equals(path)) {
+                handleCastStatus(out, h);
+                return;
+            }
+            if ("POST".equals(method) && "/api/cast/stop".equals(path)) {
+                handleCastStop(in, out, h, hd);
                 return;
             }
             if (("GET".equals(method) || "HEAD".equals(method))
@@ -2867,6 +2897,229 @@ public final class LanPortal {
         }
     }
 
+    // ---------------- 3.5.118 LanPortal 共享文件投屏 ----------------
+
+    private static String castStatusText(int code) {
+        switch (code) {
+            case 400: return "Bad Request";
+            case 403: return "Forbidden";
+            case 404: return "Not Found";
+            case 405: return "Method Not Allowed";
+            case 409: return "Conflict";
+            case 415: return "Unsupported Media Type";
+            case 503: return "Service Unavailable";
+            default: return code >= 500 ? "Internal Server Error" : "OK";
+        }
+    }
+
+    private static String castErr(int code, String msg) {
+        return "{\"ok\":false,\"error\":\"" + jsStr(msg == null ? "投屏失败" : msg).replace("\"", "\\\"") + "\"}";
+    }
+
+    private static void handleCastDevices(OutputStream out, Host h, String query) throws IOException {
+        boolean refresh = "1".equals(parseUrlEncoded(query).get("refresh"))
+                || "true".equalsIgnoreCase(parseUrlEncoded(query).get("refresh"));
+        List<LanCastBridge.DeviceInfo> list;
+        try {
+            list = h.castDevices(refresh);
+        } catch (Throwable e) {
+            sendJson(out, 500, "Internal Server Error", castErr(500, "搜索投屏设备失败，请稍后重试"));
+            return;
+        }
+        sendJson(out, 200, "OK", LanCastBridge.devicesJson(list));
+    }
+
+    private static void handleCastStart(InputStream in, OutputStream out, Host h, Map<String, String> hd) throws IOException {
+        Map<String, String> form = readForm(in, hd);
+        String rawPath = form.get("path");
+        String udn = form.get("udn");
+        String raw = rawPath == null ? "" : rawPath.trim();
+        if (raw.isEmpty()) {
+            sendJson(out, 400, "Bad Request", castErr(400, "缺少共享文件路径"));
+            return;
+        }
+        if (raw.indexOf('\0') >= 0 || raw.indexOf('\\') >= 0 || raw.startsWith("/")
+                || raw.contains("../") || raw.equals("..") || raw.endsWith("/..") || raw.contains("/./")) {
+            sendJson(out, 403, "Forbidden", castErr(403, "路径不允许"));
+            return;
+        }
+        String rel = cleanRel(raw);
+        if (rel.isEmpty() || isTrashRel(rel) || rel.equals(UPLOAD_DIR) || rel.startsWith(UPLOAD_DIR + "/")
+                || rel.startsWith(TRASH_DIR + "/") || rel.equals(TRASH_DIR)) {
+            sendJson(out, 403, "Forbidden", castErr(403, "路径不允许"));
+            return;
+        }
+        File root = shareRoot(h);
+        if (root == null) {
+            sendJson(out, 500, "Internal Server Error", castErr(500, "共享目录不可用"));
+            return;
+        }
+        File f = safeResolve(root, rel);
+        if (f == null) {
+            sendJson(out, 403, "Forbidden", castErr(403, "路径不允许"));
+            return;
+        }
+        try {
+            if (java.nio.file.Files.isSymbolicLink(f.toPath())) {
+                sendJson(out, 403, "Forbidden", castErr(403, "不允许投屏符号链接文件"));
+                return;
+            }
+            String rc = root.getCanonicalPath();
+            String fc = f.getCanonicalPath();
+            if (!fc.startsWith(rc + File.separator)) {
+                sendJson(out, 403, "Forbidden", castErr(403, "路径不允许"));
+                return;
+            }
+        } catch (Throwable e) {
+            sendJson(out, 403, "Forbidden", castErr(403, "路径不允许"));
+            return;
+        }
+        if (!f.exists() || !f.isFile()) {
+            sendJson(out, 404, "Not Found", castErr(404, "共享文件不存在"));
+            return;
+        }
+        String mime = imageMime(f.getName());
+        if (mime == null) mime = mediaMime(f.getName());
+        if (mime == null) {
+            sendJson(out, 415, "Unsupported Media Type",
+                    castErr(415, "不支持投屏该格式，仅支持常见视频/音频/图片（MP4/WebM/MP3/M4A/FLAC/JPG/PNG/WebP/GIF/BMP）"));
+            return;
+        }
+        String kind = mime.startsWith("image/") ? "image" : (mime.startsWith("audio/") ? "audio" : "video");
+        long startMs = 0;
+        String sm = form.get("startMs");
+        if (sm == null) sm = form.get("start");
+        if (sm != null && !sm.trim().isEmpty()) {
+            try {
+                startMs = Math.max(0, Math.min(24L * 3600 * 1000, Long.parseLong(sm.trim())));
+            } catch (Throwable e) {
+                startMs = 0;
+            }
+        }
+        if ("image".equals(kind)) startMs = 0;
+        String udnClean = udn == null ? "" : udn.trim();
+        if (udnClean.isEmpty()) {
+            sendJson(out, 400, "Bad Request", castErr(400, "请先选择投屏设备"));
+            return;
+        }
+        if (udnClean.length() > 512) {
+            sendJson(out, 400, "Bad Request", castErr(400, "投屏设备标识不合法"));
+            return;
+        }
+        LanCastBridge.StartResult r;
+        try {
+            r = h.castStart(f, rel, mime, kind, startMs, udnClean, h.ip(), port());
+        } catch (Throwable e) {
+            sendJson(out, 500, "Internal Server Error", castErr(500, "启动投屏失败，请稍后重试"));
+            return;
+        }
+        if (r == null) {
+            sendJson(out, 500, "Internal Server Error", castErr(500, "启动投屏失败，请稍后重试"));
+            return;
+        }
+        if (!r.ok) {
+            int code = r.httpStatus > 0 ? r.httpStatus : 409;
+            sendJson(out, code, castStatusText(code), castErr(code, r.error));
+            return;
+        }
+        StringBuilder sb = new StringBuilder(512);
+        sb.append("{\"ok\":true")
+                .append(",\"device\":\"").append(jsStr(r.deviceName)).append("\"")
+                .append(",\"deviceIp\":\"").append(jsStr(r.deviceIp)).append("\"")
+                .append(",\"udn\":\"").append(jsStr(r.udn)).append("\"")
+                .append(",\"kind\":\"").append(jsStr(r.kind)).append("\"")
+                .append(",\"mime\":\"").append(jsStr(r.mime)).append("\"")
+                .append(",\"filename\":\"").append(jsStr(r.filename)).append("\"")
+                .append(",\"startMs\":").append(r.startMs)
+                .append(",\"imageHint\":").append(r.imageHint)
+                .append("}");
+        sendJson(out, 200, "OK", sb.toString());
+    }
+
+    private static void handleCastStatus(OutputStream out, Host h) throws IOException {
+        String st;
+        try {
+            st = h.castStatusJson();
+        } catch (Throwable e) {
+            st = null;
+        }
+        if (st == null || st.isEmpty()) st = "{\"ok\":true,\"active\":false,\"owned\":false}";
+        sendJson(out, 200, "OK", st);
+    }
+
+    private static void handleCastStop(InputStream in, OutputStream out, Host h, Map<String, String> hd) throws IOException {
+        drainBody(in, hd);
+        boolean stopped;
+        try {
+            stopped = h.castStop();
+        } catch (Throwable e) {
+            stopped = false;
+        }
+        String st;
+        try {
+            st = h.castStatusJson();
+        } catch (Throwable e) {
+            st = "";
+        }
+        boolean otherActive = !stopped && st != null
+                && st.contains("\"active\":true") && st.contains("\"owned\":false");
+        if (otherActive) {
+            sendJson(out, 409, "Conflict", castErr(409, "当前投屏不是内网共享文件会话，未停止"));
+            return;
+        }
+        sendJson(out, 200, "OK", "{\"ok\":true,\"stopped\":" + stopped + "}");
+    }
+
+    private static boolean isLanClient(InetAddress a) {
+        if (a == null) return false;
+        if (a.isLoopbackAddress() || a.isSiteLocalAddress() || a.isLinkLocalAddress()) return true;
+        byte[] b = a.getAddress();
+        if (b == null) return false;
+        if (b.length == 16) {
+            boolean mapped = true;
+            for (int i = 0; i < 10; i++) if (b[i] != 0) { mapped = false; break; }
+            if (mapped && (b[10] & 0xff) == 0xff && (b[11] & 0xff) == 0xff) {
+                int b0 = b[12] & 0xff;
+                return b0 == 10 || b0 == 127
+                        || (b0 == 172 && (b[13] & 0xff) >= 16 && (b[13] & 0xff) <= 31)
+                        || (b0 == 192 && (b[14] & 0xff) == 168)
+                        || (b0 == 169 && (b[14] & 0xff) == 254);
+            }
+        }
+        return false;
+    }
+
+    private static void handleCastMedia(OutputStream out, Socket s, String method, String path,
+                                        Map<String, String> hd) throws IOException {
+        if (!"GET".equals(method) && !"HEAD".equals(method)) {
+            sendText(out, 405, "Method Not Allowed", "只支持 GET/HEAD");
+            return;
+        }
+        if (!isLanClient(s.getInetAddress())) {
+            sendText(out, 403, "Forbidden", "仅允许局域网访问投屏媒体");
+            return;
+        }
+        String rest = path.substring("/castmedia/".length());
+        int slash = rest.indexOf('/');
+        if (slash <= 0 || slash >= rest.length() - 1) {
+            sendText(out, 404, "Not Found", "投屏媒体不存在或已失效");
+            return;
+        }
+        String token = rest.substring(0, slash);
+        String filename = rest.substring(slash + 1);
+        if (filename.indexOf('/') >= 0 || filename.indexOf('\\') >= 0 || filename.contains("..")
+                || token.length() < 16 || token.length() > 128) {
+            sendText(out, 403, "Forbidden", "投屏媒体访问被拒绝");
+            return;
+        }
+        LanCastBridge.TokenMedia tm = LanCastBridge.lookupToken(token, filename);
+        if (tm == null || tm.file == null || !tm.file.isFile()) {
+            sendText(out, 404, "Not Found", "投屏媒体不存在或已失效");
+            return;
+        }
+        sendFile(out, method, tm.file, tm.filename, true, hd == null ? null : hd.get("range"));
+    }
+
     private static java.io.File safeResolve(java.io.File root, String rel) {
         try {
             String r = rel == null ? "" : rel;
@@ -4654,6 +4907,7 @@ public final class LanPortal {
         }
         sb.append("</div>");
         sb.append("<div class=\"card\" id=\"historyCard\"><div class=\"pl-head\"><b>最近播放</b><span class=\"muted\" id=\"historyCount\">最多保留 20 条</span><button type=\"button\" class=\"obtn\" id=\"historyClear\">清空历史</button></div><div id=\"historyList\"></div><div class=\"pl-empty\" id=\"historyEmpty\">暂无最近播放记录</div></div>");
+        sb.append(castUiHtml(rel, false));
         sb.append("</div>")
                 .append("<script>(function(){var p=document.getElementById('mediaPlayer'),a=document.getElementById('autoNext');")
                 .append("var rate=document.getElementById('playRate'),modeSel=document.getElementById('playMode'),replay=document.getElementById('replayBtn'),tip=document.getElementById('resumeTip'),tipText=document.getElementById('resumeText'),over=document.getElementById('startOverBtn');")
@@ -4768,7 +5022,50 @@ public final class LanPortal {
                 .append("<img class=\"pv\" src=\"").append(attr(imgUrl)).append("\" alt=\"").append(attr(f.getName())).append("\">")
                 .append("<div class=\"bar\"><a class=\"btn\" href=\"").append(attr(fileUrl)).append("\">下载原图</a>")
                 .append("<span class=\"muted\">浏览器直接显示原图，不经过第三方服务</span></div></div>")
+                .append(castUiHtml(rel, true))
                 .append("</div></body></html>");
+        return sb.toString();
+    }
+
+    /** 3.5.118：共享文件夹音视频/图片预览页「投屏到电视」面板 + 设备发现/启动/状态/停止脚本。 */
+    private static String castUiHtml(String rel, boolean image) {
+        StringBuilder sb = new StringBuilder(8192);
+        sb.append("<style>.castcard{background:#fff;border:1px solid #e3e8f2;border-radius:14px;padding:16px;margin-top:14px}")
+                .append(".castcard .pl-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px}.castcard .pl-head .muted{color:#657086;font-size:12.5px}")
+                .append(".castcard .castrow{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px}")
+                .append(".castcard button{background:#2456d6;color:#fff;border:0;border-radius:9px;padding:8px 14px;font-size:13.5px;cursor:pointer}")
+                .append(".castcard button.gray{background:#5b6478}.castcard button[disabled]{opacity:.55;cursor:default}")
+                .append(".castcard select{border:1px solid #c9d2e3;border-radius:9px;padding:8px 10px;font-size:13.5px;max-width:100%;background:#fff;color:#1b2330}")
+                .append(".castcard .castmsg{margin-top:8px;font-size:13px;color:#2456d6;line-height:1.6;min-height:18px}")
+                .append(".castcard .castmsg.err{color:#c62828}.castcard .caststate{margin-top:8px;font-size:13.5px;color:#0f172a;background:#eef4ff;border-radius:9px;padding:9px 12px;line-height:1.6;display:none}")
+                .append(".castcard .cimgtip{margin-top:6px;font-size:12.5px;color:#8a5a00;background:#fff8e6;border-radius:8px;padding:7px 10px;display:none}")
+                .append("@media (prefers-color-scheme:dark){.castcard{background:#1b2230;border-color:#2c374b}.castcard select{background:#111827;color:#e5e7eb;border-color:#374151}.castcard .caststate{background:#172554;color:#e5e7eb}.castcard .castmsg{color:#93c5fd}.castcard .castmsg.err{color:#fca5a5}}</style>");
+        sb.append("<div class=\"card castcard\" id=\"castCard\" data-rel=\"").append(attr(rel))
+                .append("\" data-image=\"").append(image ? "1" : "0").append("\">")
+                .append("<div class=\"pl-head\"><b>📺 投屏到电视</b><span class=\"muted\">DLNA 局域网直连 · 不经过第三方服务</span></div>")
+                .append("<div class=\"castrow\"><button type=\"button\" id=\"castOpen\">投屏到电视</button>")
+                .append("<select id=\"castDev\" style=\"display:none\" aria-label=\"选择投屏设备\"></select>")
+                .append("<button type=\"button\" id=\"castStart\" style=\"display:none\">开始投屏</button>")
+                .append("<button type=\"button\" class=\"gray\" id=\"castStop\" style=\"display:none\">停止投屏</button></div>")
+                .append("<div id=\"castMsg\" class=\"castmsg\"></div>")
+                .append("<div id=\"castState\" class=\"caststate\"></div>")
+                .append("<div class=\"cimgtip\" id=\"castImgTip\">图片投屏需电视端安装 <b>AgentOS 投屏 1.0.3+</b>，或支持图片（JPEG/PNG/WebP/GIF/BMP）的 DLNA 设备。</div>")
+                .append("</div>");
+        sb.append("<script>(function(){var card=document.getElementById('castCard');if(!card)return;")
+                .append("var rel=card.getAttribute('data-rel')||'',isImage=card.getAttribute('data-image')==='1';")
+                .append("var btnOpen=document.getElementById('castOpen'),devSel=document.getElementById('castDev'),btnStart=document.getElementById('castStart'),btnStop=document.getElementById('castStop'),msg=document.getElementById('castMsg'),stateBox=document.getElementById('castState'),imgTip=document.getElementById('castImgTip');")
+                .append("if(isImage&&imgTip)imgTip.style.display='block';var poll=null,activeOwned=false;")
+                .append("function show(t,bad){msg.textContent=t||'';msg.className='castmsg'+(bad?' err':'');}")
+                .append("function fmt(ms){ms=Math.max(0,Math.round(ms||0));var s=Math.floor(ms/1000),m=Math.floor(s/60),sec=s%60;return (m<10?'0':'')+m+':'+(sec<10?'0':'')+sec;}")
+                .append("function lastUdn(){try{return localStorage.getItem('agentos.cast.lastUdn')||''}catch(e){return ''}}")
+                .append("function saveUdn(u){try{localStorage.setItem('agentos.cast.lastUdn',u||'')}catch(e){}}")
+                .append("async function api(path,opt){var r=await fetch(path,Object.assign({credentials:'same-origin',cache:'no-store'},opt||{}));var txt=await r.text();var j;try{j=JSON.parse(txt)}catch(e){j={ok:false,error:'服务返回异常'}}if(!r.ok&&j.ok!==false){j.ok=false;j.error='请求失败（'+r.status+'）'}return j;}")
+                .append("function screenState(s){if(!s||!s.ok)return;if(s.owned){activeOwned=true;stateBox.style.display='block';var p=s.durMs>0?(' · '+fmt(s.posMs)+' / '+fmt(s.durMs)):(s.posMs>0?(' · '+fmt(s.posMs)):'');stateBox.textContent='正在投屏到 '+(s.device||'电视')+(s.deviceIp?'（'+s.deviceIp+'）':'')+' · '+(s.stateText||s.state||'')+p;btnStop.style.display='inline-block';if(!poll)poll=setInterval(pollStatus,1500);}else{activeOwned=false;btnStop.style.display='none';if(s.active&&!s.owned){stateBox.style.display='block';stateBox.textContent='当前有其他投屏会话进行中（'+(s.device||'')+' · '+(s.stateText||'')+'），请先在手机投屏面板或通知栏停止后再试';show('');}else{stateBox.style.display='none';stateBox.textContent='';if(poll){clearInterval(poll);poll=null;}}}}")
+                .append("async function pollStatus(){try{var j=await api('/api/cast/status');if(j&&j.ok)screenState(j)}catch(e){}}")
+                .append("btnOpen.addEventListener('click',async function(){btnOpen.disabled=true;show('正在搜索局域网投屏设备…');try{var j=await api('/api/cast/devices?refresh=1');btnOpen.disabled=false;if(!j.ok){show(j.error||'搜索投屏设备失败',true);return}var ds=j.devices||[];if(!ds.length){devSel.style.display='none';btnStart.style.display='none';show('未发现投屏设备，请确认电视/盒子与手机在同一 Wi-Fi 并已开启投屏接收端',true);return}devSel.innerHTML='';var last=lastUdn();ds.forEach(function(d){var o=document.createElement('option');o.value=d.udn;o.textContent=(d.name||'未知设备')+(d.ip?'（'+d.ip+'）':'');if(d.udn===last)o.selected=true;devSel.appendChild(o)});devSel.style.display='inline-block';btnStart.style.display='inline-block';show('已发现 '+ds.length+' 个设备，选择后点击「开始投屏」'+(isImage?'；图片投屏需 AgentOS 投屏 1.0.3+ 或支持图片的 DLNA 设备':''));}catch(e){btnOpen.disabled=false;show('无法连接内网服务台，请确认手机与电脑在同一局域网',true)}});")
+                .append("btnStart.addEventListener('click',async function(){var udn=devSel.value;if(!udn){show('请先选择投屏设备',true);return}if(activeOwned){show('已有共享文件投屏进行中，请先停止',true);return}btnStart.disabled=true;show('正在启动投屏…');var startMs=0;if(!isImage){var p=document.getElementById('mediaPlayer');if(p&&isFinite(p.currentTime)&&p.currentTime>0)startMs=Math.round(p.currentTime*1000)}try{var body='path='+encodeURIComponent(rel)+'&udn='+encodeURIComponent(udn)+'&startMs='+encodeURIComponent(String(startMs));var j=await api('/api/cast/start',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body});btnStart.disabled=false;if(!j.ok){show(j.error||'启动投屏失败',true);return}saveUdn(udn);if(!isImage){var p2=document.getElementById('mediaPlayer');if(p2){try{p2.pause()}catch(e){}}}show(isImage?'已开始投屏图片；若电视黑屏或提示不支持，请升级接收端到 AgentOS 投屏 1.0.3+':'已开始投屏，本地预览已暂停');stateBox.style.display='block';stateBox.textContent='正在投屏到 '+(j.device||'电视')+(j.deviceIp?'（'+j.deviceIp+'）':'')+' · 正在连接…';btnStop.style.display='inline-block';if(!poll)poll=setInterval(pollStatus,1500);setTimeout(pollStatus,800)}catch(e){btnStart.disabled=false;show('无法连接内网服务台，请确认手机与电脑在同一局域网',true)}});")
+                .append("btnStop.addEventListener('click',async function(){btnStop.disabled=true;show('正在停止投屏…');try{var j=await api('/api/cast/stop',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:''});if(j.ok){show('已停止投屏，本地预览已恢复')}else{show(j.error||'停止投屏失败',true)}}catch(e){show('无法连接内网服务台，停止失败',true)}btnStop.disabled=false;setTimeout(pollStatus,300)});")
+                .append("pollStatus();})();</script>");
         return sb.toString();
     }
 

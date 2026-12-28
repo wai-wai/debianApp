@@ -1,0 +1,430 @@
+package com.agentos.vmprobe;
+
+import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
+
+import java.io.File;
+import java.net.URLEncoder;
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * 3.5.118：LanPortal 共享文件投屏桥接。
+ *
+ * <p>把内网服务台的「预览页投屏」接到 {@link CastService} / {@link DlnaSender}：
+ * 设备发现走 SSDP（短缓存），启动时只接受服务端缓存的设备 UDN 与共享目录内文件，
+ * 由 LanPortal 的只读随机 token 端点向电视提供直连 URL（不套 CastMediaProxy）。
+ */
+public final class LanCastBridge {
+
+    private static final String TAG = "LanCastBridge";
+    static final String PAGE_URL = "lanportal://cast";
+    private static final long DEVICE_CACHE_MS = 15000L;
+    private static final long DISCOVER_WAIT_MS = 3000L;
+    private static final long TOKEN_TTL_MS = 6L * 60 * 60 * 1000;
+    private static final long START_GRACE_MS = 20000L;
+    private static final SecureRandom RNG = new SecureRandom();
+
+    private static final Object LOCK = new Object();
+    private static List<DeviceInfo> cache = new ArrayList<>();
+    private static Map<String, DlnaSender.Device> cacheDevices = new LinkedHashMap<>();
+    private static long cacheAt;
+    private static Active active;
+    private static boolean listenerRegistered;
+
+    private LanCastBridge() {
+    }
+
+    public static final class DeviceInfo {
+        public String name = "";
+        public String ip = "";
+        public String udn = "";
+        public String model = "";
+    }
+
+    public static final class StartResult {
+        public boolean ok;
+        public int httpStatus = 200;
+        public String error = "";
+        public String token = "";
+        public String url = "";
+        public String filename = "";
+        public String mime = "";
+        public String kind = "";
+        public String deviceName = "";
+        public String deviceIp = "";
+        public String udn = "";
+        public long startMs;
+        public boolean imageHint;
+    }
+
+    public static final class TokenMedia {
+        final File file;
+        final String filename;
+        final String mime;
+        final String token;
+        final long expiresAt;
+
+        TokenMedia(File file, String filename, String mime, String token, long expiresAt) {
+            this.file = file;
+            this.filename = filename;
+            this.mime = mime;
+            this.token = token;
+            this.expiresAt = expiresAt;
+        }
+    }
+
+    private static final class Active {
+        final TokenMedia media;
+        final String url;
+        final long startedAt;
+
+        Active(TokenMedia media, String url, long startedAt) {
+            this.media = media;
+            this.url = url;
+            this.startedAt = startedAt;
+        }
+    }
+
+    static List<DeviceInfo> discover(Context ctx, boolean refresh) {
+        long now = System.currentTimeMillis();
+        synchronized (LOCK) {
+            if (!refresh && !cache.isEmpty() && now - cacheAt < DEVICE_CACHE_MS) {
+                return new ArrayList<>(cache);
+            }
+        }
+        final CountDownLatch latch = new CountDownLatch(1);
+        final AtomicReference<List<DlnaSender.Device>> foundRef = new AtomicReference<>();
+        DlnaSender.discover(ctx, (devices, error) -> {
+            foundRef.set(devices == null ? new ArrayList<>() : new ArrayList<>(devices));
+            latch.countDown();
+        });
+        try {
+            latch.await(DISCOVER_WAIT_MS, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        List<DlnaSender.Device> found = foundRef.get();
+        if (found == null) {
+            synchronized (LOCK) {
+                if (!cache.isEmpty()) return new ArrayList<>(cache);
+            }
+            return new ArrayList<>();
+        }
+        List<DeviceInfo> infos = new ArrayList<>();
+        Map<String, DlnaSender.Device> map = new LinkedHashMap<>();
+        for (DlnaSender.Device d : found) {
+            if (d == null || d.avControlUrl == null || d.avControlUrl.isEmpty()) continue;
+            String udn = d.udn == null ? "" : d.udn;
+            if (udn.isEmpty()) udn = d.location == null ? "" : d.location;
+            if (udn.isEmpty()) continue;
+            DeviceInfo info = new DeviceInfo();
+            info.name = d.displayName();
+            info.ip = d.ip == null ? "" : d.ip;
+            info.udn = udn;
+            info.model = d.modelName == null ? "" : d.modelName;
+            infos.add(info);
+            map.put(udn, d);
+        }
+        Collections.sort(infos, new Comparator<DeviceInfo>() {
+            @Override public int compare(DeviceInfo a, DeviceInfo b) {
+                return a.name.compareToIgnoreCase(b.name);
+            }
+        });
+        synchronized (LOCK) {
+            cache = infos;
+            cacheDevices = map;
+            cacheAt = System.currentTimeMillis();
+        }
+        return new ArrayList<>(infos);
+    }
+
+    static StartResult startCast(Context ctx, File file, String rel, String mime, String kind,
+                                 long startMs, String udn, String lanIp, int portalPort) {
+        StartResult r = new StartResult();
+        r.filename = file == null ? "" : file.getName();
+        r.mime = mime == null ? "" : mime;
+        r.kind = kind == null ? "" : kind;
+        r.startMs = Math.max(0, startMs);
+        r.imageHint = "image".equals(r.kind);
+        if (ctx == null || file == null || !file.isFile() || mime == null || mime.isEmpty()
+                || kind == null || kind.isEmpty() || udn == null || udn.isEmpty()) {
+            r.httpStatus = 400;
+            r.error = "投屏参数不完整";
+            return r;
+        }
+        if (PowerGuard.castBlockedByPower(ctx)) {
+            r.httpStatus = 409;
+            r.error = "低电保护中，已禁止新建投屏，请先充电或等电量恢复后再试";
+            return r;
+        }
+        CastService.Snapshot cur = CastService.currentSnapshot();
+        if (cur != null && cur.active) {
+            r.httpStatus = 409;
+            r.error = "已有投屏会话进行中，请先停止当前投屏";
+            return r;
+        }
+        String ip = lanIp == null ? "" : lanIp.trim();
+        if (ip.isEmpty() || "手机IP".equals(ip)) ip = DlnaSender.pickLanIp();
+        if (ip == null || ip.isEmpty() || portalPort <= 0) {
+            r.httpStatus = 503;
+            r.error = "未找到手机局域网地址或内网服务台未启动";
+            return r;
+        }
+        DlnaSender.Device dev;
+        synchronized (LOCK) {
+            dev = cacheDevices.get(udn);
+        }
+        if (dev == null) {
+            // 缓存过期或被清理：重新扫描一次（仍只使用服务端发现的设备）
+            discover(ctx, true);
+            synchronized (LOCK) {
+                dev = cacheDevices.get(udn);
+            }
+        }
+        if (dev == null) {
+            r.httpStatus = 404;
+            r.error = "投屏设备不在当前搜索列表中，请重新搜索后再试";
+            return r;
+        }
+        String token = randomHex(16);
+        String url = "http://" + ip + ":" + portalPort + "/castmedia/" + token + "/" + urlEncPath(r.filename);
+        long expiresAt = System.currentTimeMillis() + TOKEN_TTL_MS;
+        TokenMedia tm = new TokenMedia(file, r.filename, r.mime, token, expiresAt);
+        synchronized (LOCK) {
+            active = new Active(tm, url, System.currentTimeMillis());
+        }
+        ensureEndListener();
+        DlnaSender.MediaInfo info = new DlnaSender.MediaInfo();
+        info.url = url;
+        info.kind = r.kind;
+        info.title = r.filename;
+        info.pageUrl = PAGE_URL;
+        info.currentMs = r.startMs;
+        info.durationMs = 0;
+        boolean started = CastService.startCastDirect(ctx, info, dev, r.mime, PAGE_URL, r.filename);
+        if (!started) {
+            synchronized (LOCK) {
+                active = null;
+            }
+            r.httpStatus = 409;
+            r.error = PowerGuard.castBlockedByPower(ctx)
+                    ? "低电保护中，已禁止新建投屏，请先充电或等电量恢复后再试"
+                    : "启动投屏失败，请稍后重试";
+            return r;
+        }
+        r.ok = true;
+        r.token = token;
+        r.url = url;
+        r.udn = udn;
+        r.deviceName = dev.displayName();
+        r.deviceIp = dev.ip == null ? "" : dev.ip;
+        Log.i(TAG, "lan cast start rel=" + rel + " file=" + r.filename + " kind=" + r.kind
+                + " mime=" + r.mime + " udn=" + udn + " startMs=" + r.startMs);
+        return r;
+    }
+
+    private static void ensureEndListener() {
+        synchronized (LOCK) {
+            if (listenerRegistered) return;
+            listenerRegistered = true;
+        }
+        CastService.addListener(new CastService.Listener() {
+            @Override public void onCastState(CastService.Snapshot snapshot) {
+            }
+
+            @Override public void onCastEnded(CastService.EndInfo end) {
+                synchronized (LOCK) {
+                    active = null;
+                }
+            }
+
+            @Override public void onCastNotice(String message) {
+            }
+
+            @Override public void onAutoNextRequested(int gen) {
+            }
+
+            @Override public void onNextRequested() {
+            }
+        });
+    }
+
+    static boolean stopCast(Context ctx) {
+        final CountDownLatch latch = new CountDownLatch(1);
+        final boolean[] stopped = {false};
+        Handler main = new Handler(Looper.getMainLooper());
+        Runnable r = () -> {
+            try {
+                CastService s = CastService.peek();
+                if (s != null) stopped[0] = s.stopForBridge("内网共享文件投屏已停止，回到本地预览");
+            } catch (Throwable ignored) {
+            } finally {
+                latch.countDown();
+            }
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) r.run();
+        else {
+            main.post(r);
+            try {
+                latch.await(2000, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        synchronized (LOCK) {
+            active = null;
+        }
+        Log.i(TAG, "lan cast stop stopped=" + stopped[0]);
+        return stopped[0];
+    }
+
+    /** 当前内网共享文件投屏的 token 是否仍有效（只返回当前投屏文件，不暴露目录）。 */
+    static TokenMedia lookupToken(String token, String filename) {
+        Active a;
+        synchronized (LOCK) {
+            a = active;
+        }
+        if (a == null || token == null || filename == null) return null;
+        if (!a.media.token.equals(token)) return null;
+        if (!a.media.filename.equals(filename)) return null;
+        long now = System.currentTimeMillis();
+        if (now > a.media.expiresAt) {
+            clearIfSame(a);
+            return null;
+        }
+        CastService.Snapshot s = CastService.currentSnapshot();
+        if (s != null && s.active) {
+            if (!s.direct || !PAGE_URL.equals(s.pageUrl)) {
+                clearIfSame(a);
+                return null;
+            }
+            return a.media;
+        }
+        // 刚启动时 Service 可能还没完成 onCreate/onStartCommand，留短暂启动宽限
+        if (now - a.startedAt <= START_GRACE_MS) return a.media;
+        clearIfSame(a);
+        return null;
+    }
+
+    private static void clearIfSame(Active a) {
+        synchronized (LOCK) {
+            if (active == a) active = null;
+        }
+    }
+
+    private static boolean ownedActive() {
+        CastService.Snapshot s = CastService.currentSnapshot();
+        return s != null && s.active && s.direct && PAGE_URL.equals(s.pageUrl);
+    }
+
+    static String statusJson(Context ctx) {
+        Active a;
+        synchronized (LOCK) {
+            a = active;
+        }
+        CastService.Snapshot s = CastService.currentSnapshot();
+        long now = System.currentTimeMillis();
+        if (a != null) {
+            boolean alive = (s != null && s.active && s.direct && PAGE_URL.equals(s.pageUrl))
+                    || (s == null && now - a.startedAt <= START_GRACE_MS);
+            if (!alive || now > a.media.expiresAt) {
+                clearIfSame(a);
+                a = null;
+            }
+        }
+        boolean owned = s != null && s.active && s.direct && PAGE_URL.equals(s.pageUrl);
+        if (!owned && a != null && (s == null || !s.active)) {
+            // 启动宽限内 Service 还没起来：视为 owned 的过渡态
+            if (now - a.startedAt <= START_GRACE_MS) owned = true;
+        }
+        StringBuilder sb = new StringBuilder(512);
+        sb.append("{\"ok\":true");
+        sb.append(",\"active\":").append(s != null && s.active);
+        sb.append(",\"owned\":").append(owned);
+        sb.append(",\"direct\":").append(s != null && s.direct);
+        sb.append(",\"device\":\"").append(js(s == null ? "" : s.deviceName)).append("\"");
+        sb.append(",\"deviceIp\":\"").append(js(s == null ? "" : s.deviceIp)).append("\"");
+        sb.append(",\"state\":\"").append(js(s == null ? "" : s.state)).append("\"");
+        sb.append(",\"stateText\":\"").append(js(s == null ? "" : stateText(s.state))).append("\"");
+        sb.append(",\"title\":\"").append(js(s == null ? "" : s.title)).append("\"");
+        sb.append(",\"posMs\":").append(s == null ? 0 : Math.max(0, s.posMs));
+        sb.append(",\"durMs\":").append(s == null ? 0 : Math.max(0, s.durMs));
+        sb.append(",\"lastError\":\"").append(js(s == null ? "" : s.lastError)).append("\"");
+        sb.append(",\"tokenValid\":").append(a != null);
+        sb.append("}");
+        return sb.toString();
+    }
+
+    static String devicesJson(List<DeviceInfo> list) {
+        StringBuilder sb = new StringBuilder(256);
+        sb.append("{\"ok\":true,\"devices\":[");
+        if (list != null) {
+            for (int i = 0; i < list.size(); i++) {
+                DeviceInfo d = list.get(i);
+                if (i > 0) sb.append(',');
+                sb.append("{\"name\":\"").append(js(d.name)).append("\",\"ip\":\"").append(js(d.ip))
+                        .append("\",\"udn\":\"").append(js(d.udn)).append("\",\"model\":\"")
+                        .append(js(d.model)).append("\"}");
+            }
+        }
+        sb.append("]}");
+        return sb.toString();
+    }
+
+    private static String stateText(String state) {
+        String up = state == null ? "" : state.toUpperCase(Locale.ROOT);
+        if ("PLAYING".equals(up)) return "正在播放";
+        if ("PAUSED_PLAYBACK".equals(up)) return "已暂停";
+        if ("TRANSITIONING".equals(up)) return "缓冲中…";
+        if ("STOPPED".equals(up)) return "已停止";
+        if ("NO_MEDIA_PRESENT".equals(up)) return "无媒体";
+        return "已连接";
+    }
+
+    private static String randomHex(int bytes) {
+        byte[] b = new byte[bytes];
+        RNG.nextBytes(b);
+        StringBuilder sb = new StringBuilder(bytes * 2);
+        for (byte x : b) sb.append(String.format(Locale.US, "%02x", x & 0xff));
+        return sb.toString();
+    }
+
+    private static String urlEncPath(String s) {
+        try {
+            return URLEncoder.encode(s == null ? "" : s, "UTF-8").replace("+", "%20");
+        } catch (Throwable e) {
+            return "";
+        }
+    }
+
+    private static String js(String s) {
+        if (s == null) return "";
+        StringBuilder sb = new StringBuilder(s.length() + 16);
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '\\': sb.append("\\\\"); break;
+                case '"': sb.append("\\\""); break;
+                case '\n': sb.append("\\n"); break;
+                case '\r': sb.append("\\r"); break;
+                case '\t': sb.append("\\t"); break;
+                default:
+                    if (c < 0x20) sb.append(String.format(Locale.US, "\\u%04x", (int) c));
+                    else sb.append(c);
+            }
+        }
+        return sb.toString();
+    }
+}

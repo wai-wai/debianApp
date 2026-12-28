@@ -65,6 +65,9 @@ public class CastService extends Service {
     private static final String EXTRA_DEV_RC_CTRL = "dev_rc_ctrl";
     private static final String EXTRA_DEV_RC_TYPE = "dev_rc_type";
     private static final String EXTRA_DEV_RC_EVENT = "dev_rc_event";
+    /** 3.5.118：LanPortal 共享文件直连 URL 模式（TV 直拉 token 端点，不套 CastMediaProxy） */
+    private static final String EXTRA_DIRECT = "direct";
+    private static final String EXTRA_MIME = "mime";
 
     private static final Object LISTENER_LOCK = new Object();
     private static final List<Listener> listeners = new CopyOnWriteArrayList<>();
@@ -142,6 +145,9 @@ public class CastService extends Service {
         public boolean autoNextActive;
         /** 3.5.117：页面播放器报告有下一集且可切换（用于通知栏「下一集」按钮显隐与面板状态） */
         public boolean hasNext;
+        /** 3.5.118：LanPortal 共享文件直连模式（不走媒体代理、无自动连播/下一集） */
+        public boolean direct;
+        public String mime = "";
     }
 
     public static final class EndInfo {
@@ -177,6 +183,9 @@ public class CastService extends Service {
     private DlnaSender.Device device;
     private CastMediaProxy.SessionInfo session;
     private DlnaSender.MediaInfo currentInfo;
+    /** 3.5.118：LanPortal 共享文件直连模式 */
+    private boolean directMode;
+    private String directMime = "";
     private String sourceUrl = "";
     private String pageUrl = "";
     private String title = "";
@@ -228,6 +237,18 @@ public class CastService extends Service {
 
     static boolean startCast(Context ctx, DlnaSender.MediaInfo info, DlnaSender.Device dev,
                              String ua, String page, String pageTitle) {
+        return startCastInternal(ctx, info, dev, ua, page, pageTitle, false, "");
+    }
+
+    /** 3.5.118：LanPortal 共享文件直连 URL 模式启动（不套 CastMediaProxy，TV 直拉 token 端点）。 */
+    static boolean startCastDirect(Context ctx, DlnaSender.MediaInfo info, DlnaSender.Device dev,
+                                   String mime, String page, String pageTitle) {
+        return startCastInternal(ctx, info, dev, "", page, pageTitle, true, mime);
+    }
+
+    private static boolean startCastInternal(Context ctx, DlnaSender.MediaInfo info, DlnaSender.Device dev,
+                                             String ua, String page, String pageTitle,
+                                             boolean direct, String mime) {
         if (ctx == null || info == null || dev == null || info.url == null || info.url.isEmpty()) {
             return false;
         }
@@ -238,6 +259,8 @@ public class CastService extends Service {
         }
         Intent i = new Intent(ctx, CastService.class).setAction(ACTION_START);
         i.putExtra(EXTRA_URL, info.url);
+        i.putExtra(EXTRA_DIRECT, direct);
+        i.putExtra(EXTRA_MIME, mime == null ? "" : mime);
         i.putExtra(EXTRA_KIND, info.kind == null ? "" : info.kind);
         String t = info.title;
         if (t == null || t.trim().isEmpty()) t = pageTitle == null ? "" : pageTitle;
@@ -289,6 +312,14 @@ public class CastService extends Service {
         CastService s = instance;
         if (s == null) return false;
         return s.stopForLowBattery(reason);
+    }
+
+    /** 3.5.118：LanPortal 桥接停止当前内网共享文件投屏（只停止直连模式会话，不误停播放页投屏）。 */
+    boolean stopForBridge(String reason) {
+        if (!active || !directMode) return false;
+        Log.i(TAG, "lanportal cast stop requested: " + safe(reason));
+        endSession("manual", safe(reason));
+        return true;
     }
 
     /** 3.5.117：页面下一集可用性变化时刷新面板快照与通知（SiteView 调用）。 */
@@ -401,6 +432,11 @@ public class CastService extends Service {
             stopForegroundAndSelf();
             return;
         }
+        if (directMode) {
+            Log.i(TAG, "notification next ignored: direct lanportal mode");
+            notifyNotice("共享文件投屏不支持下一集");
+            return;
+        }
         if (!canNextAction()) {
             Log.i(TAG, "notification next ignored: unavailable pageHasNext=" + pageHasNext
                     + " state=" + upper(state) + " autoNextWaiting=" + autoNextWaiting);
@@ -424,7 +460,7 @@ public class CastService extends Service {
 
     private boolean canNextAction() {
         String up = upper(state);
-        return active && device != null && pageHasNext && !autoNextWaiting
+        return active && device != null && !directMode && pageHasNext && !autoNextWaiting
                 && !up.isEmpty() && !"TRANSITIONING".equals(up);
     }
 
@@ -443,6 +479,17 @@ public class CastService extends Service {
         String t = safe(intent.getStringExtra(EXTRA_TITLE));
         String pg = safe(intent.getStringExtra(EXTRA_PAGE_URL));
         String ua = safe(intent.getStringExtra(EXTRA_UA));
+        boolean wantDirect = intent.getBooleanExtra(EXTRA_DIRECT, false);
+        String wantMime = safe(intent.getStringExtra(EXTRA_MIME));
+        if (wantDirect && (wantMime.isEmpty() || !wantDirect)) {
+            // keep empty mime rejected below; direct mode requires a known content type
+        }
+        if (wantDirect && wantMime.isEmpty()) {
+            failStart("投屏参数不完整");
+            return;
+        }
+        directMode = wantDirect;
+        directMime = wantDirect ? wantMime : "";
         long startPos = Math.max(0, intent.getLongExtra(EXTRA_POS, 0));
         long startDur = Math.max(0, intent.getLongExtra(EXTRA_DUR, 0));
         if (url.isEmpty() || dev == null) {
@@ -519,6 +566,34 @@ public class CastService extends Service {
 
     private void beginSession(DlnaSender.Device dev, DlnaSender.MediaInfo info,
                               String ua, String pg) {
+        if (directMode) {
+            clearPendingEnd();
+            final int g = ++gen;
+            session = null;
+            startWall = System.currentTimeMillis();
+            seenActive = false;
+            pollFailures = 0;
+            fallbackNoticeShown = false;
+            eventsLastAt = 0;
+            lastError = "";
+            lastEndReason = "";
+            state = "TRANSITIONING";
+            Log.i(TAG, "session start direct gen=" + g + " device=" + dev.displayName()
+                    + " mime=" + directMime + " source=lanportal");
+            notifyState();
+            updateNotification(true);
+            final DlnaSender.Device d = dev;
+            final String castTitle = title;
+            final long castStart = info.currentMs;
+            final String castMime = directMime;
+            try {
+                exec.execute(() -> DlnaSender.cast(d, info.url, castTitle, castMime, castStart,
+                        out -> main.post(() -> onCastStarted(g, d, out, "直连"))));
+            } catch (Throwable e) {
+                fail("投递任务启动失败：" + safe(e.getMessage()));
+            }
+            return;
+        }
         String lanIp = DlnaSender.pickLanIp();
         if (lanIp == null || lanIp.isEmpty()) {
             failStart("未找到手机局域网地址，请先连接 Wi-Fi。");
@@ -558,26 +633,31 @@ public class CastService extends Service {
         final String castTitle = title;
         final long castStart = info.currentMs;
         try {
-            exec.execute(() -> DlnaSender.cast(d, ss.url, castTitle, ss.mime, castStart, out -> main.post(() -> {
-                if (g != gen || !active) return;
-                if (!out.ok) {
-                    fail("接收端投递失败：" + (out.error == null ? "接收端未响应" : out.error));
-                    return;
-                }
-                state = "PLAYING";
-                startWall = System.currentTimeMillis();
-                seenActive = true;
-                lastError = "";
-                saveLastDevice(d);
-                updateNotification(true);
-                notifyState();
-                if (!out.seekOk) notifyNotice("已投屏，但起始进度未能同步");
-                attachEvents(g);
-                startPolling(g);
-            })));
+            exec.execute(() -> DlnaSender.cast(d, ss.url, castTitle, ss.mime, castStart,
+                    out -> main.post(() -> onCastStarted(g, d, out, "代理"))));
         } catch (Throwable e) {
             fail("投递任务启动失败：" + safe(e.getMessage()));
         }
+    }
+
+    private void onCastStarted(int g, DlnaSender.Device d, DlnaSender.CastOutcome out, String label) {
+        if (g != gen || !active) return;
+        if (!out.ok) {
+            fail("接收端投递失败：" + (out.error == null ? "接收端未响应" : out.error));
+            return;
+        }
+        state = "PLAYING";
+        startWall = System.currentTimeMillis();
+        seenActive = true;
+        lastError = "";
+        saveLastDevice(d);
+        updateNotification(true);
+        notifyState();
+        if (!out.seekOk) {
+            notifyNotice(directMode ? "已投屏，但起始进度未能同步" : "已投屏，但起始进度未能同步");
+        }
+        attachEvents(g);
+        startPolling(g);
     }
 
     private DlnaSender.Device deviceFromIntent(Intent intent) {
@@ -643,6 +723,8 @@ public class CastService extends Service {
         EndInfo end = new EndInfo("start_failed", r, posMs, lastDeviceName, lastDeviceIp);
         deliverEnd(end);
         active = false;
+        directMode = false;
+        directMime = "";
         pageHasNext = false;
         pendingManualNext = false;
         stopForegroundAndSelf();
@@ -697,6 +779,8 @@ public class CastService extends Service {
         stopping = true;
         device = null;
         session = null;
+        directMode = false;
+        directMime = "";
         state = "";
         eventsHint = "";
         autoNextWaiting = false;
@@ -889,7 +973,12 @@ public class CastService extends Service {
     private void handleNaturalEnd() {
         if (!active) return;
         boolean enabled = isAutoNextEnabled(this);
-        Log.i(TAG, "natural end detected gen=" + gen + " autoNext=" + enabled + " pos=" + posMs + " dur=" + durMs);
+        Log.i(TAG, "natural end detected gen=" + gen + " autoNext=" + enabled + " pos=" + posMs + " dur=" + durMs
+                + " direct=" + directMode);
+        if (directMode) {
+            endSession("completed", "播放结束，已停止投屏，回到本地播放");
+            return;
+        }
         if (!enabled || device == null) {
             endSession("completed", "播放结束，已停止投屏，回到本地播放");
             return;
@@ -1054,6 +1143,10 @@ public class CastService extends Service {
 
     void switchDevice(final DlnaSender.Device newDev) {
         if (!active || device == null || newDev == null) return;
+        if (directMode) {
+            notifyNotice("共享文件投屏不支持在面板切换设备，请在预览页重新投屏");
+            return;
+        }
         if (sameDevice(device, newDev)) {
             notifyNotice("当前已投屏到该设备");
             return;
@@ -1135,6 +1228,13 @@ public class CastService extends Service {
         if (!active || device == null || info == null || info.url == null || info.url.isEmpty()) {
             if (autoNext && autoNextWaiting) {
                 autoNextFailed("获取下一集失败：片源信息为空，已停止投屏并回到本地播放");
+            }
+            return;
+        }
+        if (directMode) {
+            Log.i(TAG, "switchMedia ignored in direct lanportal mode autoNext=" + autoNext);
+            if (autoNext && autoNextWaiting) {
+                autoNextFailed("共享文件投屏不支持自动连播，已停止投屏");
             }
             return;
         }
@@ -1323,8 +1423,10 @@ public class CastService extends Service {
                 if (!active || g != gen) return;
                 final DlnaSender.Device d = device;
                 final CastMediaProxy.SessionInfo sess = session;
-                if (d == null || sess == null) return;
-                try { proxy.touchSession(sess.sessionId); } catch (Throwable ignored) {}
+                if (d == null) return;
+                if (sess != null) {
+                    try { proxy.touchSession(sess.sessionId); } catch (Throwable ignored) {}
+                }
                 try {
                     exec.execute(() -> {
                         DlnaSender.TransportStatus st = DlnaSender.status(d);
@@ -1470,6 +1572,8 @@ public class CastService extends Service {
         s.muted = muted;
         s.autoNextActive = autoNextActive;
         s.hasNext = pageHasNext && canNextAction();
+        s.direct = directMode;
+        s.mime = directMode ? directMime : "";
         if (s.active) {
             lastDeviceName = s.deviceName;
             lastDeviceIp = s.deviceIp;
@@ -1499,12 +1603,12 @@ public class CastService extends Service {
     private String formatDiag(String status, String devName, String devIp, int port,
                               String st, String hint, String t, String sid, String err, String endReason) {
         StringBuilder sb = new StringBuilder();
-        sb.append("投屏诊断（3.5.117）\n");
+        sb.append("投屏诊断（3.5.118）\n");
         sb.append("状态：").append(status);
         if (st != null && !st.isEmpty()) sb.append(" · ").append(stateLabel(st));
         sb.append("\n设备：").append(devName == null || devName.isEmpty() ? "无" : devName);
         if (devIp != null && !devIp.isEmpty()) sb.append("（").append(devIp).append("）");
-        sb.append("\n手机代理端口：").append(port > 0 ? String.valueOf(port) : "未开启");
+        sb.append("\n手机代理端口：").append(port > 0 ? String.valueOf(port) : (directMode ? "直连 URL（内网共享文件）" : "未开启"));
         if (sid != null && !sid.isEmpty()) sb.append("\n会话 ID：").append(sid);
         sb.append("\n控制方式：").append(hint == null || hint.isEmpty() ? "未连接" : hint);
         if (t != null && !t.isEmpty()) sb.append("\n片名：").append(t);
@@ -1626,11 +1730,17 @@ public class CastService extends Service {
         int port = proxy.port();
         if (port > 0) text += " · 代理 :" + port;
 
-        /* 点击通知回到 App 播放页（SiteView 已在任务栈时走 onNewIntent 重连当前会话） */
-        Intent open = new Intent(this, SiteView.class);
-        open.setAction(Intent.ACTION_VIEW);
-        String pg = pageUrl == null || pageUrl.isEmpty() ? "http://127.0.0.1:8091/" : pageUrl;
-        try { open.setData(Uri.parse(pg)); } catch (Throwable ignored) {}
+        /* 点击通知回到 App：播放页投屏回 SiteView；LanPortal 共享文件投屏回 App 主界面 */
+        Intent open;
+        if (directMode) {
+            open = getPackageManager().getLaunchIntentForPackage(getPackageName());
+            if (open == null) open = new Intent(this, SiteView.class);
+        } else {
+            open = new Intent(this, SiteView.class);
+            open.setAction(Intent.ACTION_VIEW);
+            String pg = pageUrl == null || pageUrl.isEmpty() ? "http://127.0.0.1:8091/" : pageUrl;
+            try { open.setData(Uri.parse(pg)); } catch (Throwable ignored) {}
+        }
         open.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent contentPi = PendingIntent.getActivity(this, 0, open,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);

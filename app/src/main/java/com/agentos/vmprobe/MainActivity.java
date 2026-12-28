@@ -24902,6 +24902,28 @@ public class MainActivity extends Activity {
             public String certSummary() {
                 return siteCertSummary();
             }
+
+            @Override
+            public java.util.List<LanCastBridge.DeviceInfo> castDevices(boolean refresh) {
+                return LanCastBridge.discover(MainActivity.this, refresh);
+            }
+
+            @Override
+            public LanCastBridge.StartResult castStart(File file, String rel, String mime, String kind,
+                                                       long startMs, String udn, String lanIp, int portalPort) {
+                return LanCastBridge.startCast(MainActivity.this, file, rel, mime, kind,
+                        startMs, udn, lanIp, portalPort);
+            }
+
+            @Override
+            public String castStatusJson() {
+                return LanCastBridge.statusJson(MainActivity.this);
+            }
+
+            @Override
+            public boolean castStop() {
+                return LanCastBridge.stopCast(MainActivity.this);
+            }
         };
         int actual = LanPortal.start(this, host, prefer);
         if (actual > 0) lanPortalPrefs().edit().putInt("port", actual).apply();

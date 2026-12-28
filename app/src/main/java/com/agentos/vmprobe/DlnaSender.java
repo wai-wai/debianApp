@@ -818,12 +818,15 @@ final class DlnaSender {
         String t = (title == null || title.trim().isEmpty()) ? "AgentOS 投屏" : title.trim();
         if (t.length() > 120) t = t.substring(0, 120);
         String m = (mime == null || mime.isEmpty()) ? "application/vnd.apple.mpegurl" : mime;
+        String lm = m.toLowerCase(java.util.Locale.ROOT);
+        String cls = lm.startsWith("image/") ? "object.item.imageItem.photo"
+                : (lm.startsWith("audio/") ? "object.item.audioItem.musicTrack" : "object.item.videoItem");
         return "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" "
                 + "xmlns:dc=\"http://purl.org/dc/elements/1.1/\" "
                 + "xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\">"
                 + "<item id=\"0\" parentID=\"-1\" restricted=\"1\">"
                 + "<dc:title>" + escXml(t) + "</dc:title>"
-                + "<upnp:class>object.item.videoItem</upnp:class>"
+                + "<upnp:class>" + cls + "</upnp:class>"
                 + "<res protocolInfo=\"http-get:*:" + escXml(m) + ":*\">"
                 + escXml(url) + "</res>"
                 + "</item></DIDL-Lite>";
