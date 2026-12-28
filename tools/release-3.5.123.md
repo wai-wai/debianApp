@@ -36,7 +36,7 @@
 - **3.5.120 视频列表自动连播真机**：同目录 `ep1.mp4`、`ep2.mp4`，`ep1` 自然播完 `lastEnd.reason=completed`；预览页自动跳转 `ep2.mp4`（`castAuto=1`）并自动开始投屏，状态 `PLAYING`；日志 `artifacts/3.5.123-real/autonext-real-35123.log`，截图 `autonext-real-ep1-page.png`、`autonext-real-ep2-page.png`。
 - 测试环境说明：PC 侧 `mock_dmr.py` 立即应答 `M-SEARCH` 时，`DlnaSender.discover` 3.5.121 引入的「拿到首个应答即早停」会提前结束扫描，导致只看到 `PC-Mock-DMR`；临时停止 mock 后正常发现 `AgentOS-HEY2 / V1986A / X21A`。该发现早停属后续版本待优化项（不阻塞本版 ANR 修复与单接收端投屏验证）。
 
-### 5. 构建与发版（待上传校验后补 ID）
+### 5. 构建与发版（已完成）
 
 - 分卷：`artifacts/apk-parts-3.5.123/`（12 卷 16MB + 尾部 7,479,429 B + `apk-manifest.json`）；分卷脚本 `artifacts/_split_35123.py`，本地重组校验 `recombine 192028805 True`；匿名下载校验脚本 `artifacts/_verify_35123.py`（上传 Release 后跑）。
 - 分卷清单（`apk-manifest.json`）：
@@ -56,8 +56,8 @@
 | apk.part10 | 16,777,216 | `fcdb74a2ff176715e281932fec836d5841f7ee0f3eacb39576605ed2653749ed` |
 | apk.part11 | 7,479,429 | `255c1165e5eab5a98c420dc0edd221b472a5d43412771d541d22f1940e557a8e` |
 
-- Gitee Release `v3.5.123`：待上传 13 个附件（`apk-manifest.json` + `apk.part0`~`apk.part11`），匿名逐卷/整包重组校验通过后清理 `v3.5.122` 旧 APK 分卷附件（Release 说明/tag 保留，本地 `artifacts/apk-parts-3.5.122/` 备份保留）。
-- `dist/app-update.json`、`README.md`、`tools/roadmap-remaining.md`、`tools/night-regression-3.5.123.md` 同步回填；代码 `commit` / `tag v3.5.123` / `push`。
+- **Gitee Release 已完成**：Release id `1533771` / tag `v3.5.123`（`https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.123`），附件 13 个：`apk-manifest.json` + `apk.part0`~`apk.part11`；`artifacts/_verify_35123.py` 匿名逐卷 SHA-256 与整包重组校验通过（`all_ok True`，total 192,028,805 B）；已清理 `v3.5.122` 旧 13 个 APK 分卷附件（Release 说明/tag 保留，本地 `artifacts/apk-parts-3.5.122/` 备份保留）。
+- `dist/app-update.json`、`README.md`、`tools/roadmap-remaining.md`、`tools/night-regression-3.5.123.md` 同步回填；代码提交 `7b9b951`（文档回填后随本文件再次提交）/ tag `v3.5.123` / push 已推送。
 
 ### 6. 限制与待办
 
