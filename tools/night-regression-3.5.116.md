@@ -1,0 +1,86 @@
+# 3.5.116 夜间真机回归清单（五号机 `2020ba9a`）
+
+> 目的：五号机上线后一次跑完 3.5.111 / 3.5.112 / 3.5.113 / 3.5.114 / 3.5.115 / 3.5.116 积累的主 App 真机回归，重点验收 3.5.116 投屏中远端自然播完自动连播下一集（dplayer `__agentosGoNext` + 开关 + 最后一集/超时兜底 + 不误触发），并保留 3.5.115 DASH/接收端 1.0.2 与 3.5.114 前台服务回归。
+> 设备离线时不要空等；上线后先执行 `tools/night-regression-3.5.116.ps1` 做安装/启动/采集，再按本清单逐项验收并回填 release 文档与 roadmap。
+
+## 0. 前置与保留标注
+
+- 设备：五号机 `2020ba9a`（`192.168.0.5:5555`）。`adb devices -l` 确认在线后再开始。
+- 待验版本：3.5.111（402）、3.5.112（403）、3.5.113（404）、3.5.114（405）、3.5.115（406）、3.5.116（407）。本版安装 `build-35116/app/outputs/apk/debug/app-debug.apk`（`191,974,607 B`，SHA-256 `cfc139b54b82bbe12427197cb79d7ee794a15134ed5155bf66b9bf1cab0c455d`）。
+- 五号机在 3.5.111~3.5.116 发版时离线，对应 release/roadmap 中「五号机待补测」标注**保持原样，不得提前改为已验证**；只有本轮真机通过后才回填「五号机已验证（3.5.116 夜间回归）」。
+- 接收端 1.0.2（含字幕字号修复）：`artifacts/cast115-receiver/AgentOS-CastReceiver-1.0.2.apk`（`5,536,390 B`，SHA-256 `ce1bf3f85618aec15c0db425bd667f10a4ea15584d9a1a5b653364a0ec871105`，versionName 1.0.2 / versionCode 3，minSdk 21 兼容 Android 6/10）。五号机安装接收端（`adb -s 2020ba9a install -r ...`），打开「AgentOS 投屏」并保持投屏服务开启；若 X500 `ZSSWOR59U8TCSKNF` 在线，可作为第二接收端验证。旧版 1.0.1 不支持 DASH，若作为对照需明确记录。
+- 准备 PC 侧源站：在 `D:\work\virtual\artifacts\cast111-test` 执行 `python origin_server.py`（源站 `192.168.0.63:8766`，含 3.5.116 专属 `/mock-auto-mp4.html?ep=1`、`/mock-auto-hls.html?ep=1`、`/mock-auto-frame.html` 与 `/origin/auto/{mp4,hls}/...`，3 集各 3s 短媒体；以及既有 `/mock-play.html`、`/mock-play-mp4.html`、`/mock-play-dash.html`、`/mock-play-dash-base.html`、`/mock-play-mkv.html`、`/mock-play-mkv-old.html`、`/mock-play-next.html`、`/mock-play-hls-real.html`、`/mock-play-flv.html`）。可选 `CAST_GENA_TIMEOUT=25 python mock_dmr.py`（`0.0.0.0:49170`）；本轮 3.5.116 在 AVD 中因 multicast/SSDP 限制自然播完改用真实接收端 1.0.2 验证。
+- PC 防火墙/同网段确认：手机能访问 `http://192.168.0.63:8766/...`，PC 能访问手机代理 `http://<手机IP>:8170/`、回调 `http://<手机IP>:8180/`。
+- 说明：五号机若为 Android 10（API 29）无 `POST_NOTIFICATIONS` 运行时权限，通知应直接可见；若设备为 Android 13+，首次投屏会弹通知权限请求，分别验证「允许」与「拒绝」。自动连播依赖接收端正确上报 `PLAYING`→`STOPPED`/`NO_MEDIA_PRESENT` 或 GENA `LastChange`；接收端的 `PlayerActivity` 保持前台，勿频繁切走（切走可能暂停在片尾不触发结束）。
+- 证据目录：`D:\work\virtual\artifacts\night-3.5.116\`（脚本自动创建；以下截图均存此目录）。
+
+## 1. 安装与启动自检（脚本自动完成）
+
+```powershell
+powershell -ExecutionPolicy Bypass -File D:\work\virtual\tools\night-regression-3.5.116.ps1
+```
+
+- [ ] `adb -s 2020ba9a install -r build-35116/app/outputs/apk/debug/app-debug.apk` 成功（如为 Android 10 出现外部来源确认页，按既有流程自动点掉；不要等待人工点击）。
+- [ ] `dumpsys package com.agentos.vmprobe` 显示 `versionName=3.5.116`、`versionCode=407`。
+- [ ] `dumpsys package com.agentos.castreceiver` 显示 `versionName=1.0.2`、`versionCode=3`。
+- [ ] 启动主 App 后等 8 秒，截图 `01-startup.png`，保存 `ui-01-startup.xml`、`logcat-01-startup.txt`、`dumpsys-services-01.txt`、`dumpsys-notification-01.txt`、`dumpsys-power-01.txt`、`dumpsys-wifi-01.txt`。
+- [ ] logcat 出现 `dplayer-sync[startup]` 或 UI maccms 服务详情页出现「播放页投屏脚本」卡片（3.5.113/3.5.116 回归）。
+
+## 2. 3.5.116 核心：投屏自然播完自动连播下一集（真实接收端 1.0.2）
+
+- [ ] **默认开与持久化**：安装后首次投屏（未写过 `cast_prefs`）打开面板，CheckBox「播完自动连播下一集」默认勾选，状态显示「· 自动连播下一集」；取消勾选后 `run-as com.agentos.vmprobe cat shared_prefs/cast_prefs.xml` 含 `<boolean name="autoNext" value="false" />`，日志 `SiteView: cast auto-next pref=false`；重开面板仍为未勾选；再勾选恢复 `true`。保存 `02-panel-autonext.png`、`cast-prefs.txt`。
+- [ ] **MP4 三集全链路**：打开 `/mock-auto-mp4.html?ep=1`（页面底部 `#dbg` 显示收到的 `mac-player` 消息）投真实接收端 1.0.2。三集各 3s，期待日志：ep1 `CastService: natural end detected gen=1 autoNext=true pos=3000 dur=3000` → `auto-next requested gen=2` → `SiteView: auto-next request gen=2 casting=true` → `auto-next media ready gen=2` → `switchMedia gen=3 ... autoNext=true` → 接收端 `SetAVTransportURI/Play` ep2；ep2 同链条 gen=3→4→5 投 ep3；ep3 播完 `auto-next requested gen=6` → 立即 `auto-next failed: 当前已是最后一集或没有下一集，已停止投屏并回到本地播放` → `session end kind=auto_next_end`；页面停留 ep3、`#dbg` 见 `next_fail nonext`、对话框「投屏已结束 / 当前已是最后一集或没有下一集，已停止投屏并回到本地播放 / 已切回本地播放。」；源站日志捕获 ep1/ep2/ep3。保存 `logcat-mp4-auto.txt`、`03-mp4-ep1.png`、`04-mp4-ep2-playing.png`、`05-mp4-last-ended.png`、`origin.log`。
+- [ ] **HLS 三集全链路**：打开 `/mock-auto-hls.html?ep=1` 投真实接收端，重复上述链条 ep1→ep2→ep3 自动连播，面板显示「正在播放 · 自动连播下一集 · 手机代理 :8170」与 `00:0x / 00:03`，第三集 `next_fail nonext` 停止回退本地。保存 `logcat-hls-auto.txt`、`06-hls-auto-panel.png`、`07-hls-ended.png`。
+- [ ] **开关关闭自然播完**：取消勾选后打开 `/mock-auto-mp4.html?ep=1` 投真实接收端；日志 `natural end detected ... autoNext=false pos=3000 dur=3000` → `session end kind=completed ... reason=播放结束，已停止投屏，回到本地播放`，无 `auto-next requested`，页面停留 ep1、无对话框。保存 `logcat-toggle-off.txt`、`08-toggle-off.png`。
+- [ ] **手动停止绝不触发**：长片 `/mock-play-mp4.html` 投屏中点面板「停止」（开关开与关各一次）：仅 `session end kind=manual ... reason=已停止投屏，回到本地播放`，无 `auto-next`，返回本地播放就绪（时长 80s）。保存 `logcat-manual-stop-on.txt`、`logcat-manual-stop-off.txt`。
+- [ ] **远端提前停止不误触发**：长片投屏中用主机 `adb shell am broadcast`/SOAP `Stop`（或接收端「停止投屏」）提前停止接收端（未接近片尾）：日志 `GENA event state=STOPPED` → `cast session failed: 接收端已停止播放` → `session end kind=interrupted ... reason=接收端已停止播放`，无 auto-next，UI「投屏中断」并保留进度。保存 `logcat-remote-early-stop.txt`、`09-remote-early-stop.png`。
+- [ ] **最后一集/无下一集明确提示**：第三集 `next_fail nonext` 与 `mode=hang` 两种均出现中文「当前已是最后一集或没有下一集，已停止投屏并回到本地播放」对话框并停止投屏，不无限重试。保存 `10-last-episode-dialog.png`。
+- [ ] **`__agentosGoNext` 无回调超时兜底**：打开 `/mock-auto-mp4.html?ep=1&mode=hang` 投真实接收端；ep1 自然结束后脚本不回消息，约 7s 后 `auto-next failed: 当前已是最后一集或没有下一集，已停止投屏并回到本地播放` → `session end kind=auto_next_end`，页面不卡住。保存 `logcat-hang-timeout.txt`、`11-hang-timeout.png`。
+- [ ] **页面无接口兜底（nofn）**：`/mock-play-dash.html`（11s）或 `/mock-play-mkv.html`（12s）自然播完，触发自动请求但页面无 `__agentosGoNext` → `auto-next failed: 当前页面播放器不支持自动连播（nofn），已停止投屏并回到本地播放` → `session end kind=auto_next_end`。保存 `logcat-nofn.txt`。
+- [ ] **面板「下一集」按钮（可选）**：有下一集时按钮可用；投长片时手动点击观察是否触发 `SiteView: manual next requested` 与换集（若与短集自然播完竞争，单独用长片复测并如实记录）。保存 `12-manual-next.png`。
+
+## 3. 3.5.115 DASH 与接收端 1.0.2：DASH/字幕/音轨、TV UI、标准 MKV、停止投屏（回归）
+
+- [ ] **DASH（.mpd）经主 App 代理 + 真实接收端 1.0.2**：打开 `/mock-play-dash.html` 点「投屏」→ 兼容提示应含「需 AgentOS 投屏 1.0.2+」与「通用电视/盒子对 DASH 支持不一」，确认后选真实接收端。发送端日志 `CastProxy ... session ... created kind=dash`、`mpd ok bytes=... refs=... templates=2 bases=0`；接收端日志 `DashMediaSource`、中文音轨 id=1、中文字幕 id=3、`PLAYING dur=11000`、`active cues=2`、22sp 字幕可见、自然 `STOPPED` 无 `playback error` / `ParserException` / `Invalid NAL length`（注意：自然结束后会走 3.5.116 自动连播兜底，页面无 `__agentosGoNext` 应提示 `nofn` 并回退本地，属预期）。保存 `logcat-dash.txt`、`logcat-receiver-dash.txt`、`13-dash-subtitle.png`、`13b-dash-ended.png`。
+- [ ] **DASH BaseURL/SegmentList + mock DMR 控制**：打开 `/mock-play-dash-base.html` 投 `PC-Mock-DMR`，日志 `mpd ok ... templates=0 bases>=1`（保留 query）；mock 面板 7 按钮、暂停/继续/Seek/Stop 生效，代理 Range/206 与无 token 403 符合预期。保存 `logcat-dash-base.txt`、`14-dash-mock.png`。
+- [ ] 接收端 1.0.2 首屏「就绪 / 局域网地址: <手机IP>:49152 / 投屏服务 已开启」；投屏中显示发送端 IP 与状态；保存 `15-receiver-home.png`、`16-receiver-playing.png`。
+- [ ] **标准 MKV 经主 App 代理**：`/mock-play-mkv.html` 兼容提示确认后选真实接收端 → `ProgressiveMediaSource`、`PLAYING dur=12000`、自然播完 `STOPPED`；无 `playback error`；3.5.116 下自动连播 `nofn` 提示后清理。截图 `17-mkv-playing.png`、`17b-mkv-ended.png`，保存 `logcat-mkv.txt`、`logcat-receiver-mkv.txt`。
+- [ ] **旧重封装 MKV 记录**：`/mock-play-mkv-old.html` 只记录结果（若失败记录 `Invalid integer size` / `No valid varint length mask found`，不作为通过项）。
+- [ ] **接收端「停止投屏」按钮**：投屏中点接收端「停止投屏」→ 主 App `session end kind=interrupted ... reason=接收端已停止播放`，代理端口关闭、通知消失、本地恢复；3.5.116 下不得触发自动连播。截图 `18-receiver-stop.png`，保存 `logcat-receiver-stop.txt`。
+- [ ] **音频投屏（接收端能力）**：接收端 1.0.2 支持 M4A/MP3/AAC/OGG/FLAC/WAV 与封面；若有音频 DLNA 发送端可选验，否则如实记录「继承接收端仓验证，五号机未复测」。
+- [ ] **暂停/继续/Seek/音量/静音**：对真实接收端重复基本控制并保存 logcat/截图。
+
+## 4. 3.5.114 投屏前台服务：通知、Home/后台、息屏存活与停止（回归）
+
+- [ ] 面板可见 7 个按钮（暂停/停止/换设备/音量−/静音/音量+/诊断）+ 3.5.116 新增的「下一集」与 CheckBox「播完自动连播下一集」；状态含「正在播放 · 手机代理 :8170 · 实时事件/1.5s 轮询」。截图 `19-casting-panel.png`。
+- [ ] 下拉通知栏常驻通知标题「正在投屏到 <设备名>」、正文含状态/进度/`· 代理 :端口`、动作「停止投屏」；`dumpsys activity services com.agentos.vmprobe` 含 `CastService` 且 `isForeground=true foregroundId=1002`；保存 `dumpsys-svc-casting.txt`、`dumpsys-notif-casting.txt`。
+- [ ] Home 进后台 15s：mock/源站日志持续，`dumpsys-svc-home.txt` 仍 `isForeground=true`；息屏 20~25s：`dumpsys power` 有 `agentos:cast` PARTIAL_WAKE_LOCK、`dumpsys wifi` 有 `WifiLock{agentos:cast type=1}`；唤醒返回面板自动重连进度。保存 `dumpsys-power-lock.txt`、`dumpsys-wifi-lock.txt`、`dumpsys-svc-lock.txt`、`05-return-reconnect.png`。
+- [ ] 通知栏「停止投屏」→ `session end kind=notification`，mock 收到 `Stop`，端口关闭、通知消失、本地恢复；面板停止见 3.5.116 核心；退出播放页 `✕` → `session end kind=navigation ... reason=离开播放页`，端口关闭，无「投屏中断」弹窗。保存 `logcat-notif-stop.txt`、`logcat-exit.txt`。
+- [ ] 诊断：面板「诊断」弹「投屏诊断（3.5.116）」，活动会话与空闲态各截一次；「复制」→ Toast「诊断信息已复制」，粘贴校验完整。保存 `20-diagnostic.png`、`ui-20-diag.xml`。
+
+## 5. 3.5.113 回归：DplayerSync 3.5.116 与真实 maccms 站
+
+- [ ] maccms 服务详情页（8091）「播放页投屏脚本」卡片：模板目标 `agentos-dplayer:3.5.116`、54,303 B、哈希 `65f778e2...`；对旧站点显示「可更新」，点「立即同步」后变「已是最新」，提供备份与回滚；`DplayerSyncTest` 或在设备上直接确认 `dplayer.html` 已替换。保存 `21-dplayer-sync.png`。
+- [ ] 真实 maccms 播放页投屏 HLS/MP4 起播；新版 dplayer 注入后 `__agentosGoNext`/`__agentosNextState` 可调用；自动连播在真实 maccms 播放页验证（如播放列表有下一集，播完自动切下一集；最后一集提示停止回退本地）。保存 `logcat-real-site-autonext.txt`。
+- [ ] 上次设备记忆：弹层「★ 上次使用 · <设备>」置顶默认选中、「投上次设备」、离线显示「上次设备离线」；切换设备保留进度。
+- [ ] 失败回退：源站 500 或不可达时弹「投屏中断」，保留本地进度；GENE 方言 `CAST_GENA_DIALECT=weird` 显示「实时事件」，`CAST_NO_EVENT_SUB=1` / `CAST_GENA_REJECT=1` 回落「1.5s 轮询」投屏不断。
+- [ ] 3.5.115 格式回归：HLS 真实源（`/mock-play-hls-real.html`）/ MP4 / FLV（`/mock-play-flv.html`）/ 标准 MKV 经代理投真实接收端 1.0.2 均 `PLAYING` 无错误并记录 `HlsMediaSource` / `ProgressiveMediaSource`、`GENA PLAYING dur=...` 与 `STOPPED`。注意 3.5.116 下长片自然播完会进入自动连播请求（页面无接口则 `nofn` 提示并回退本地），属预期；如需只验证播放，可在播完前手动停止。
+
+## 6. 证据落盘与收尾
+
+- [ ] `artifacts/night-3.5.116/` 包含：`01-startup.png` ~ `21-dplayer-sync.png`、`ui-*.xml`、`logcat-*.txt`、`origin.log`、`dmr.log`（如有）、`device-info.txt`、`dumpsys-*.txt`、`cast-prefs.txt`。
+- [ ] 回填 `tools/release-3.5.111.md`~`tools/release-3.5.116.md`、`README.md`、`tools/roadmap-remaining.md`：把五号机待补测改为实际结果；如失败，如实记录失败项与日志路径，不伪造通过。
+- [ ] 提交文档更新并推送；不改动已发布 tag `v3.5.116` 与对应代码提交 `fe8b73b`。
+
+## 附：常用采集命令
+
+```powershell
+$adb = 'D:\android\sdk\platform-tools\adb.exe'; $dev = '2020ba9a'
+& $adb -s $dev shell dumpsys package com.agentos.vmprobe | Select-String 'versionName=|versionCode='
+& $adb -s $dev shell run-as com.agentos.vmprobe cat shared_prefs/cast_prefs.xml
+& $adb -s $dev shell dumpsys activity services com.agentos.vmprobe | Select-String 'CastService|isForeground|foregroundId'
+& $adb -s $dev shell dumpsys power | Select-String 'mWakefulness|agentos:cast|PARTIAL_WAKE_LOCK'
+& $adb -s $dev shell 'cat /proc/net/tcp' | Select-String 'EA1F'
+& $adb -s $dev shell screencap -p /sdcard/s.png; & $adb -s $dev pull /sdcard/s.png .\shot.png
+& $adb -s $dev logcat -d -v time | Select-String 'CastService|CastProxy|DlnaSender|SiteView|CastReceiver|auto-next|natural end'
+```
