@@ -49,10 +49,10 @@
 | apk.part10 | 16,777,216 | `fcdb74a2ff176715e281932fec836d5841f7ee0f3eacb39576605ed2653749ed` |
 | apk.part11 | 7,479,429 | `4669c756387c182b561d1f72ee3ac9b6655c9519615ff344e8365783d49d72ea` |
 
-### 5. 发版（待上传校验后回填 ID）
+### 5. 发版（已完成）
 
-- Gitee Release `v3.5.124`：上传 13 个附件（`apk-manifest.json` + `apk.part0`~`apk.part11`），匿名逐卷/整包重组校验通过后清理 `v3.5.123` 旧 13 个 APK 分卷附件（Release 说明/tag 与本地 `artifacts/apk-parts-3.5.123/` 备份保留）。
-- 同步回填 `dist/app-update.json`、`README.md`、`tools/roadmap-remaining.md`、`tools/night-regression-3.5.124.md`，代码+文档 commit/tag/push。
+- **Gitee Release 已完成**：Release id `1534570` / tag `v3.5.124`（`https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.124`），13 个附件（`apk-manifest.json` + `apk.part0`~`apk.part11`）已上传；`_verify_35124.py` 匿名逐卷 SHA-256 与整包重组校验通过（`all_ok True`，total 192,028,805 B）；已清理 `v3.5.123` 旧 13 个 APK 分卷附件（Release 说明/tag 与本地备份保留）。
+- 已同步回填 `dist/app-update.json`、`README.md`、`tools/roadmap-remaining.md`、`tools/night-regression-3.5.124.md`，代码+文档 commit/tag/push（`a678b6d` + 文档收尾提交）。
 
 ### 6. 真机待补（晚上统一执行）
 
