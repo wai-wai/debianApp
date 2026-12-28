@@ -86,6 +86,8 @@ final class DlnaSender {
         String rcServiceType = "";
         String rcScpdUrl = "";
         String rcEventUrl = "";
+        /** 3.5.125：手动按 IP/端口添加并持久化的设备。 */
+        boolean manual = false;
         /** 从 SCPD 解析出的动作表（best-effort；部分老设备 SCPD 拉取会失败，不阻断控制） */
         final Set<String> avActions = new LinkedHashSet<>();
         final Set<String> rcActions = new LinkedHashSet<>();
@@ -482,12 +484,18 @@ final class DlnaSender {
         }
     }
 
-    private static List<Device> fetchDescription(String location) throws Exception {
+    static List<Device> fetchDescription(String location) throws Exception {
+        return fetchDescription(location, 2500, 3000);
+    }
+
+    /** 3.5.125：手动添加设备探测时使用较短超时，避免无效端口等待过久。 */
+    static List<Device> fetchDescription(String location, int connectTimeoutMs, int readTimeoutMs)
+            throws Exception {
         List<Device> out = new ArrayList<>();
         URL locUrl = new URL(location);
         HttpURLConnection conn = (HttpURLConnection) locUrl.openConnection();
-        conn.setConnectTimeout(2500);
-        conn.setReadTimeout(3000);
+        conn.setConnectTimeout(connectTimeoutMs);
+        conn.setReadTimeout(readTimeoutMs);
         conn.setRequestProperty("Accept", "text/xml, application/xml, */*");
         conn.setRequestProperty("User-Agent", "AgentOS-DLNA/1.0 UPnP/1.0");
         conn.setRequestProperty("Connection", "close");

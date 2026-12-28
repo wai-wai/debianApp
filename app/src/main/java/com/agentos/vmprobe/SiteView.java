@@ -27,6 +27,8 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
+import android.widget.Button;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -1806,6 +1808,24 @@ public class SiteView extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(300));
         box.addView(list, llp);
 
+        // 3.5.125：手动添加 / 删除按 IP 直连的设备
+        LinearLayout manualActions = new LinearLayout(this);
+        manualActions.setOrientation(LinearLayout.HORIZONTAL);
+        manualActions.setPadding(0, dp(8), 0, dp(4));
+        Button addManualBtn = new Button(this);
+        addManualBtn.setText("＋ 手动添加设备");
+        addManualBtn.setAllCaps(false);
+        addManualBtn.setOnClickListener(v -> showAddManualDialog());
+        Button delManualBtn = new Button(this);
+        delManualBtn.setText("删除手动设备");
+        delManualBtn.setAllCaps(false);
+        delManualBtn.setOnClickListener(v -> showDeleteManualDialog());
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        manualActions.addView(addManualBtn, blp);
+        manualActions.addView(delManualBtn, blp);
+        box.addView(manualActions);
+
         deviceDialog = new AlertDialog.Builder(this)
                 .setTitle(deviceDialogSwitchMode ? "切换投屏设备" : "选择投屏设备")
                 .setView(box)
@@ -1894,6 +1914,100 @@ public class SiteView extends Activity {
         return false;
     }
 
+    // 3.5.125：手动添加设备（IP 或 IP:端口，主动探测 desc.xml 后持久化）
+    private void showAddManualDialog() {
+        if (isFinishing()) return;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(16);
+        box.setPadding(pad, dp(8), pad, 0);
+        TextView hint = new TextView(this);
+        hint.setTextColor(Color.parseColor("#B8C2CC"));
+        hint.setTextSize(12);
+        hint.setText("输入投屏设备的 IP 或 IP:端口（如 192.168.1.20 或 192.168.1.20:49155）。\n不填端口时会依次探测 1400/49152/49153/80/8080 等常见 DLNA 端口。");
+        box.addView(hint);
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint("例如 192.168.1.20:49155");
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        box.addView(input, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView errTv = new TextView(this);
+        errTv.setTextColor(Color.parseColor("#FF6B6B"));
+        errTv.setTextSize(12);
+        errTv.setPadding(0, dp(4), 0, 0);
+        box.addView(errTv);
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("手动添加投屏设备")
+                .setView(box)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("添加", null)
+                .create();
+        dialog.setOnShowListener(d -> {
+            Button ok = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            if (ok == null) return;
+            ok.setOnClickListener(v -> {
+                String addr = input.getText() == null ? "" : input.getText().toString().trim();
+                if (addr.isEmpty()) {
+                    errTv.setText("请输入设备 IP 或 IP:端口（如 192.168.1.20:49155）");
+                    input.requestFocus();
+                    return;
+                }
+                errTv.setText("");
+                ok.setEnabled(false);
+                ok.setText("正在探测…");
+                new Thread(() -> {
+                    LanCastBridge.ManualResult r = LanCastBridge.addManualDevice(SiteView.this, addr);
+                    runOnUiThread(() -> {
+                        if (isFinishing()) return;
+                        if (r.ok) {
+                            toast(r.message == null || r.message.isEmpty() ? "已添加设备" : r.message);
+                            try {
+                                dialog.dismiss();
+                            } catch (Throwable ignored) {
+                            }
+                            if (deviceDialog != null && deviceDialog.isShowing()) refreshDiscovery();
+                        } else {
+                            ok.setEnabled(true);
+                            ok.setText("添加");
+                            errTv.setText(r.error == null || r.error.isEmpty() ? "添加设备失败" : r.error);
+                            input.requestFocus();
+                        }
+                    });
+                }, "cast-manual-add").start();
+            });
+        });
+        dialog.show();
+    }
+
+    private void showDeleteManualDialog() {
+        if (isFinishing()) return;
+        final List<DlnaSender.Device> manuals = CastManualStore.list(this);
+        if (manuals.isEmpty()) {
+            toast("没有手动添加的设备");
+            return;
+        }
+        String[] labels = new String[manuals.size()];
+        for (int i = 0; i < manuals.size(); i++) {
+            DlnaSender.Device d = manuals.get(i);
+            String ip = d.ip == null || d.ip.isEmpty() ? "" : "（" + d.ip + "）";
+            labels[i] = d.displayName() + ip;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("删除手动设备")
+                .setItems(labels, (dlg, which) -> {
+                    if (which < 0 || which >= manuals.size()) return;
+                    DlnaSender.Device d = manuals.get(which);
+                    boolean removed = LanCastBridge.removeManualDevice(SiteView.this, d.udn);
+                    toast(removed ? "已删除手动设备：" + d.displayName() : "删除失败，设备可能已不存在");
+                    if (deviceDialog != null && deviceDialog.isShowing()) refreshDiscovery();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
     private void refreshDiscovery() {
         if (deviceDialog == null) return;
         final int seq = ++discoverySeq;
@@ -1907,7 +2021,7 @@ public class SiteView extends Activity {
         }
         updateDeviceRows();
         updateDeviceActionButton();
-        DlnaSender.discover(this, (devices, error) -> castUi.post(() -> {
+        LanCastBridge.discoverDevices(this, (devices, error) -> castUi.post(() -> {
             if (seq != discoverySeq || deviceDialog == null || !deviceDialog.isShowing()) return;
             deviceDialogSearching = false;
             deviceList.clear();
@@ -1930,6 +2044,7 @@ public class SiteView extends Activity {
                             ? "未发现设备：请确认电视/盒子/接收端已开启，且与手机在同一局域网。"
                             : error;
                     if (hadLast) msg += "\n上次使用的设备「" + lastDeviceLabel() + "」当前离线或未发现";
+                    msg += "\n也可点「＋ 手动添加设备」输入 IP 或 IP:端口直连";
                     deviceStatusTv.setText(msg);
                 }
             } else if (deviceStatusTv != null) {
@@ -1954,15 +2069,17 @@ public class SiteView extends Activity {
         if (deviceList.isEmpty()) {
             Map<String, String> row = new LinkedHashMap<>();
             row.put("name", deviceDialogSearching ? "正在搜索…" : "未发现设备");
-            row.put("ip", deviceDialogSearching ? "媒体渲染端会在 1-3 秒内出现" : "点「重新搜索」重新搜索");
+            row.put("ip", deviceDialogSearching ? "媒体渲染端会在 1-3 秒内出现" : "点「重新搜索」或「＋ 手动添加设备」按 IP 直连");
             deviceRows.add(row);
         } else {
             for (DlnaSender.Device d : deviceList) {
                 Map<String, String> row = new LinkedHashMap<>();
                 boolean isLast = lastSeenDevice != null && sameDevice(d, lastSeenDevice);
-                row.put("name", (isLast ? "★ 上次使用 · " : "") + d.displayName());
+                row.put("name", (isLast ? "★ 上次使用 · " : "")
+                        + (d.manual ? "【手动】" : "") + d.displayName());
                 row.put("ip", d.ip + (d.hasRenderingControl()
                         ? " · AVTransport / RenderingControl" : " · AVTransport")
+                        + (d.manual ? " · 手动直连" : "")
                         + (isLast ? " · 已置顶" : ""));
                 deviceRows.add(row);
             }

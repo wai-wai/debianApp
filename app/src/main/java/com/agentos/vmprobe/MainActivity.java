@@ -25059,6 +25059,16 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public LanCastBridge.ManualResult castAddDevice(String addr) {
+                return LanCastBridge.addManualDevice(MainActivity.this, addr);
+            }
+
+            @Override
+            public boolean castRemoveDevice(String udn) {
+                return LanCastBridge.removeManualDevice(MainActivity.this, udn);
+            }
+
+            @Override
             public LanCastBridge.StartResult castStart(File file, String rel, String mime, String kind,
                                                        long startMs, String udn, String lanIp, int portalPort,
                                                        int playlistIndex) {

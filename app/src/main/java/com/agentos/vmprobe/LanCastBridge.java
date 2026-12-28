@@ -54,6 +54,8 @@ public final class LanCastBridge {
         public String ip = "";
         public String udn = "";
         public String model = "";
+        /** 3.5.125：来自手动添加/持久化的设备。 */
+        public boolean manual;
     }
 
     public static final class StartResult {
@@ -145,12 +147,9 @@ public final class LanCastBridge {
             Thread.currentThread().interrupt();
         }
         List<DlnaSender.Device> found = foundRef.get();
-        if (found == null) {
-            synchronized (LOCK) {
-                if (!cache.isEmpty()) return new ArrayList<>(cache);
-            }
-            return new ArrayList<>();
-        }
+        if (found == null) found = new ArrayList<>();
+        // 3.5.125：SSDP 自动发现 + 手动添加/IP 直连设备统一合并、去重、可投屏
+        found = CastManualStore.merge(ctx, found);
         List<DeviceInfo> infos = new ArrayList<>();
         Map<String, DlnaSender.Device> map = new LinkedHashMap<>();
         for (DlnaSender.Device d : found) {
@@ -163,6 +162,7 @@ public final class LanCastBridge {
             info.ip = d.ip == null ? "" : d.ip;
             info.udn = udn;
             info.model = d.modelName == null ? "" : d.modelName;
+            info.manual = d.manual || CastManualStore.isManual(ctx, d);
             infos.add(info);
             map.put(udn, d);
         }
@@ -187,6 +187,72 @@ public final class LanCastBridge {
             cacheAt = System.currentTimeMillis();
         }
         return new ArrayList<>(infos);
+    }
+
+    /** 3.5.125：SiteView 投屏设备弹层使用，返回 SSDP + 手动直连合并后的完整设备列表。 */
+    static void discoverDevices(Context ctx, DlnaSender.DiscoveryCallback cb) {
+        DlnaSender.discover(ctx, (devices, error) -> {
+            List<DlnaSender.Device> merged = CastManualStore.merge(ctx, devices);
+            try {
+                cb.onDone(merged, error);
+            } catch (Throwable ignored) {
+            }
+        });
+    }
+
+    static final class ManualResult {
+        public boolean ok;
+        public int httpStatus = 200;
+        public boolean duplicate;
+        public String error = "";
+        public String message = "";
+        public DeviceInfo device;
+    }
+
+    private static DeviceInfo toInfo(DlnaSender.Device d) {
+        if (d == null) return null;
+        DeviceInfo info = new DeviceInfo();
+        info.name = d.displayName();
+        info.ip = d.ip == null ? "" : d.ip;
+        String udn = d.udn == null ? "" : d.udn;
+        if (udn.isEmpty()) udn = d.location == null ? "" : d.location;
+        info.udn = udn;
+        info.model = d.modelName == null ? "" : d.modelName;
+        info.manual = true;
+        return info;
+    }
+
+    /** 3.5.125：手动添加 IP / IP:端口 的投屏设备（主动探测 desc.xml 并持久化）。 */
+    static ManualResult addManualDevice(Context ctx, String input) {
+        ManualResult r = new ManualResult();
+        CastManualStore.AddResult ar = CastManualStore.add(ctx, input);
+        if (!ar.ok) {
+            r.ok = false;
+            r.httpStatus = ar.httpStatus;
+            r.error = ar.error == null ? "添加设备失败" : ar.error;
+            return r;
+        }
+        synchronized (LOCK) {
+            cacheAt = 0;
+        }
+        r.ok = true;
+        r.duplicate = ar.duplicate;
+        r.device = toInfo(ar.device);
+        r.message = ar.duplicate ? "设备已存在，已更新" : "已添加设备";
+        Log.i(TAG, "manual add ok name=" + (r.device == null ? "" : r.device.name)
+                + " duplicate=" + r.duplicate);
+        return r;
+    }
+
+    /** 3.5.125：删除手动添加的设备（按 UDN/location/控制地址匹配）。 */
+    static boolean removeManualDevice(Context ctx, String key) {
+        boolean removed = CastManualStore.remove(ctx, key);
+        if (removed) {
+            synchronized (LOCK) {
+                cacheAt = 0;
+            }
+        }
+        return removed;
     }
 
     static StartResult startCast(Context ctx, File file, String rel, String mime, String kind,
@@ -232,6 +298,15 @@ public final class LanCastBridge {
             discover(ctx, true);
             synchronized (LOCK) {
                 dev = cacheDevices.get(udn);
+            }
+        }
+        if (dev == null) {
+            // 3.5.125：手动直连设备即使缓存尚未刷新，也允许直接按 UDN 找到
+            for (DlnaSender.Device m : CastManualStore.list(ctx)) {
+                if (m != null && udn.equalsIgnoreCase(m.udn)) {
+                    dev = m;
+                    break;
+                }
             }
         }
         if (dev == null) {
@@ -544,7 +619,7 @@ public final class LanCastBridge {
                 if (i > 0) sb.append(',');
                 sb.append("{\"name\":\"").append(js(d.name)).append("\",\"ip\":\"").append(js(d.ip))
                         .append("\",\"udn\":\"").append(js(d.udn)).append("\",\"model\":\"")
-                        .append(js(d.model)).append("\"}");
+                        .append(js(d.model)).append("\",\"manual\":").append(d.manual).append("}");
             }
         }
         sb.append("]}");
