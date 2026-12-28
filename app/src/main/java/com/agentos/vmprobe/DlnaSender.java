@@ -60,6 +60,11 @@ final class DlnaSender {
     private static final int SSDP_PORT = 1900;
     private static final String ST_DMR = "urn:schemas-upnp-org:device:MediaRenderer:1";
     private static final int SOAP_TIMEOUT_MS = 5000;
+    /* 3.5.124：SSDP 发现固定收集窗口。UPnP 的 MX:1 允许设备在 0~1000ms 随机延迟后
+     * 才应答，另加冗余副本约 200ms；3.5.121 的「首个应答即早停」会让立即应答的
+     * 设备（如 PC-Mock-DMR）把后续慢应答设备全部截掉。改为窗口内收全所有应答。 */
+    private static final long SSDP_COLLECT_WINDOW_MS = 1500L;
+    private static final long SSDP_RETRY_AFTER_MS = 500L;
 
     private DlnaSender() {
     }
@@ -343,20 +348,32 @@ final class DlnaSender {
                     }
                     for (String loc : locations) {
                         if (found.size() >= 24) break;
-                        try {
-                            List<Device> ds = fetchDescription(loc);
-                            for (Device d : ds) {
-                                boolean dup = false;
-                                for (Device x : found) {
-                                    if (x.key().equals(d.key()) || x.location.equals(d.location)) {
-                                        dup = true;
+                        for (int attempt = 0; attempt < 2; attempt++) {
+                            try {
+                                List<Device> ds = fetchDescription(loc);
+                                for (Device d : ds) {
+                                    boolean dup = false;
+                                    for (Device x : found) {
+                                        if (x.key().equals(d.key()) || x.location.equals(d.location)) {
+                                            dup = true;
+                                            break;
+                                        }
+                                    }
+                                    if (!dup) found.add(d);
+                                }
+                                break;
+                            } catch (Throwable e) {
+                                Log.w(TAG, "desc failed " + safeHost(loc) + " attempt=" + (attempt + 1)
+                                        + ": " + e.getClass().getSimpleName());
+                                if (attempt == 0) {
+                                    try {
+                                        Thread.sleep(150);
+                                    } catch (InterruptedException ie) {
+                                        Thread.currentThread().interrupt();
                                         break;
                                     }
                                 }
-                                if (!dup) found.add(d);
                             }
-                        } catch (Throwable e) {
-                            Log.w(TAG, "desc failed " + safeHost(loc) + ": " + e.getClass().getSimpleName());
                         }
                     }
                     if (found.isEmpty() && err.isEmpty()) err = "";
@@ -395,49 +412,63 @@ final class DlnaSender {
             DatagramPacket out = new DatagramPacket(req, req.length,
                     InetAddress.getByName(SSDP_ADDR), SSDP_PORT);
             int before = locations.size();
-            /* 3.5.121：之前每张网卡固定 3 次 × 650ms，即使第一轮已经收到应答也要干等 2 秒；
-             * 现在最多两轮（首轮 550ms），首轮拿到任何应答就不再补发，整体控制在 ~1.1s 内。 */
-            for (int attempt = 0; attempt < 2; attempt++) {
-                try {
-                    ms.send(out);
-                } catch (Throwable e) {
-                    Log.w(TAG, "ssdp send failed: " + e.getClass().getSimpleName());
-                    return;
-                }
-                boolean gotAny = false;
-                long deadline = System.currentTimeMillis() + (attempt == 0 ? 550 : 500);
-                byte[] buf = new byte[2048];
-                while (System.currentTimeMillis() < deadline) {
-                    DatagramPacket in = new DatagramPacket(buf, buf.length);
+            long startAt = System.currentTimeMillis();
+            long windowMs = collectMs > 0
+                    ? Math.max((long) collectMs, SSDP_COLLECT_WINDOW_MS)
+                    : SSDP_COLLECT_WINDOW_MS;
+            long deadline = startAt + windowMs;
+            byte[] buf = new byte[2048];
+            int sentCount = 0;
+            int replyCount = 0;
+            while (true) {
+                long now = System.currentTimeMillis();
+                if (now >= deadline) break;
+                /* 首次立即发；500ms 后补发一次（容忍丢包，同时给首轮应答留足 MX:1 的
+                 * 1000ms + 200ms 冗余到达时间）。收到任何应答都不再提前结束窗口。 */
+                if (sentCount == 0 || (sentCount == 1 && now - startAt >= SSDP_RETRY_AFTER_MS)) {
                     try {
-                        ms.receive(in);
-                    } catch (SocketTimeoutException te) {
-                        break;
+                        ms.send(out);
+                        sentCount++;
                     } catch (Throwable e) {
-                        break;
-                    }
-                    Map<String, String> h = parseSsdp(in.getData(), in.getLength());
-                    String loc = h.get("location");
-                    if (loc == null || loc.isEmpty()) continue;
-                    String usn = h.get("usn");
-                    if (usn == null) usn = "";
-                    // 只收 MediaRenderer 相关或通用应答；真正过滤交给 device.xml
-                    String st = h.get("st");
-                    if (st != null && !st.isEmpty()
-                            && !st.contains("MediaRenderer") && !st.contains("upnp:rootdevice")
-                            && !st.contains("UPnP/1.0") && !st.contains("basic:1") && !st.contains("device")) {
-                        continue;
-                    }
-                    gotAny = true;
-                    String key = loc + "|" + usn;
-                    if (seenLoc.add(key)) {
-                        locations.add(loc);
-                        if (collectMs > 0) break;
+                        Log.w(TAG, "ssdp send failed: " + e.getClass().getSimpleName());
+                        if (sentCount == 0) return;
+                        sentCount++;
                     }
                 }
-                if (collectMs > 0) break;
-                if (gotAny && locations.size() > before) break;
+                long remain = deadline - System.currentTimeMillis();
+                if (remain <= 0) break;
+                DatagramPacket in = new DatagramPacket(buf, buf.length);
+                try {
+                    ms.receive(in);
+                } catch (SocketTimeoutException te) {
+                    // 静默到 250ms 只是当前没有更多包，继续等窗口结束，不能提前返回
+                    continue;
+                } catch (Throwable e) {
+                    break;
+                }
+                replyCount++;
+                Map<String, String> h = parseSsdp(in.getData(), in.getLength());
+                String loc = h.get("location");
+                if (loc == null || loc.isEmpty()) continue;
+                String usn = h.get("usn");
+                if (usn == null) usn = "";
+                // 只收 MediaRenderer 相关或通用应答；真正过滤交给 device.xml
+                String st = h.get("st");
+                if (st != null && !st.isEmpty()
+                        && !st.contains("MediaRenderer") && !st.contains("upnp:rootdevice")
+                        && !st.contains("UPnP/1.0") && !st.contains("basic:1") && !st.contains("device")) {
+                    continue;
+                }
+                String key = loc + "|" + usn;
+                if (seenLoc.add(key)) {
+                    locations.add(loc);
+                    Log.d(TAG, "ssdp reply from " + in.getAddress().getHostAddress()
+                            + ":" + in.getPort() + " loc=" + loc);
+                }
             }
+            Log.i(TAG, "ssdp scan done on " + (local == null ? "default" : local.getHostAddress())
+                    + ": sent=" + sentCount + " replies=" + replyCount
+                    + " newLocations=" + (locations.size() - before) + " windowMs=" + windowMs);
         } catch (Throwable e) {
             Log.w(TAG, "ssdp scan failed: " + e.getClass().getSimpleName());
         }
