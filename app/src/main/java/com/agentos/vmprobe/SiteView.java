@@ -360,7 +360,7 @@ public class SiteView extends Activity {
                     try{
                       var d=e && e.data;
                       if(!d || d.source!=='mac-player') return;
-                      var payload=JSON.stringify({type:String(d.type||''),nid:String(d.nid||'')});
+                      var payload=JSON.stringify({type:String(d.type||''),nid:String(d.nid||''),reason:String(d.reason||''),autoNext:!!d.autoNext});
                       if(window.agentosUi && window.agentosUi.onPlayerMessage) window.agentosUi.onPlayerMessage(payload);
                     }catch(_e){}
                   });
@@ -400,7 +400,16 @@ public class SiteView extends Activity {
     private TextView castTimeTv;
     private TextView castPauseBtn;
     private TextView castMuteBtn;
+    private TextView castNextBtn;
     private SeekBar castSeek;
+    private android.widget.CheckBox castAutoNextCb;
+    // 3.5.116：自然播完自动连播下一集
+    private boolean castAutoNextActive;
+    private boolean castAutoNextInFlight;
+    private int castAutoNextReqGen;
+    private boolean castManualNextWaiting;
+    private Runnable castAutoNextTimeoutRunnable;
+    private Runnable castManualNextTimeoutRunnable;
 
     private AlertDialog deviceDialog;
     private TextView deviceStatusTv;
@@ -457,6 +466,14 @@ public class SiteView extends Activity {
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 if (message != null && !message.isEmpty()) toast(message);
+            });
+        }
+
+        @Override
+        public void onAutoNextRequested(int gen) {
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed() || castLeaving) return;
+                startAutoNextRequest(gen);
             });
         }
     };
@@ -1020,7 +1037,8 @@ public class SiteView extends Activity {
 
     @Override
     protected void onStop() {
-        CastService.removeListener(castListener);
+        // 3.5.116：投屏中允许 Activity 进入后台后继续接收自然播完回调并触发页面自动连播；
+        // 监听在 onDestroy 统一移除（addListener 对重复注册是幂等的）。
         super.onStop();
     }
 
@@ -1047,6 +1065,10 @@ public class SiteView extends Activity {
         }
         CastService.EndInfo end = CastService.consumePendingEnd();
         if (end != null) handleCastEnded(end);
+        int pendingAutoNext = CastService.consumePendingAutoNext();
+        if (pendingAutoNext > 0 && (casting || CastService.isCasting())) {
+            startAutoNextRequest(pendingAutoNext);
+        }
     }
 
     private void applyCastSnapshot(CastService.Snapshot s) {
@@ -1065,6 +1087,7 @@ public class SiteView extends Activity {
         castMuted = s.muted;
         castEventsHint = s.eventsHint == null ? "" : s.eventsHint;
         castLastError = s.lastError == null ? "" : s.lastError;
+        castAutoNextActive = s.autoNextActive;
         if (castBtn != null) castBtn.setText("投屏中");
         if (castPanel != null) castPanel.setVisibility(View.VISIBLE);
         updateCastPanel();
@@ -1086,6 +1109,11 @@ public class SiteView extends Activity {
         castMuted = false;
         castEventsHint = "";
         castLastError = "";
+        castAutoNextActive = false;
+        castAutoNextInFlight = false;
+        castAutoNextReqGen = 0;
+        castManualNextWaiting = false;
+        cancelCastAutoNextTimers();
         if (castPanel != null) castPanel.setVisibility(View.GONE);
         if (castBtn != null) castBtn.setText("投屏");
     }
@@ -1117,6 +1145,22 @@ public class SiteView extends Activity {
             resumeLocalAt(e.posMs);
             String msg = e.reason == null || e.reason.trim().isEmpty() ? "投屏会话异常" : e.reason;
             showCastDialog("投屏中断", msg + "\n已自动切回本地播放，保留进度 " + fmtTime(e.posMs) + "。");
+            return;
+        }
+        if ("completed".equals(kind)) {
+            resumeLocalAt(e.posMs);
+            String msg = e.reason == null || e.reason.trim().isEmpty()
+                    ? "播放结束，已停止投屏，回到本地播放" : e.reason;
+            toast(msg);
+            return;
+        }
+        if ("auto_next_end".equals(kind)) {
+            resumeLocalAt(e.posMs);
+            String msg = e.reason == null || e.reason.trim().isEmpty()
+                    ? "已到最后一集或没有下一集，已停止投屏并回到本地播放" : e.reason;
+            Log.i("SiteView", "cast auto-next ended: " + msg);
+            toast(msg);
+            showCastDialog("投屏已结束", msg + "\n已切回本地播放。");
         }
     }
 
@@ -1208,6 +1252,28 @@ public class SiteView extends Activity {
             }
         });
         castPanel.addView(timeRow);
+
+        // 3.5.116：播完自动连播下一集（默认开启，持久化 cast_prefs）+ 手动下一集
+        LinearLayout optRow = new LinearLayout(this);
+        optRow.setOrientation(LinearLayout.HORIZONTAL);
+        optRow.setGravity(Gravity.CENTER_VERTICAL);
+        castAutoNextCb = new android.widget.CheckBox(this);
+        castAutoNextCb.setText("播完自动连播下一集");
+        castAutoNextCb.setTextColor(Color.parseColor("#E6EAF0"));
+        castAutoNextCb.setTextSize(12);
+        castAutoNextCb.setPadding(0, 0, 0, 0);
+        castAutoNextCb.setChecked(CastService.isAutoNextEnabled(this));
+        castAutoNextCb.setOnCheckedChangeListener((b, checked) -> {
+            CastService.setAutoNextEnabled(this, checked);
+            Log.i("SiteView", "cast auto-next pref=" + checked);
+        });
+        LinearLayout.LayoutParams cbLp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        optRow.addView(castAutoNextCb, cbLp);
+        castNextBtn = smallBtn("下一集");
+        castNextBtn.setOnClickListener(v -> onCastNextClicked());
+        optRow.addView(castNextBtn);
+        castPanel.addView(optRow);
 
         LinearLayout btnRow = new LinearLayout(this);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -1773,6 +1839,11 @@ private void startCasting(DlnaSender.Device d) {
         castMuted = false;
         castEventsHint = "";
         castLastError = "";
+        castAutoNextActive = false;
+        castAutoNextInFlight = false;
+        castAutoNextReqGen = 0;
+        castManualNextWaiting = false;
+        cancelCastAutoNextTimers();
         if (castBtn != null) castBtn.setText("投屏中");
         if (castPanel != null) castPanel.setVisibility(View.VISIBLE);
         updateCastPanel();
@@ -1805,9 +1876,14 @@ private void startCasting(DlnaSender.Device d) {
             castPanel.setVisibility(View.GONE);
             return;
         }
+        if (castAutoNextCb != null) {
+            boolean on = CastService.isAutoNextEnabled(this);
+            if (castAutoNextCb.isChecked() != on) castAutoNextCb.setChecked(on);
+        }
         String up = castState == null ? "" : castState.toUpperCase(Locale.US);
         String label;
-        if ("PLAYING".equals(up)) label = "正在播放";
+        if (castAutoNextActive && "TRANSITIONING".equals(up)) label = "自动连播下一集…";
+        else if ("PLAYING".equals(up)) label = "正在播放";
         else if ("PAUSED_PLAYBACK".equals(up)) label = "已暂停";
         else if ("TRANSITIONING".equals(up)) label = "缓冲中…";
         else if ("STOPPED".equals(up)) label = "已停止";
@@ -1816,9 +1892,16 @@ private void startCasting(DlnaSender.Device d) {
         String status = "投屏到 " + castDeviceName
                 + (castDeviceIp == null || castDeviceIp.isEmpty() ? "" : "（" + castDeviceIp + "）")
                 + " · " + label;
+        if (castAutoNextActive && !"自动连播下一集…".equals(label)) status += " · 自动连播下一集";
         if (castProxyPort > 0) status += " · 手机代理 :" + castProxyPort;
         if (castEventsHint != null && !castEventsHint.isEmpty()) status += " · " + castEventsHint;
         castStatusTv.setText(status);
+        if (castNextBtn != null) {
+            boolean canNext = casting && !castAutoNextInFlight && !castManualNextWaiting
+                    && !"TRANSITIONING".equals(up);
+            castNextBtn.setEnabled(canNext);
+            castNextBtn.setAlpha(canNext ? 1f : 0.45f);
+        }
         if (castPauseBtn != null) {
             castPauseBtn.setText("PAUSED_PLAYBACK".equals(up) ? "继续" : "暂停");
         }
@@ -1918,28 +2001,99 @@ private void startCasting(DlnaSender.Device d) {
         clearCastLocalUi();
     }
 
-    // ---------------- 换集检测（原地换源不导航） ----------------
+    // ---------------- 换集检测（原地换源不导航）与 3.5.116 自动连播 ----------------
+
+    private void cancelCastAutoNextTimeout() {
+        if (castAutoNextTimeoutRunnable != null) {
+            castUi.removeCallbacks(castAutoNextTimeoutRunnable);
+            castAutoNextTimeoutRunnable = null;
+        }
+    }
+
+    private void cancelCastManualNextTimeout() {
+        if (castManualNextTimeoutRunnable != null) {
+            castUi.removeCallbacks(castManualNextTimeoutRunnable);
+            castManualNextTimeoutRunnable = null;
+        }
+    }
+
+    private void cancelCastAutoNextTimers() {
+        cancelCastAutoNextTimeout();
+        cancelCastManualNextTimeout();
+    }
 
     private void handlePlayerMessage(String json) {
         if ((!casting && !CastService.isCasting()) || castLeaving || json == null) return;
         String type = "";
+        String reason = "";
+        boolean autoNext = false;
         try {
             JSONObject o = new JSONObject(json);
             type = o.optString("type", "");
+            reason = o.optString("reason", "");
+            autoNext = o.optBoolean("autoNext", false);
         } catch (Throwable ignored) {
+        }
+        if ("next_fail".equals(type)) {
+            if (castAutoNextInFlight) {
+                String msg;
+                if ("nonext".equals(reason)) {
+                    msg = "当前已是最后一集或没有下一集，已停止投屏并回到本地播放";
+                } else if ("busy".equals(reason)) {
+                    msg = "播放器正在切换，未能自动连播下一集，已停止投屏并回到本地播放";
+                } else if ("notdirect".equals(reason)) {
+                    msg = "下一集不是可直接投屏的地址，已停止投屏并回到本地播放";
+                } else {
+                    msg = "获取下一集失败（" + (reason.isEmpty() ? "未知原因" : reason)
+                            + "），已停止投屏并回到本地播放";
+                }
+                failAutoNext(msg);
+            } else if (castManualNextWaiting) {
+                castManualNextWaiting = false;
+                cancelCastManualNextTimeout();
+                toast("nonext".equals(reason) ? "已是最后一集或没有下一集"
+                        : "获取下一集失败：" + (reason.isEmpty() ? "未知原因" : reason));
+            }
+            return;
         }
         if ("play_ok".equals(type) || "switch_line_ok".equals(type)
                 || "switch_next".equals(type) || "play_fail".equals(type)) {
+            if ("play_ok".equals(type) && castAutoNextInFlight
+                    && (autoNext || castAutoNextInFlight)) {
+                final int reqGen = castAutoNextReqGen;
+                castUi.postDelayed(() -> {
+                    if (castAutoNextInFlight && castAutoNextReqGen == reqGen) {
+                        checkMediaChanged(true, reqGen);
+                    }
+                }, 500);
+                return;
+            }
+            if ("play_ok".equals(type) && castManualNextWaiting) {
+                castManualNextWaiting = false;
+                cancelCastManualNextTimeout();
+            }
             castUi.postDelayed(this::checkMediaChanged, 700);
         }
     }
 
     private void checkMediaChanged() {
-        if ((!casting && !CastService.isCasting()) || castLeaving || web == null) return;
+        checkMediaChanged(false, 0);
+    }
+
+    private void checkMediaChanged(final boolean autoNext, final int reqGen) {
+        if ((!casting && !CastService.isCasting()) || castLeaving || web == null) {
+            if (autoNext) failAutoNext("页面不可用，已停止投屏并回到本地播放");
+            return;
+        }
+        if (autoNext && (!castAutoNextInFlight || castAutoNextReqGen != reqGen)) return;
         final String oldSource = castSourceUrl == null ? "" : castSourceUrl;
         try {
             web.evaluateJavascript(CAPTURE_AND_HOOKS_JS, raw -> {
-                if ((!casting && !CastService.isCasting()) || castLeaving) return;
+                if ((!casting && !CastService.isCasting()) || castLeaving) {
+                    if (autoNext) failAutoNext("页面已离开，已停止投屏并回到本地播放");
+                    return;
+                }
+                if (autoNext && (!castAutoNextInFlight || castAutoNextReqGen != reqGen)) return;
                 try {
                     JSONObject o = parseJsObject(raw);
                     DlnaSender.MediaInfo info = mediaInfoFrom(o);
@@ -1962,6 +2116,10 @@ private void startCasting(DlnaSender.Device d) {
                         }
                     }
                     if (picked.isEmpty()) {
+                        if (autoNext) {
+                            failAutoNext("获取下一集失败：未捕获到受支持的片源，已停止投屏并回到本地播放");
+                            return;
+                        }
                         String rawNew = info.url == null ? "" : info.url;
                         if (!rawNew.isEmpty() && !rawNew.startsWith("blob:")
                                 && !rawNew.equals(oldSource)) {
@@ -1972,26 +2130,193 @@ private void startCasting(DlnaSender.Device d) {
                         }
                         return;
                     }
-                    if (picked.equals(oldSource)) return;
+                    if (picked.equals(oldSource)) {
+                        if (autoNext) {
+                            failAutoNext("获取下一集失败：播放器未切换片源，已停止投屏并回到本地播放");
+                        }
+                        return;
+                    }
                     if (info.title == null || info.title.trim().isEmpty()) {
                         info.title = "AgentOS 投屏";
                     }
                     info.url = picked;
                     info.kind = kind;
-                    switchCastTo(info);
-                } catch (Throwable ignored) {
+                    if (autoNext) {
+                        castAutoNextInFlight = false;
+                        castAutoNextReqGen = 0;
+                        cancelCastAutoNextTimeout();
+                        castAutoNextActive = true;
+                    }
+                    switchCastTo(info, autoNext, reqGen);
+                } catch (Throwable e) {
+                    if (autoNext) failAutoNext("获取下一集失败：解析播放信息异常，已停止投屏并回到本地播放");
                 }
             });
-        } catch (Throwable ignored) {
+        } catch (Throwable e) {
+            if (autoNext) failAutoNext("获取下一集失败：读取页面异常，已停止投屏并回到本地播放");
         }
     }
 
+    private void invokePlayerGoNext(final boolean manual) {
+        if (web == null) {
+            if (manual) {
+                castManualNextWaiting = false;
+                cancelCastManualNextTimeout();
+                toast("当前页面不可用");
+            } else {
+                failAutoNext("页面不可用，已停止投屏并回到本地播放");
+            }
+            return;
+        }
+        String js = "(function(){try{var target=null;"
+                + "function walk(w,d){if(!w||d>6||target)return;try{if(typeof w.__agentosGoNext==='function'){target=w;return;}}catch(e){}"
+                + "try{for(var i=0;i<w.frames.length;i++){walk(w.frames[i],d+1);if(target)return;}}catch(e){}}"
+                + "walk(window,0);if(!target)return JSON.stringify({ok:false,error:'nofn'});"
+                + "try{target.__agentosGoNext();}catch(e){return JSON.stringify({ok:false,error:String(e&&e.message||e)});}"
+                + "return JSON.stringify({ok:true});}catch(e){return JSON.stringify({ok:false,error:String(e)});}})()";
+        try {
+            web.evaluateJavascript(js, raw -> {
+                try {
+                    JSONObject r = parseJsObject(raw);
+                    if (r.optBoolean("ok", false)) return;
+                    String err = r.optString("error", "");
+                    if (manual) {
+                        castManualNextWaiting = false;
+                        cancelCastManualNextTimeout();
+                        toast("没找到下一集入口：" + (err.isEmpty() ? "页面不支持" : err));
+                    } else {
+                        failAutoNext("当前页面播放器不支持自动连播（"
+                                + (err.isEmpty() ? "无下一集入口" : err)
+                                + "），已停止投屏并回到本地播放");
+                    }
+                } catch (Throwable e) {
+                    if (!manual) failAutoNext("获取下一集失败：调用播放器异常，已停止投屏并回到本地播放");
+                }
+            });
+        } catch (Throwable e) {
+            if (manual) {
+                castManualNextWaiting = false;
+                cancelCastManualNextTimeout();
+                toast("获取下一集失败");
+            } else {
+                failAutoNext("获取下一集失败：调用播放器异常，已停止投屏并回到本地播放");
+            }
+        }
+    }
+
+    private void startAutoNextRequest(int reqGen) {
+        if ((!casting && !CastService.isCasting()) || castLeaving) return;
+        if (castAutoNextInFlight && castAutoNextReqGen == reqGen) return;
+        castAutoNextInFlight = true;
+        castAutoNextReqGen = reqGen;
+        castAutoNextActive = true;
+        castManualNextWaiting = false;
+        cancelCastManualNextTimeout();
+        if (castAutoNextTimeoutRunnable != null) castUi.removeCallbacks(castAutoNextTimeoutRunnable);
+        castAutoNextTimeoutRunnable = () -> {
+            if (castAutoNextInFlight && castAutoNextReqGen == reqGen) {
+                queryNextStateAndFail(reqGen);
+            }
+        };
+        castUi.postDelayed(castAutoNextTimeoutRunnable, 7000);
+        Log.i("SiteView", "auto-next request gen=" + reqGen + " casting=" + casting);
+        invokePlayerGoNext(false);
+    }
+
+    private void queryNextStateAndFail(final int reqGen) {
+        if (!castAutoNextInFlight || castAutoNextReqGen != reqGen) return;
+        if (web == null) {
+            failAutoNext("获取下一集超时，已停止投屏并回到本地播放");
+            return;
+        }
+        String js = "(function(){try{var target=null;"
+                + "function walk(w,d){if(!w||d>6||target)return;try{if(typeof w.__agentosNextState==='function'){target=w;return;}}catch(e){}"
+                + "try{for(var i=0;i<w.frames.length;i++){walk(w.frames[i],d+1);if(target)return;}}catch(e){}}"
+                + "walk(window,0);if(!target)return JSON.stringify({found:false});var st=null;"
+                + "try{st=target.__agentosNextState();}catch(e){}return JSON.stringify({found:true,st:st||{}});"
+                + "}catch(e){return JSON.stringify({found:false,error:String(e)});}})()";
+        try {
+            web.evaluateJavascript(js, raw -> {
+                if (!castAutoNextInFlight || castAutoNextReqGen != reqGen) return;
+                String msg = "获取下一集超时，已停止投屏并回到本地播放";
+                try {
+                    JSONObject r = parseJsObject(raw);
+                    JSONObject st = r.optJSONObject("st");
+                    if (st != null) {
+                        boolean hasNext = st.optBoolean("hasNext", true);
+                        String dbg = st.optString("dbg", "");
+                        boolean busy = st.optBoolean("busy", false);
+                        if (!hasNext || dbg.contains("nonext")) {
+                            msg = "当前已是最后一集或没有下一集，已停止投屏并回到本地播放";
+                        } else if (busy) {
+                            msg = "播放器正在切换，未能自动连播下一集，已停止投屏并回到本地播放";
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+                failAutoNext(msg);
+            });
+        } catch (Throwable e) {
+            failAutoNext("获取下一集超时，已停止投屏并回到本地播放");
+        }
+    }
+
+    private void failAutoNext(String msg) {
+        if (!castAutoNextInFlight) return;
+        castAutoNextInFlight = false;
+        castAutoNextReqGen = 0;
+        castManualNextWaiting = false;
+        cancelCastAutoNextTimers();
+        Log.i("SiteView", "auto-next failed: " + msg);
+        CastService svc = CastService.peek();
+        if (svc != null && CastService.isCasting()) {
+            svc.autoNextFailed(msg);
+        } else {
+            clearCastLocalUi();
+            showCastDialog("投屏已结束", msg + "\n已切回本地播放。");
+        }
+    }
+
+    private void onCastNextClicked() {
+        if ((!casting && !CastService.isCasting()) || castLeaving || web == null) {
+            toast("当前没有投屏会话");
+            return;
+        }
+        if (castAutoNextInFlight) {
+            toast("正在自动连播下一集…");
+            return;
+        }
+        if (castManualNextWaiting) {
+            toast("正在获取下一集…");
+            return;
+        }
+        castManualNextWaiting = true;
+        cancelCastManualNextTimeout();
+        castManualNextTimeoutRunnable = () -> {
+            if (castManualNextWaiting) {
+                castManualNextWaiting = false;
+                toast("获取下一集超时");
+            }
+        };
+        castUi.postDelayed(castManualNextTimeoutRunnable, 6000);
+        Log.i("SiteView", "manual next requested");
+        invokePlayerGoNext(true);
+    }
+
     private void switchCastTo(final DlnaSender.MediaInfo info) {
+        switchCastTo(info, false, 0);
+    }
+
+    private void switchCastTo(final DlnaSender.MediaInfo info, final boolean autoNext, int reqGen) {
         if ((!casting && !CastService.isCasting()) || info == null
-                || info.url == null || info.url.isEmpty()) return;
+                || info.url == null || info.url.isEmpty()) {
+            if (autoNext) failAutoNext("获取下一集失败：片源信息为空，已停止投屏并回到本地播放");
+            return;
+        }
         CastService svc = CastService.peek();
         if (svc == null || !CastService.isCasting()) {
-            clearCastLocalUi();
+            if (autoNext) failAutoNext("投屏会话已结束，已回到本地播放");
+            else clearCastLocalUi();
             return;
         }
         castSourceUrl = info.url;
@@ -2001,10 +2326,12 @@ private void startCasting(DlnaSender.Device d) {
         castState = "TRANSITIONING";
         castEventsHint = "";
         castLastError = "";
+        castAutoNextActive = autoNext;
         if (castPanel != null) castPanel.setVisibility(View.VISIBLE);
         updateCastPanel();
         pauseLocalMedia();
-        svc.switchMedia(info);
+        if (autoNext) svc.autoNextReady(info);
+        else svc.switchMedia(info);
     }
 
     // ---------------- 本地播放器 JS 控制 ----------------

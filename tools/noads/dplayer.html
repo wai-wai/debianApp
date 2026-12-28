@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- agentos-dplayer:3.5.113 (exposes __agentosDp / __agentosHls / __agentosGetMedia; synced by AgentOS DplayerSync) -->
+<!-- agentos-dplayer:3.5.116 (exposes __agentosDp / __agentosHls / __agentosGetMedia / __agentosGoNext / __agentosNextState; synced by AgentOS DplayerSync) -->
 <html>
 <head>
 	<title>dplayer播放器</title>
@@ -776,15 +776,34 @@
 		}
 	}
 
-	/* 播完自动下一集：取下一集的播放页，在同一个 video 上换源，别整页跳（跳了就丢全屏） */
-	function macGoNext() {
-		if (macNextBusy) return;
+	/* 3.5.116：让投屏端能主动触发下一集，并把无下一集/失败明确回给父页，
+	   避免 macGoNext 静默返回后主 App 一直等待。 */
+	function macPostNextFail(reason) {
+		var r = String(reason || 'error');
+		window.__macNextDbg = 'fail:' + r;
+		try {
+			parent.postMessage({ source: 'mac-player', type: 'next_fail', reason: r, autoNext: true }, location.origin);
+		} catch (eNF) {}
+	}
+
+	/* 播完自动下一集：取下一集的播放页，在同一个 video 上换源，别整页跳（跳了就丢全屏）。
+	   auto=true 表示由投屏接收端自然播完触发；失败/无下一集时回 next_fail，不整页跳。 */
+	function macGoNext(auto) {
+		var isAuto = !!auto;
+		if (macNextBusy) {
+			if (isAuto) macPostNextFail('busy');
+			return false;
+		}
 		var pa0 = (parent && parent.player_aaaa) || {};
 		var mp0 = (parent && parent.MacPlayer) || {};
 		var curNid = parseInt(mp0.Nid || pa0.nid || 0, 10);
 		var nextLink = mp0.PlayLinkNext || pa0.link_next || '';
 		if (!nextLink) nextLink = macBuildNextHref();
-		if (!nextLink) return;
+		if (!nextLink) {
+			if (isAuto) macPostNextFail('nonext');
+			else window.__macNextDbg = 'fail:nonext';
+			return false;
+		}
 		macNextBusy = true;
 		window.__macNextDbg = 'fetch';
 		fetch(nextLink, { credentials: 'same-origin', cache: 'no-store' }).then(function (r) {
@@ -801,18 +820,54 @@
 				okNext = macLoadUrl(String(o.url).replace(/\/+$/, '') + '/index.m3u8');
 			}
 			if (!okNext) {
+				if (isAuto) {
+					macNextBusy = false;
+					macPostNextFail('notdirect');
+					return;
+				}
 				/* 下一集不是能直放的地址（要走解析页）只能整页跳，保底能接着看 */
 				top.location.href = decodeURIComponent(o.link_next || nextLink);
 				return;
 			}
 			macNextBusy = false;
 			window.__macNextDbg = 'next-ok';
-			try { parent.postMessage({ source: 'mac-player', type: 'play_ok', nid: (o && o.nid) ? String(o.nid) : '' }, location.origin); } catch (eNO) {}
+			try { parent.postMessage({ source: 'mac-player', type: 'play_ok', nid: (o && o.nid) ? String(o.nid) : '', autoNext: isAuto }, location.origin); } catch (eNO) {}
+			return true;
 		}).catch(function (e) {
-			window.__macNextDbg = 'fail:' + (e && e.message);
 			macNextBusy = false;
+			var em = (e && e.message) ? String(e.message) : 'error';
+			if (isAuto) macPostNextFail(em);
+			else window.__macNextDbg = 'fail:' + em;
+			return false;
 		});
+		return true;
 	}
+
+	function macNextState() {
+		var pa0 = (parent && parent.player_aaaa) || {};
+		var mp0 = (parent && parent.MacPlayer) || {};
+		var curNid = parseInt(mp0.Nid || pa0.nid || 0, 10);
+		var nextLink = mp0.PlayLinkNext || pa0.link_next || '';
+		if (!nextLink) nextLink = macBuildNextHref();
+		return {
+			hasNext: !!nextLink,
+			nextLink: String(nextLink || ''),
+			nid: curNid || 0,
+			busy: !!macNextBusy,
+			dbg: String(window.__macNextDbg || ''),
+			ready: typeof dp !== 'undefined' && !!dp
+		};
+	}
+
+	/* 3.5.116：暴露给 AgentOS 投屏自动连播（主 App 注入到播放器 iframe 调用） */
+	window.__agentosGoNext = function () { return macGoNext(true); };
+	window.__agentosNextState = function () { return macNextState(); };
+	try {
+		if (window.parent && window.parent !== window) {
+			window.parent.__agentosGoNext = window.__agentosGoNext;
+			window.parent.__agentosNextState = window.__agentosNextState;
+		}
+	} catch (eExp) {}
 
 	/* 当前这条线路放不出来时，父页（vod-play-failover.js）会让我们原地换到另一条线路，
 	   同样不整页跳：拿目标线路的播放页、取 m3u8、在同一个 video 上换源。 */

@@ -162,6 +162,16 @@ final class DlnaSender {
         long durationMs;
         String currentUri = "";
         boolean positionOk;
+        /** 3.5.116：STOPPED/NO_MEDIA_PRESENT 且位置已接近时长（自然播完） */
+        boolean ended;
+    }
+
+    /** 3.5.116：进度是否已到片尾附近（容差给 GENA/轮询与片尾之间的空档留余量）。 */
+    static boolean nearEnd(long posMs, long durMs) {
+        if (durMs <= 0) return false;
+        long p = Math.max(0, posMs);
+        long tol = Math.min(durMs, Math.max(2000L, durMs / 10));
+        return p >= durMs - tol;
     }
 
     // ------------------------------------------------------------------
@@ -745,6 +755,9 @@ final class DlnaSender {
         } else {
             st.error = pi.error;
         }
+        if ("STOPPED".equals(st.state) || "NO_MEDIA_PRESENT".equals(st.state)) {
+            st.ended = nearEnd(st.positionMs, st.durationMs);
+        }
         return st;
     }
 
@@ -1258,6 +1271,9 @@ final class DlnaSender {
                 eventVal(lc, "CurrentMediaDuration"), eventVal(lc, "Duration"));
         if (!dur.isEmpty()) st.durationMs = Math.max(0, parseTimeMs(dur));
         st.currentUri = firstNonEmpty(eventVal(lc, "CurrentTrackURI"), eventVal(lc, "AVTransportURI"));
+        if ("STOPPED".equals(st.state) || "NO_MEDIA_PRESENT".equals(st.state)) {
+            st.ended = nearEnd(st.positionMs, st.durationMs);
+        }
         return st;
     }
 

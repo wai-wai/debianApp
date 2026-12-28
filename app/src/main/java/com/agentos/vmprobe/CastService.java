@@ -64,11 +64,44 @@ public class CastService extends Service {
     private static volatile CastService instance;
     private static volatile EndInfo pendingEnd;
     private static volatile String lastDiag = "";
+    /** 3.5.116：Activity 暂时不在监听时，待它恢复后补发一次自动连播请求 */
+    private static volatile int pendingAutoNextGen = 0;
+
+    static final String PREF_NAME = "cast_prefs";
+    static final String PREF_AUTO_NEXT = "autoNext";
+
+    /** 3.5.116：播完自动连播下一集，默认开启。 */
+    static boolean isAutoNextEnabled(Context c) {
+        if (c == null) return true;
+        try {
+            return c.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                    .getBoolean(PREF_AUTO_NEXT, true);
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    static void setAutoNextEnabled(Context c, boolean on) {
+        if (c == null) return;
+        try {
+            c.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                    .edit().putBoolean(PREF_AUTO_NEXT, on).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    static int consumePendingAutoNext() {
+        int g = pendingAutoNextGen;
+        pendingAutoNextGen = 0;
+        return g;
+    }
 
     public interface Listener {
         void onCastState(Snapshot snapshot);
         void onCastEnded(EndInfo end);
         void onCastNotice(String message);
+        /** 3.5.116：接收端自然播完，请求页面播放器换到下一集；成功后调用 autoNextReady，失败调用 autoNextFailed。 */
+        void onAutoNextRequested(int gen);
     }
 
     public static final class Snapshot {
@@ -87,6 +120,8 @@ public class CastService extends Service {
         public long durMs;
         public long updatedAt;
         public boolean muted;
+        /** 3.5.116：当前会话由自动连播下一集触发 / 正在等待下一集 */
+        public boolean autoNextActive;
     }
 
     public static final class EndInfo {
@@ -142,6 +177,11 @@ public class CastService extends Service {
     private long lastNotifAt;
     private String lastNotifTitle = "";
     private String lastNotifText = "";
+    // 3.5.116：自然播完自动连播下一集
+    private boolean autoNextWaiting;
+    private boolean autoNextActive;
+    private int autoNextRequestGen;
+    private Runnable autoNextTimeoutRunnable;
 
     // retained for diagnostics after session ends
     private String lastDeviceName = "";
@@ -336,6 +376,10 @@ public class CastService extends Service {
         eventsHint = "";
         lastError = "";
         stopping = false;
+        autoNextWaiting = false;
+        autoNextActive = false;
+        cancelAutoNextTimeout();
+        pendingAutoNextGen = 0;
         active = true;
         try {
             startForeground(NOTIFY_ID, buildNotification());
@@ -429,6 +473,10 @@ public class CastService extends Service {
         Log.i(TAG, "service destroy active=" + active);
         cancelPolling();
         stopEvents();
+        cancelAutoNextTimeout();
+        autoNextWaiting = false;
+        autoNextActive = false;
+        pendingAutoNextGen = 0;
         try { proxy.stop(); } catch (Throwable ignored) {}
         releaseLocks();
         exec.shutdownNow();
@@ -514,6 +562,11 @@ public class CastService extends Service {
         session = null;
         state = "";
         eventsHint = "";
+        autoNextWaiting = false;
+        autoNextActive = false;
+        autoNextRequestGen = 0;
+        pendingAutoNextGen = 0;
+        cancelAutoNextTimeout();
         if (sess != null) {
             try { proxy.stopSession(sess.sessionId); } catch (Throwable ignored) {}
         }
@@ -582,6 +635,122 @@ public class CastService extends Service {
         for (Listener l : new ArrayList<>(listeners)) {
             try { l.onCastNotice(msg); } catch (Throwable ignored) {}
         }
+    }
+
+    // ------------------------------------------------------------------
+    // 3.5.116：自然播完自动连播下一集
+    // ------------------------------------------------------------------
+
+    private void cancelAutoNextTimeout() {
+        if (autoNextTimeoutRunnable != null) {
+            main.removeCallbacks(autoNextTimeoutRunnable);
+            autoNextTimeoutRunnable = null;
+        }
+    }
+
+    private void scheduleAutoNextTimeout(final int g) {
+        cancelAutoNextTimeout();
+        autoNextTimeoutRunnable = () -> {
+            if (active && gen == g && autoNextWaiting) {
+                Log.i(TAG, "auto-next timeout gen=" + g);
+                autoNextFailed("获取下一集超时，已停止投屏并回到本地播放");
+            }
+        };
+        main.postDelayed(autoNextTimeoutRunnable, 12000);
+    }
+
+    private void requestAutoNext(final int g) {
+        boolean delivered = false;
+        for (Listener l : new ArrayList<>(listeners)) {
+            try {
+                l.onAutoNextRequested(g);
+                delivered = true;
+            } catch (Throwable ignored) {
+            }
+        }
+        if (!delivered) {
+            pendingAutoNextGen = g;
+            Log.i(TAG, "auto-next queued gen=" + g + " (no listener)");
+        }
+    }
+
+    /** 页面播放器换源成功并捕获到新片源，由 SiteView 调用继续投递下一集。 */
+    void autoNextReady(final DlnaSender.MediaInfo info) {
+        if (!active || !autoNextWaiting || gen != autoNextRequestGen) return;
+        autoNextWaiting = false;
+        cancelAutoNextTimeout();
+        Log.i(TAG, "auto-next media ready gen=" + gen + " title=" + (info == null ? "" : info.title));
+        switchMedia(info, true);
+    }
+
+    /** 页面无下一集/换源失败/超时，由 SiteView 或服务超时调用；停止投屏并回退本地。 */
+    void autoNextFailed(String reason) {
+        if (!active || !autoNextWaiting) return;
+        autoNextWaiting = false;
+        cancelAutoNextTimeout();
+        String r = safe(reason);
+        if (r.isEmpty()) r = "已到最后一集或没有下一集，已停止投屏并回到本地播放";
+        Log.i(TAG, "auto-next failed gen=" + gen + " reason=" + r);
+        endSession("auto_next_end", r);
+    }
+
+    private boolean looksLikeNaturalEnd(DlnaSender.TransportStatus st, String prevUp) {
+        if (!"PLAYING".equals(prevUp)) return false;
+        long p = posMs;
+        long d = durMs;
+        if (st != null) {
+            if (st.positionOk) p = Math.max(p, st.positionMs);
+            if (st.durationMs > 0) d = st.durationMs;
+            if (st.ended) {
+                if (d > 0) { durMs = d; posMs = d; }
+                return true;
+            }
+        }
+        if (DlnaSender.nearEnd(p, d)) {
+            durMs = d;
+            posMs = d;
+            return true;
+        }
+        return false;
+    }
+
+    private void handleNaturalEnd() {
+        if (!active) return;
+        boolean enabled = isAutoNextEnabled(this);
+        Log.i(TAG, "natural end detected gen=" + gen + " autoNext=" + enabled + " pos=" + posMs + " dur=" + durMs);
+        if (!enabled || device == null) {
+            endSession("completed", "播放结束，已停止投屏，回到本地播放");
+            return;
+        }
+        final int g = ++gen;
+        autoNextRequestGen = g;
+        autoNextWaiting = true;
+        autoNextActive = true;
+        cancelPolling();
+        stopEvents();
+        if (session != null) {
+            try { proxy.stopSession(session.sessionId); } catch (Throwable ignored) {}
+        }
+        session = null;
+        final DlnaSender.Device dev = device;
+        state = "TRANSITIONING";
+        eventsHint = "";
+        lastError = "";
+        if (durMs > 0) posMs = durMs;
+        if (dev != null) {
+            try {
+                exec.execute(() -> {
+                    try { DlnaSender.stop(dev); } catch (Throwable ignored) {}
+                });
+            } catch (Throwable ignored) {
+            }
+        }
+        Log.i(TAG, "auto-next requested gen=" + g + " title=" + title);
+        notifyNotice("正在自动连播下一集…");
+        notifyState();
+        updateNotification(true);
+        requestAutoNext(g);
+        scheduleAutoNextTimeout(g);
     }
 
     // ------------------------------------------------------------------
@@ -732,6 +901,11 @@ public class CastService extends Service {
         device = newDev;
         session = null;
         state = "TRANSITIONING";
+        autoNextWaiting = false;
+        autoNextActive = false;
+        autoNextRequestGen = 0;
+        pendingAutoNextGen = 0;
+        cancelAutoNextTimeout();
         seenActive = false;
         pollFailures = 0;
         eventsHint = "";
@@ -782,12 +956,24 @@ public class CastService extends Service {
     }
 
     void switchMedia(final DlnaSender.MediaInfo info) {
-        if (!active || device == null || info == null || info.url == null || info.url.isEmpty()) return;
+        switchMedia(info, false);
+    }
+
+    private void switchMedia(final DlnaSender.MediaInfo info, final boolean autoNext) {
+        if (!active || device == null || info == null || info.url == null || info.url.isEmpty()) {
+            if (autoNext && autoNextWaiting) {
+                autoNextFailed("获取下一集失败：片源信息为空，已停止投屏并回到本地播放");
+            }
+            return;
+        }
         final DlnaSender.Device dev = device;
         final String uaCopy = userAgent;
         String pg = pageUrl;
         if (info.pageUrl != null && !info.pageUrl.isEmpty()) pg = info.pageUrl;
         final String pgCopy = pg;
+        autoNextWaiting = false;
+        cancelAutoNextTimeout();
+        autoNextActive = autoNext;
         currentInfo = info;
         sourceUrl = info.url;
         title = info.title == null || info.title.trim().isEmpty()
@@ -820,7 +1006,7 @@ public class CastService extends Service {
             return;
         }
         session = newSess;
-        Log.i(TAG, "switchMedia gen=" + g + " title=" + title);
+        Log.i(TAG, "switchMedia gen=" + g + " title=" + title + (autoNext ? " autoNext=true" : ""));
         notifyState();
         updateNotification(true);
         final String castTitle = title;
@@ -1014,6 +1200,10 @@ public class CastService extends Service {
         } else if ("STOPPED".equals(up) || "NO_MEDIA_PRESENT".equals(up)) {
             long elapsed = System.currentTimeMillis() - startWall;
             if (seenActive || elapsed > 12000) {
+                if (looksLikeNaturalEnd(st, prev)) {
+                    handleNaturalEnd();
+                    return;
+                }
                 if (st.positionOk) posMs = Math.max(0, st.positionMs);
                 fail("接收端已停止播放");
                 return;
@@ -1032,6 +1222,7 @@ public class CastService extends Service {
 
     private void onTransportEvent(DlnaSender.TransportStatus st, int g) {
         if (!active || g != gen || st == null || !st.ok) return;
+        String prev = upper(state);
         String up = upper(st.state);
         if (up.isEmpty()) return;
         if (session != null) {
@@ -1049,6 +1240,10 @@ public class CastService extends Service {
         } else if ("STOPPED".equals(up) || "NO_MEDIA_PRESENT".equals(up)) {
             long elapsed = System.currentTimeMillis() - startWall;
             if (seenActive || elapsed > 12000) {
+                if (looksLikeNaturalEnd(st, prev)) {
+                    handleNaturalEnd();
+                    return;
+                }
                 if (st.positionOk) posMs = Math.max(0, st.positionMs);
                 if (st.durationMs > 0) durMs = st.durationMs;
                 fail("接收端已停止播放");
@@ -1088,6 +1283,7 @@ public class CastService extends Service {
         s.durMs = Math.max(0, durMs);
         s.updatedAt = System.currentTimeMillis();
         s.muted = muted;
+        s.autoNextActive = autoNextActive;
         if (s.active) {
             lastDeviceName = s.deviceName;
             lastDeviceIp = s.deviceIp;
