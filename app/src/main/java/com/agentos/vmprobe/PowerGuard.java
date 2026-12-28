@@ -198,6 +198,19 @@ final class PowerGuard {
     }
 
     /**
+     * 3.5.117：投屏是否应被低电保护拦截。
+     * 低电保护中且仍低于阈值/未充电 → 禁止新建投屏；当前电量已低于阈值且未充电 → 也先拦截。
+     * 充电或电量恢复到阈值后不再拦截（低电保护不会自动恢复投屏，但允许用户手动重新投屏）。
+     */
+    static boolean castBlockedByPower(Context c) {
+        if (c == null) return false;
+        Info info = read(c);
+        boolean recovered = info.charging || (info.level >= 0 && info.level >= threshold(c));
+        if (active(c)) return !recovered;
+        return info.present && info.level >= 0 && !info.charging && info.level < threshold(c);
+    }
+
+    /**
      * 进入低电保护：持久化原因、触发时电量/阈值与「停止前正在运行的服务列表」。
      * 必须在真正发停止命令之前调用——这样守夜/自启/多机守护下一轮扫描就会立刻看到保护状态并让路。
      */

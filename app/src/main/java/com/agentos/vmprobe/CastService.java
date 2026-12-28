@@ -5,8 +5,10 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
@@ -15,6 +17,8 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.util.Log;
+import android.content.pm.ServiceInfo;
+import android.graphics.drawable.Icon;
 import android.net.wifi.WifiManager;
 
 import java.util.ArrayList;
@@ -36,6 +40,9 @@ public class CastService extends Service {
     private static final String TAG = "CastService";
     static final String ACTION_START = "com.agentos.vmprobe.action.CAST_START";
     static final String ACTION_STOP = "com.agentos.vmprobe.action.CAST_STOP";
+    /** 3.5.117：通知栏暂停/继续、下一集 */
+    static final String ACTION_TOGGLE_PAUSE = "com.agentos.vmprobe.action.CAST_TOGGLE_PAUSE";
+    static final String ACTION_NEXT = "com.agentos.vmprobe.action.CAST_NEXT";
 
     private static final String CHANNEL_ID = "agentos-cast";
     private static final int NOTIFY_ID = 1002;
@@ -66,6 +73,8 @@ public class CastService extends Service {
     private static volatile String lastDiag = "";
     /** 3.5.116：Activity 暂时不在监听时，待它恢复后补发一次自动连播请求 */
     private static volatile int pendingAutoNextGen = 0;
+    /** 3.5.117：通知栏「下一集」在 Activity 暂时不在监听时挂起，恢复后补发 */
+    private static volatile boolean pendingManualNext = false;
 
     static final String PREF_NAME = "cast_prefs";
     static final String PREF_AUTO_NEXT = "autoNext";
@@ -96,12 +105,21 @@ public class CastService extends Service {
         return g;
     }
 
+    /** 3.5.117：消费通知栏「下一集」挂起请求。 */
+    static boolean consumePendingManualNext() {
+        boolean p = pendingManualNext;
+        pendingManualNext = false;
+        return p;
+    }
+
     public interface Listener {
         void onCastState(Snapshot snapshot);
         void onCastEnded(EndInfo end);
         void onCastNotice(String message);
         /** 3.5.116：接收端自然播完，请求页面播放器换到下一集；成功后调用 autoNextReady，失败调用 autoNextFailed。 */
         void onAutoNextRequested(int gen);
+        /** 3.5.117：通知栏「下一集」，由 Activity 复用现有手动下一集链路调用 __agentosGoNext()。 */
+        void onNextRequested();
     }
 
     public static final class Snapshot {
@@ -122,6 +140,8 @@ public class CastService extends Service {
         public boolean muted;
         /** 3.5.116：当前会话由自动连播下一集触发 / 正在等待下一集 */
         public boolean autoNextActive;
+        /** 3.5.117：页面播放器报告有下一集且可切换（用于通知栏「下一集」按钮显隐与面板状态） */
+        public boolean hasNext;
     }
 
     public static final class EndInfo {
@@ -177,6 +197,10 @@ public class CastService extends Service {
     private long lastNotifAt;
     private String lastNotifTitle = "";
     private String lastNotifText = "";
+    private String lastNotifState = "";
+    private boolean lastNotifCanNext;
+    /** 3.5.117：页面播放器是否有下一集（由 SiteView 查询 __agentosNextState 同步） */
+    private boolean pageHasNext;
     // 3.5.116：自然播完自动连播下一集
     private boolean autoNextWaiting;
     private boolean autoNextActive;
@@ -195,6 +219,8 @@ public class CastService extends Service {
 
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
+    /** 3.5.117：投屏期间监听电池变化，低电时立即停止投屏（即使 Activity 不在前台/未收到广播） */
+    private BroadcastReceiver batteryLowReceiver;
 
     // ------------------------------------------------------------------
     // Static API used by SiteView
@@ -203,6 +229,11 @@ public class CastService extends Service {
     static boolean startCast(Context ctx, DlnaSender.MediaInfo info, DlnaSender.Device dev,
                              String ua, String page, String pageTitle) {
         if (ctx == null || info == null || dev == null || info.url == null || info.url.isEmpty()) {
+            return false;
+        }
+        // 3.5.117：低电保护期间禁止新建投屏（充电/电量恢复后允许用户手动重新投屏）
+        if (PowerGuard.castBlockedByPower(ctx)) {
+            Log.i(TAG, "startCast blocked: low battery protection");
             return false;
         }
         Intent i = new Intent(ctx, CastService.class).setAction(ACTION_START);
@@ -253,6 +284,22 @@ public class CastService extends Service {
         return s != null && s.active;
     }
 
+    /** 3.5.117：低电保护触发时立即停止投屏会话；返回是否确实停止了投屏。 */
+    static boolean stopForLowBattery(Context ctx, String reason) {
+        CastService s = instance;
+        if (s == null) return false;
+        return s.stopForLowBattery(reason);
+    }
+
+    /** 3.5.117：页面下一集可用性变化时刷新面板快照与通知（SiteView 调用）。 */
+    void setPageNextAvailable(boolean hasNext) {
+        if (pageHasNext == hasNext) return;
+        pageHasNext = hasNext;
+        Log.i(TAG, "page next available=" + hasNext);
+        notifyState();
+        updateNotification(true);
+    }
+
     static Snapshot currentSnapshot() {
         CastService s = instance;
         if (s == null) return null;
@@ -292,6 +339,24 @@ public class CastService extends Service {
         super.onCreate();
         instance = this;
         ensureChannel();
+        try {
+            batteryLowReceiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    if (!active) return;
+                    try {
+                        if (PowerGuard.castBlockedByPower(CastService.this)) {
+                            Log.i(TAG, "low-battery broadcast detected during casting");
+                            main.post(() -> stopForLowBattery("低电量已停止投屏，已回到本地播放"));
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            };
+            registerReceiver(batteryLowReceiver, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        } catch (Throwable e) {
+            Log.w(TAG, "battery receiver register failed: " + e.getClass().getSimpleName());
+        }
         proxy.setListener((sid, reason) -> main.post(() -> {
             if (active && session != null && sid != null && sid.equals(session.sessionId)) {
                 fail("拉流失败（" + (reason == null ? "代理异常" : reason) + "）");
@@ -309,8 +374,19 @@ public class CastService extends Service {
         String action = intent.getAction();
         if (ACTION_STOP.equals(action)) {
             Log.i(TAG, "notification stop requested");
-            if (active) endSession("notification", "已在通知栏停止投屏");
+            if (active) endSession("notification", "投屏已在通知栏停止，回到本地播放");
             else stopForegroundAndSelf();
+            return START_NOT_STICKY;
+        }
+        if (ACTION_TOGGLE_PAUSE.equals(action)) {
+            Log.i(TAG, "notification pause/resume requested state=" + upper(state));
+            if (active) togglePause();
+            else stopForegroundAndSelf();
+            return START_NOT_STICKY;
+        }
+        if (ACTION_NEXT.equals(action)) {
+            Log.i(TAG, "notification next requested");
+            handleNotificationNext();
             return START_NOT_STICKY;
         }
         if (ACTION_START.equals(action)) {
@@ -319,13 +395,47 @@ public class CastService extends Service {
         return START_NOT_STICKY;
     }
 
+    /** 3.5.117：通知栏「下一集」——复用现有 SiteView 手动下一集链路（__agentosGoNext）。 */
+    private void handleNotificationNext() {
+        if (!active) {
+            stopForegroundAndSelf();
+            return;
+        }
+        if (!canNextAction()) {
+            Log.i(TAG, "notification next ignored: unavailable pageHasNext=" + pageHasNext
+                    + " state=" + upper(state) + " autoNextWaiting=" + autoNextWaiting);
+            notifyNotice("当前没有下一集或正在切换");
+            updateNotification(true);
+            return;
+        }
+        boolean delivered = false;
+        for (Listener l : new ArrayList<>(listeners)) {
+            try {
+                l.onNextRequested();
+                delivered = true;
+            } catch (Throwable ignored) {
+            }
+        }
+        if (!delivered) {
+            pendingManualNext = true;
+            Log.i(TAG, "manual next queued (no listener)");
+        }
+    }
+
+    private boolean canNextAction() {
+        String up = upper(state);
+        return active && device != null && pageHasNext && !autoNextWaiting
+                && !up.isEmpty() && !"TRANSITIONING".equals(up);
+    }
+
     private void handleStart(Intent intent, int startId) {
         // Promote to foreground before any validation/diagnostics so Android O+
         // never sees a startForegroundService() that skipped startForeground().
-        try {
-            startForeground(NOTIFY_ID, buildNotification());
-        } catch (Throwable e) {
-            Log.w(TAG, "early startForeground failed: " + e.getClass().getSimpleName());
+        promoteForeground(buildNotification());
+        if (PowerGuard.castBlockedByPower(this)) {
+            Log.i(TAG, "start blocked: low battery protection");
+            failStart("低电保护中，已禁止新建投屏，请先充电或等电量恢复后再试");
+            return;
         }
         DlnaSender.Device dev = deviceFromIntent(intent);
         String url = safe(intent.getStringExtra(EXTRA_URL));
@@ -380,14 +490,31 @@ public class CastService extends Service {
         autoNextActive = false;
         cancelAutoNextTimeout();
         pendingAutoNextGen = 0;
+        pendingManualNext = false;
+        pageHasNext = false;
+        lastNotifState = "";
+        lastNotifCanNext = false;
         active = true;
-        try {
-            startForeground(NOTIFY_ID, buildNotification());
-        } catch (Throwable e) {
-            Log.w(TAG, "startForeground failed: " + e.getClass().getSimpleName());
-        }
+        promoteForeground(buildNotification());
         acquireLocks();
         beginSession(dev, currentInfo, ua, pg);
+    }
+
+    /** 3.5.117：Android 14+ FGS 类型合规（manifest 声明 mediaPlayback）。 */
+    private void promoteForeground(Notification n) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFY_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+            } else {
+                startForeground(NOTIFY_ID, n);
+            }
+        } catch (Throwable e) {
+            Log.w(TAG, "startForeground failed: " + e.getClass().getSimpleName());
+            try {
+                startForeground(NOTIFY_ID, n);
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     private void beginSession(DlnaSender.Device dev, DlnaSender.MediaInfo info,
@@ -477,7 +604,15 @@ public class CastService extends Service {
         autoNextWaiting = false;
         autoNextActive = false;
         pendingAutoNextGen = 0;
+        pendingManualNext = false;
+        pageHasNext = false;
         try { proxy.stop(); } catch (Throwable ignored) {}
+        try {
+            if (batteryLowReceiver != null) unregisterReceiver(batteryLowReceiver);
+        } catch (Throwable ignored) {
+        }
+        batteryLowReceiver = null;
+        stopForegroundAndCancel();
         releaseLocks();
         exec.shutdownNow();
         if (instance == this) instance = null;
@@ -508,6 +643,8 @@ public class CastService extends Service {
         EndInfo end = new EndInfo("start_failed", r, posMs, lastDeviceName, lastDeviceIp);
         deliverEnd(end);
         active = false;
+        pageHasNext = false;
+        pendingManualNext = false;
         stopForegroundAndSelf();
         finishTeardownIfInactive();
     }
@@ -566,6 +703,10 @@ public class CastService extends Service {
         autoNextActive = false;
         autoNextRequestGen = 0;
         pendingAutoNextGen = 0;
+        pendingManualNext = false;
+        pageHasNext = false;
+        lastNotifState = "";
+        lastNotifCanNext = false;
         cancelAutoNextTimeout();
         if (sess != null) {
             try { proxy.stopSession(sess.sessionId); } catch (Throwable ignored) {}
@@ -573,7 +714,9 @@ public class CastService extends Service {
         try { proxy.stop(); } catch (Throwable ignored) {}
         Log.i(TAG, "session end kind=" + kind + " gen=" + g + " pos=" + lastPos + " reason=" + r);
 
-        stopForeground(true);
+        /* 3.5.117：结束即移除通知并释放 WakeLock/WifiLock（低电保护要求立即释放，不等待远端 Stop 异步收尾） */
+        stopForegroundAndCancel();
+        releaseLocks();
         EndInfo end = new EndInfo(kind, r, lastPos, devName, devIp);
         deliverEnd(end);
 
@@ -605,9 +748,38 @@ public class CastService extends Service {
     }
 
     private void stopForegroundAndSelf() {
-        stopForeground(true);
+        stopForegroundAndCancel();
         stopSelf();
         releaseLocks();
+    }
+
+    /** 3.5.117：停止前台并显式取消通知（停止/失败/完成/退出/低电均走这里）。 */
+    private void stopForegroundAndCancel() {
+        try {
+            stopForeground(STOP_FOREGROUND_REMOVE);
+        } catch (Throwable e) {
+            try { stopForeground(true); } catch (Throwable ignored) {}
+        }
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (nm != null) nm.cancel(NOTIFY_ID);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 3.5.117：低电保护立即停止投屏并回到本地播放。 */
+    boolean stopForLowBattery(String reason) {
+        if (!active) return false;
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            final String r = reason;
+            main.post(() -> stopForLowBattery(r));
+            return true;
+        }
+        String msg = safe(reason);
+        if (msg.isEmpty()) msg = "低电量已停止投屏，已回到本地播放";
+        Log.i(TAG, "low-battery stop requested: " + msg);
+        endSession("low_battery", msg);
+        return true;
     }
 
     private void deliverEnd(EndInfo end) {
@@ -989,6 +1161,8 @@ public class CastService extends Service {
         posMs = 0;
         durMs = Math.max(0, info.durationMs);
         state = "TRANSITIONING";
+        // 3.5.117：新一集页面下一集可用性由 SiteView 重新查询后再显示通知栏「下一集」
+        pageHasNext = false;
         seenActive = false;
         pollFailures = 0;
         eventsHint = "";
@@ -1176,6 +1350,12 @@ public class CastService extends Service {
 
     private void onPollResult(DlnaSender.TransportStatus st, int g) {
         if (!active || g != gen) return;
+        // 3.5.117：低电保护兜底——即使 Activity 侧未及时收到电池广播，轮询也立即停投屏
+        if (PowerGuard.castBlockedByPower(this)) {
+            Log.i(TAG, "low-battery guard detected during polling");
+            stopForLowBattery("低电量已停止投屏，已回到本地播放");
+            return;
+        }
         if (session != null) {
             try { proxy.touchSession(session.sessionId); } catch (Throwable ignored) {}
         }
@@ -1222,6 +1402,11 @@ public class CastService extends Service {
 
     private void onTransportEvent(DlnaSender.TransportStatus st, int g) {
         if (!active || g != gen || st == null || !st.ok) return;
+        if (PowerGuard.castBlockedByPower(this)) {
+            Log.i(TAG, "low-battery guard detected during event");
+            stopForLowBattery("低电量已停止投屏，已回到本地播放");
+            return;
+        }
         String prev = upper(state);
         String up = upper(st.state);
         if (up.isEmpty()) return;
@@ -1284,6 +1469,7 @@ public class CastService extends Service {
         s.updatedAt = System.currentTimeMillis();
         s.muted = muted;
         s.autoNextActive = autoNextActive;
+        s.hasNext = pageHasNext && canNextAction();
         if (s.active) {
             lastDeviceName = s.deviceName;
             lastDeviceIp = s.deviceIp;
@@ -1313,7 +1499,7 @@ public class CastService extends Service {
     private String formatDiag(String status, String devName, String devIp, int port,
                               String st, String hint, String t, String sid, String err, String endReason) {
         StringBuilder sb = new StringBuilder();
-        sb.append("投屏诊断（3.5.114）\n");
+        sb.append("投屏诊断（3.5.117）\n");
         sb.append("状态：").append(status);
         if (st != null && !st.isEmpty()) sb.append(" · ").append(stateLabel(st));
         sb.append("\n设备：").append(devName == null || devName.isEmpty() ? "无" : devName);
@@ -1407,12 +1593,18 @@ public class CastService extends Service {
         }
         int port = proxy.port();
         if (port > 0) text += " · 代理 :" + port;
-        if (!force && now - lastNotifAt < 1500 && t.equals(lastNotifTitle) && text.equals(lastNotifText)) {
+        String stateKey = upper(state);
+        boolean canNext = canNextAction();
+        // 3.5.117：状态/进度/下一集按钮可见性变化必须同步刷新，不受 1.5s 节流阻挡
+        boolean structural = !stateKey.equals(lastNotifState) || canNext != lastNotifCanNext;
+        if (!force && !structural && t.equals(lastNotifTitle) && text.equals(lastNotifText)) {
             return;
         }
         lastNotifAt = now;
         lastNotifTitle = t;
         lastNotifText = text;
+        lastNotifState = stateKey;
+        lastNotifCanNext = canNext;
         try {
             NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
             if (nm != null) nm.notify(NOTIFY_ID, buildNotification());
@@ -1434,6 +1626,7 @@ public class CastService extends Service {
         int port = proxy.port();
         if (port > 0) text += " · 代理 :" + port;
 
+        /* 点击通知回到 App 播放页（SiteView 已在任务栈时走 onNewIntent 重连当前会话） */
         Intent open = new Intent(this, SiteView.class);
         open.setAction(Intent.ACTION_VIEW);
         String pg = pageUrl == null || pageUrl.isEmpty() ? "http://127.0.0.1:8091/" : pageUrl;
@@ -1442,9 +1635,25 @@ public class CastService extends Service {
         PendingIntent contentPi = PendingIntent.getActivity(this, 0, open,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
+        int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
+        boolean paused = "PAUSED_PLAYBACK".equals(upper(state));
+
+        // 3.5.117：通知栏控制：暂停/继续（随状态切换文案与图标）、下一集（有下一集且可切换时显示）、停止投屏
+        Intent pause = new Intent(this, CastService.class).setAction(ACTION_TOGGLE_PAUSE);
+        PendingIntent pausePi = PendingIntent.getService(this, 2, pause, piFlags);
+        Notification.Action pauseAction = new Notification.Action.Builder(
+                Icon.createWithResource(this, paused ? android.R.drawable.ic_media_play : android.R.drawable.ic_media_pause),
+                paused ? "继续" : "暂停", pausePi).build();
+
+        Intent next = new Intent(this, CastService.class).setAction(ACTION_NEXT);
+        PendingIntent nextPi = PendingIntent.getService(this, 3, next, piFlags);
+        Notification.Action nextAction = new Notification.Action.Builder(
+                Icon.createWithResource(this, android.R.drawable.ic_media_next), "下一集", nextPi).build();
+
         Intent stop = new Intent(this, CastService.class).setAction(ACTION_STOP);
-        PendingIntent stopPi = PendingIntent.getService(this, 1, stop,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent stopPi = PendingIntent.getService(this, 1, stop, piFlags);
+        Notification.Action stopAction = new Notification.Action.Builder(
+                Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel), "停止投屏", stopPi).build();
 
         Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? new Notification.Builder(this, CHANNEL_ID)
@@ -1456,9 +1665,11 @@ public class CastService extends Service {
                 .setShowWhen(false)
                 .setOnlyAlertOnce(true)
                 .setContentIntent(contentPi)
-                .addAction(0, "停止投屏", stopPi)
                 .setCategory(Notification.CATEGORY_TRANSPORT)
                 .setVisibility(Notification.VISIBILITY_PUBLIC);
+        b.addAction(pauseAction);
+        if (canNextAction()) b.addAction(nextAction);
+        b.addAction(stopAction);
         return b.build();
     }
 

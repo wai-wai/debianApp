@@ -405,9 +405,11 @@ public class SiteView extends Activity {
     private android.widget.CheckBox castAutoNextCb;
     // 3.5.116：自然播完自动连播下一集
     private boolean castAutoNextActive;
+    private boolean castPageHasNext;
     private boolean castAutoNextInFlight;
     private int castAutoNextReqGen;
     private boolean castManualNextWaiting;
+    private long castNextQueryAt;
     private Runnable castAutoNextTimeoutRunnable;
     private Runnable castManualNextTimeoutRunnable;
 
@@ -474,6 +476,14 @@ public class SiteView extends Activity {
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed() || castLeaving) return;
                 startAutoNextRequest(gen);
+            });
+        }
+
+        @Override
+        public void onNextRequested() {
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed() || castLeaving) return;
+                onCastNextClicked("notification");
             });
         }
     };
@@ -1069,6 +1079,12 @@ public class SiteView extends Activity {
         if (pendingAutoNext > 0 && (casting || CastService.isCasting())) {
             startAutoNextRequest(pendingAutoNext);
         }
+        if (CastService.consumePendingManualNext() && (casting || CastService.isCasting())) {
+            onCastNextClicked("notification");
+        }
+        if (casting || CastService.isCasting()) {
+            castUi.postDelayed(() -> maybeRefreshNextAvailability(true), 300);
+        }
     }
 
     private void applyCastSnapshot(CastService.Snapshot s) {
@@ -1088,8 +1104,10 @@ public class SiteView extends Activity {
         castEventsHint = s.eventsHint == null ? "" : s.eventsHint;
         castLastError = s.lastError == null ? "" : s.lastError;
         castAutoNextActive = s.autoNextActive;
+        castPageHasNext = s.hasNext;
         if (castBtn != null) castBtn.setText("投屏中");
         if (castPanel != null) castPanel.setVisibility(View.VISIBLE);
+        maybeRefreshNextAvailability(false);
         updateCastPanel();
     }
 
@@ -1110,6 +1128,8 @@ public class SiteView extends Activity {
         castEventsHint = "";
         castLastError = "";
         castAutoNextActive = false;
+        castPageHasNext = false;
+        castNextQueryAt = 0;
         castAutoNextInFlight = false;
         castAutoNextReqGen = 0;
         castManualNextWaiting = false;
@@ -1161,6 +1181,15 @@ public class SiteView extends Activity {
             Log.i("SiteView", "cast auto-next ended: " + msg);
             toast(msg);
             showCastDialog("投屏已结束", msg + "\n已切回本地播放。");
+            return;
+        }
+        if ("low_battery".equals(kind)) {
+            resumeLocalAt(e.posMs);
+            String msg = e.reason == null || e.reason.trim().isEmpty()
+                    ? "低电量已停止投屏，已回到本地播放" : e.reason;
+            Log.i("SiteView", "cast low-battery ended: " + msg);
+            toast(msg);
+            showCastDialog("低电量已停止投屏", msg + "\n充电或电量恢复后可手动重新投屏。");
         }
     }
 
@@ -1808,6 +1837,13 @@ public class SiteView extends Activity {
 
 private void startCasting(DlnaSender.Device d) {
         if (d == null || casting || CastService.isCasting()) return;
+        // 3.5.117：低电保护期间禁止新建投屏；充电/电量恢复后不自动恢复，允许用户手动重新投
+        if (PowerGuard.castBlockedByPower(this)) {
+            Log.i("SiteView", "cast blocked: low battery protection");
+            toast("低电保护中，已禁止新建投屏");
+            showCastDialog("低电保护中", "当前电量低于保护阈值且未充电，已禁止新建投屏。\n请先充电或等电量恢复后再手动投屏。");
+            return;
+        }
         DlnaSender.MediaInfo info = pendingMedia;
         pendingMedia = null;
         if (info == null || info.url == null || info.url.isEmpty()) return;
@@ -1840,6 +1876,8 @@ private void startCasting(DlnaSender.Device d) {
         castEventsHint = "";
         castLastError = "";
         castAutoNextActive = false;
+        castPageHasNext = false;
+        castNextQueryAt = 0;
         castAutoNextInFlight = false;
         castAutoNextReqGen = 0;
         castManualNextWaiting = false;
@@ -1855,8 +1893,16 @@ private void startCasting(DlnaSender.Device d) {
         if (!started) {
             clearCastLocalUi();
             resumeLocalAt(resumePos);
-            showCastDialog("投屏失败", "无法启动投屏前台服务。\n本地播放不受影响。");
+            if (PowerGuard.castBlockedByPower(this)) {
+                toast("低电保护中，已禁止新建投屏");
+                showCastDialog("低电保护中", "当前电量低于保护阈值且未充电，已禁止新建投屏。\n本地播放不受影响，请先充电或等电量恢复后再手动投屏。");
+            } else {
+                showCastDialog("投屏失败", "无法启动投屏前台服务。\n本地播放不受影响。");
+            }
+            return;
         }
+        // 3.5.117：查询页面下一集可用性，用于通知栏「下一集」按钮显隐与面板按钮状态
+        castUi.postDelayed(() -> maybeRefreshNextAvailability(true), 700);
     }
 
     private void ensureCastNotificationPermission() {
@@ -1897,7 +1943,7 @@ private void startCasting(DlnaSender.Device d) {
         if (castEventsHint != null && !castEventsHint.isEmpty()) status += " · " + castEventsHint;
         castStatusTv.setText(status);
         if (castNextBtn != null) {
-            boolean canNext = casting && !castAutoNextInFlight && !castManualNextWaiting
+            boolean canNext = casting && castPageHasNext && !castAutoNextInFlight && !castManualNextWaiting
                     && !"TRANSITIONING".equals(up);
             castNextBtn.setEnabled(canNext);
             castNextBtn.setAlpha(canNext ? 1f : 0.45f);
@@ -2053,6 +2099,7 @@ private void startCasting(DlnaSender.Device d) {
                 cancelCastManualNextTimeout();
                 toast("nonext".equals(reason) ? "已是最后一集或没有下一集"
                         : "获取下一集失败：" + (reason.isEmpty() ? "未知原因" : reason));
+                maybeRefreshNextAvailability(true);
             }
             return;
         }
@@ -2071,8 +2118,47 @@ private void startCasting(DlnaSender.Device d) {
             if ("play_ok".equals(type) && castManualNextWaiting) {
                 castManualNextWaiting = false;
                 cancelCastManualNextTimeout();
+                Log.i("SiteView", "manual next play_ok, waiting media change");
             }
             castUi.postDelayed(this::checkMediaChanged, 700);
+        }
+    }
+
+    /**
+     * 3.5.117：查询页面播放器「下一集」可用性（递归 iframe 找 __agentosNextState），
+     * 同步给 CastService 控制通知栏「下一集」按钮显隐；页面没有该接口时视为不可下一集。
+     */
+    private void maybeRefreshNextAvailability(boolean force) {
+        if (web == null || (!casting && !CastService.isCasting()) || castLeaving) return;
+        long now = android.os.SystemClock.uptimeMillis();
+        if (!force && now - castNextQueryAt < 2500) return;
+        castNextQueryAt = now;
+        String js = "(function(){try{var target=null;"
+                + "function walk(w,d){if(!w||d>6||target)return;try{if(typeof w.__agentosNextState==='function'){target=w;return;}}catch(e){}"
+                + "try{for(var i=0;i<w.frames.length;i++){walk(w.frames[i],d+1);if(target)return;}}catch(e){}}"
+                + "walk(window,0);if(!target)return JSON.stringify({found:false});var st=null;"
+                + "try{st=target.__agentosNextState();}catch(e){}st=st||{};"
+                + "return JSON.stringify({found:true,hasNext:!!st.hasNext,busy:!!st.busy,dbg:String(st.dbg||'')});"
+                + "}catch(e){return JSON.stringify({found:false});}})()";
+        try {
+            web.evaluateJavascript(js, raw -> {
+                if (castLeaving) return;
+                boolean avail = false;
+                try {
+                    JSONObject r = parseJsObject(raw);
+                    boolean found = r.optBoolean("found", false);
+                    boolean hasNext = r.optBoolean("hasNext", false);
+                    boolean busy = r.optBoolean("busy", false);
+                    String dbg = r.optString("dbg", "");
+                    avail = found && hasNext && !busy && !dbg.contains("nonext");
+                } catch (Throwable ignored) {
+                }
+                CastService svc = CastService.peek();
+                if (svc != null && CastService.isCasting()) {
+                    svc.setPageNextAvailable(avail);
+                }
+            });
+        } catch (Throwable ignored) {
         }
     }
 
@@ -2184,6 +2270,7 @@ private void startCasting(DlnaSender.Device d) {
                         castManualNextWaiting = false;
                         cancelCastManualNextTimeout();
                         toast("没找到下一集入口：" + (err.isEmpty() ? "页面不支持" : err));
+                        maybeRefreshNextAvailability(true);
                     } else {
                         failAutoNext("当前页面播放器不支持自动连播（"
                                 + (err.isEmpty() ? "无下一集入口" : err)
@@ -2278,6 +2365,10 @@ private void startCasting(DlnaSender.Device d) {
     }
 
     private void onCastNextClicked() {
+        onCastNextClicked("panel");
+    }
+
+    private void onCastNextClicked(String source) {
         if ((!casting && !CastService.isCasting()) || castLeaving || web == null) {
             toast("当前没有投屏会话");
             return;
@@ -2299,7 +2390,7 @@ private void startCasting(DlnaSender.Device d) {
             }
         };
         castUi.postDelayed(castManualNextTimeoutRunnable, 6000);
-        Log.i("SiteView", "manual next requested");
+        Log.i("SiteView", "manual next requested source=" + source);
         invokePlayerGoNext(true);
     }
 
@@ -2327,11 +2418,13 @@ private void startCasting(DlnaSender.Device d) {
         castEventsHint = "";
         castLastError = "";
         castAutoNextActive = autoNext;
+        castPageHasNext = false;
         if (castPanel != null) castPanel.setVisibility(View.VISIBLE);
         updateCastPanel();
         pauseLocalMedia();
         if (autoNext) svc.autoNextReady(info);
         else svc.switchMedia(info);
+        castUi.postDelayed(() -> maybeRefreshNextAvailability(true), 900);
     }
 
     // ---------------- 本地播放器 JS 控制 ----------------

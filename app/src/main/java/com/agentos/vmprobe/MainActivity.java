@@ -4811,6 +4811,12 @@ public class MainActivity extends Activity {
                 }
                 String reason = "电量 " + now.level + "% 低于阈值 " + threshold + "%（未充电）";
                 PowerGuard.markActive(MainActivity.this, now.level, threshold, reason, running);
+                /* 3.5.117：低电保护联动投屏——立即停投屏会话、关闭代理、释放 WakeLock/WifiLock 并移除通知，回退本地播放 */
+                boolean castStopped = CastService.stopForLowBattery(MainActivity.this, "低电量已停止投屏，已回到本地播放");
+                if (castStopped) {
+                    appendLog("低电保护：已停止投屏会话并回到本地播放");
+                    PowerGuard.appendLog(MainActivity.this, "低电保护：已停止投屏会话，关闭代理端口、释放投屏锁并移除通知");
+                }
                 appendLog("低电保护：" + reason + "，自动停止 " + running.size()
                         + " 个运行中的服务并暂停自动守护/守夜/自启");
                 refreshPowerUi();
