@@ -277,11 +277,21 @@ final class DlnaSender {
                 }
                 List<LocalIf> locals = localIpv4s();
                 List<LocalIf> targets = new ArrayList<>();
+                List<LocalIf> fallback = new ArrayList<>();
                 Set<String> seenIp = new LinkedHashSet<>();
                 for (LocalIf li : locals) {
                     String ip = li.addr.getHostAddress();
-                    if (ip != null && seenIp.add(ip) && targets.size() < 4) targets.add(li);
+                    if (ip == null || !seenIp.add(ip)) continue;
+                    /* 3.5.121：优先只在真正连局的网卡（Wi-Fi/热点/以太网）发 SSDP。
+                     * 真机（A3FEUN）上 rmnet/dummy/tun 等接口也各等满 3×650ms，
+                     * 整个扫描拖到 5.7s，LanCastBridge 3s 就返回空列表。 */
+                    if (li.nif != null && ifScore(li.nif.getName()) >= 30) {
+                        if (targets.size() < 2) targets.add(li);
+                    } else if (fallback.size() < 4) {
+                        fallback.add(li);
+                    }
                 }
+                if (targets.isEmpty()) targets.addAll(fallback);
                 if (targets.isEmpty()) {
                     // 兜底：没有可枚举的网卡（部分 ROM 限制）时用默认路由发一次
                     try (MulticastSocket ms = new MulticastSocket(0)) {
@@ -384,14 +394,18 @@ final class DlnaSender {
             byte[] req = msearchPacket().getBytes(java.nio.charset.StandardCharsets.UTF_8);
             DatagramPacket out = new DatagramPacket(req, req.length,
                     InetAddress.getByName(SSDP_ADDR), SSDP_PORT);
-            for (int attempt = 0; attempt < 3; attempt++) {
+            int before = locations.size();
+            /* 3.5.121：之前每张网卡固定 3 次 × 650ms，即使第一轮已经收到应答也要干等 2 秒；
+             * 现在最多两轮（首轮 550ms），首轮拿到任何应答就不再补发，整体控制在 ~1.1s 内。 */
+            for (int attempt = 0; attempt < 2; attempt++) {
                 try {
                     ms.send(out);
                 } catch (Throwable e) {
                     Log.w(TAG, "ssdp send failed: " + e.getClass().getSimpleName());
                     return;
                 }
-                long deadline = System.currentTimeMillis() + (collectMs > 0 ? collectMs : 650);
+                boolean gotAny = false;
+                long deadline = System.currentTimeMillis() + (attempt == 0 ? 550 : 500);
                 byte[] buf = new byte[2048];
                 while (System.currentTimeMillis() < deadline) {
                     DatagramPacket in = new DatagramPacket(buf, buf.length);
@@ -414,12 +428,15 @@ final class DlnaSender {
                             && !st.contains("UPnP/1.0") && !st.contains("basic:1") && !st.contains("device")) {
                         continue;
                     }
+                    gotAny = true;
                     String key = loc + "|" + usn;
                     if (seenLoc.add(key)) {
                         locations.add(loc);
                         if (collectMs > 0) break;
                     }
                 }
+                if (collectMs > 0) break;
+                if (gotAny && locations.size() > before) break;
             }
         } catch (Throwable e) {
             Log.w(TAG, "ssdp scan failed: " + e.getClass().getSimpleName());

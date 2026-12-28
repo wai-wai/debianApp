@@ -17388,6 +17388,23 @@ public class MainActivity extends Activity {
         ensureMaccmsFastList();
         /* 3.5.113：已安装站点升级 APK 后不会重跑 after，自动把新版 dplayer.html（__agentos* 暴露）同步过去 */
         syncMaccmsDplayer("startup");
+        /* 3.5.121：会员入口/会员页幂等自愈——片库 SQL 导入会重建数据库并清空 mac_group，
+           导致详情/分类页被 maccms 判无权限并跳 /user/index 会员中心；同时清模板残留下的
+           分享邀请/VIP 弹窗、给 bottom-nav.js 加版本戳、把 /user/* 路由重定向回首页。 */
+        MaccmsSiteGuard.Result sg = MaccmsSiteGuard.heal(this, "startup", true);
+        if (sg.changed || !sg.ok || sg.pendingDb) appendLog("site-guard[startup]: " + sg.message);
+        /* 启动自愈往往早于自动拉起服务：脚本会先等 DB 20 秒；仍未就绪（低电暂停/服务慢）时后台再补几次 */
+        int retry = 0;
+        while ((sg.pendingDb || !sg.ok) && retry < 3) {
+            retry++;
+            try {
+                Thread.sleep(8000L);
+            } catch (InterruptedException ie) {
+                return;
+            }
+            sg = MaccmsSiteGuard.heal(this, "startup-retry" + retry, true);
+            appendLog("site-guard[startup-retry" + retry + "]: " + sg.message);
+        }
     }
 
     /** 3.5.113：同步已安装 maccms 站点的 static/player/dplayer.html（启动/安装后自动，详情页可手动/回滚）。 */
@@ -18165,6 +18182,8 @@ public class MainActivity extends Activity {
                         ensureDailyCollect();
                         ensureMaccmsFastList();
                         syncMaccmsDplayer("install");
+                        MaccmsSiteGuard.Result sg = MaccmsSiteGuard.heal(this, "install", true);
+                        if (sg.changed || !sg.ok) appendLog("site-guard[install]: " + sg.message);
                     }
                     /* 3.5.24：mihomo 装完把已配置的订阅写进配置（没有订阅就保持模板空配置，等用户在详情页添加） */
                     if ("mihomo".equals(t.key)) {
@@ -19776,6 +19795,10 @@ public class MainActivity extends Activity {
         /* 3.5.113：播放页投屏脚本（dplayer.html）自动同步状态 + 手工同步/回滚 */
         if ("8091".equals(port)) {
             svcBody.addView(maccmsCastScriptCard());
+        }
+        /* 3.5.121：影视站会员入口/会员页幂等自愈（修复网站按钮） */
+        if ("8091".equals(port)) {
+            svcBody.addView(maccmsSiteGuardCard());
         }
         /* 3.4.64：影视站一键备份卡——库 + 站点目录打成一个包，文件页可拉 */
         if ("8091".equals(port)) {
@@ -23406,6 +23429,9 @@ public class MainActivity extends Activity {
                 + "  fi\n"
                 + "fi\n"
                 + "$M -e \"DROP DATABASE IF EXISTS maccms10_keep\" >/dev/null 2>&1 || true\n"
+                /* 3.5.121：片库 SQL 导入重建了 maccms10（只保留 mac_admin），mac_group 为空会让
+                   详情/分类页全被判无权限并跳会员中心；导入完立刻跑站点自愈脚本恢复用户组/分类授权。 */
+                + "if [ -f /opt/maccms10/agentos-site-guard.sh ]; then sh /opt/maccms10/agentos-site-guard.sh >/tmp/agentos-site-guard-vod.log 2>&1 && echo \"会员权限/入口已自愈\" || echo \"会员权限/入口自愈失败\"; fi\n"
                 + "rm -rf /opt/maccms10/runtime/cache/* /opt/maccms10/runtime/temp/* 2>/dev/null\n"
                 + "rm -f \"$RAW\" \"$SRC\"\n"
                 + "$M maccms10 -e \"SELECT COUNT(*) AS vod_count FROM mac_vod; SELECT COUNT(*) AS eth_left FROM mac_vod WHERE type_id=21 OR type_id_1=21;\"\n"
@@ -23441,6 +23467,11 @@ public class MainActivity extends Activity {
     private void startVodImportGuest(File src) {
         final String guest = src.getAbsolutePath().endsWith(".gz")
                 ? "/tmp/agentos-vod-import.sql.gz" : "/tmp/agentos-vod-import.sql";
+        /* 3.5.121：确保自愈脚本/SQL 已铺好，导入结束后由脚本立即恢复 mac_group 与分类授权 */
+        try {
+            MaccmsSiteGuard.heal(this, "vod-import-pre", false);
+        } catch (Throwable ignored) {
+        }
         writeRootfsText("/opt/agentos-vod-import.sh", vodImportScript());
         if (svcOutView != null) {
             stopSvcLog();
@@ -23458,6 +23489,10 @@ public class MainActivity extends Activity {
             if (out.contains("VOD-IMPORT-OK")) {
                 setVodImportInfo("片库导入完成 · 已恢复全量片库\n当前后台账号和密码已保留，重开影视站页面即可看到新片库");
                 toast("全量片库导入完成");
+                new Thread(() -> {
+                    MaccmsSiteGuard.Result sr = MaccmsSiteGuard.heal(this, "vod-import", true);
+                    if (sr.changed || !sr.ok) appendLog("site-guard[vod-import]: " + sr.message);
+                }, "site-guard-import").start();
             } else {
                 setVodImportInfo("片库导入失败，看下方输出定位；重试会重新导入并保留后台账号");
                 toast("片库导入失败，看下方输出");
@@ -23542,6 +23577,59 @@ public class MainActivity extends Activity {
      * 只留最近 3 份；「文件里看」直达 /opt/backups，方便从文件页长按拉到手机/电脑。
      */
     /* 3.5.113：已安装影视站的播放页投屏脚本（dplayer.html）状态 + 立即同步 / 回滚 */
+    /* 3.5.121：影视站「会员入口/会员页面」幂等自愈卡（启动/打开站点/点此处都会检测并补齐） */
+    private String maccmsSiteGuardText(MaccmsSiteGuard.Status st) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("网站会员入口自愈：").append(st.state);
+        if (!st.summary.isEmpty()) sb.append("\n").append(st.summary);
+        sb.append("\n自动检测：开 App / 打开影视站 / 导入片库后都会补齐；会员中心与登录/充值/邀请路由直接回首页");
+        if (!st.lastResult.isEmpty()) {
+            sb.append("\n最近：").append(st.lastResult);
+        }
+        return sb.toString();
+    }
+
+    private View maccmsSiteGuardCard() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(round(PANEL, LINE, 10));
+        box.setPadding(dp(11), dp(9), dp(11), dp(9));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(10);
+        box.setLayoutParams(lp);
+
+        MaccmsSiteGuard.Status st = MaccmsSiteGuard.inspect(this);
+        TextView info = new TextView(this);
+        info.setText(maccmsSiteGuardText(st));
+        info.setTextColor(TEXT);
+        info.setTextSize(12f);
+        box.addView(info);
+
+        TextView act = new TextView(this);
+        act.setText("修复网站 ›");
+        act.setTextColor(ACCENT);
+        act.setTextSize(12f);
+        act.setPadding(0, dp(6), 0, 0);
+        act.setOnClickListener(v -> {
+            act.setEnabled(false);
+            act.setText("正在检测并修复网站…");
+            new Thread(() -> {
+                MaccmsSiteGuard.Result r = MaccmsSiteGuard.heal(this, "manual", true);
+                appendLog("site-guard[manual]: " + r.message);
+                ui.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    info.setText(maccmsSiteGuardText(r.status));
+                    act.setEnabled(true);
+                    act.setText("重新修复网站 ›");
+                    toast(r.message);
+                });
+            }, "site-guard-manual").start();
+        });
+        box.addView(act);
+        return box;
+    }
+
     private View maccmsCastScriptCard() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);

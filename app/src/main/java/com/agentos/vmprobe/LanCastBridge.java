@@ -31,7 +31,7 @@ public final class LanCastBridge {
     private static final String TAG = "LanCastBridge";
     static final String PAGE_URL = "lanportal://cast";
     private static final long DEVICE_CACHE_MS = 15000L;
-    private static final long DISCOVER_WAIT_MS = 3000L;
+    private static final long DISCOVER_WAIT_MS = 5000L;
     private static final long TOKEN_TTL_MS = 6L * 60 * 60 * 1000;
     private static final long START_GRACE_MS = 20000L;
     /** 3.5.120：最近一次投屏结束记录的保留时长（便于页面区分自然播完/停止/失败/低电）。 */

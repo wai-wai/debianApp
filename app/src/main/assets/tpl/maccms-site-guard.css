@@ -1,0 +1,39 @@
+/* AGENTOS-SITE-GUARD-CSS 2026122801
+   本地影视站没有账号/会员/充值/邀请体系：隐藏所有会员入口与弹窗。 */
+.head_user .mac_user,
+.head_user .mac-notify-bell,
+.mac-notify-bell,
+.mac-notify-bell__dropdown,
+a.np2-top__user,
+.np2-top__user-dd,
+.np2-user-dd__menu,
+.bottom-nav-item[data-bnav-user="1"],
+.share-drop-wrap,
+.invite-share-panel,
+.invite-vip-note,
+#recharge-overlay,
+.recharge-modal,
+.popedom-upgrade-gate,
+.player_showtry,
+.player_popeom,
+.mac-user-modal,
+.user-login-modal,
+.login-modal,
+.auth-modal,
+a[href*="/index.php/user/"],
+a[href*="/index.php/user?"],
+a[href^="/user/"],
+a[href^="/user?"],
+a[href*="/user/upgrade"],
+a[href*="/user/buy"],
+a[href*="/user/login"],
+a[href*="/user/register"],
+a[href*="/user/invite"],
+a[href*="/user/pay"],
+a[href*="/user/benefits"],
+a[href*="/user/notify"],
+a[href*="/user/index"] {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}

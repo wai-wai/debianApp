@@ -388,6 +388,10 @@ public class SiteView extends Activity {
     private long lastBlockToast;
     private boolean errShown;
     private final List<String> blockedHosts = new ArrayList<>();
+    /** 3.5.121：maccms 站点（8091 HTTP / 8444 HTTPS）会员入口自愈开关与注入脚本 */
+    private boolean maccmsPage;
+    private String maccmsGuardJs;
+    private boolean maccmsHealing;
     /** 3.4.72：本机自签证书的 DER-SHA256（site.crt / ca.crt 都收），用来放行 https 门户 */
     private java.util.Set<String> trustFp;
 
@@ -500,6 +504,7 @@ public class SiteView extends Activity {
         }
         if (url == null || url.isEmpty()) url = "http://127.0.0.1:8091/";
         home = url;
+        maccmsPage = isMaccmsUrl(url);
 
         root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
@@ -538,6 +543,14 @@ public class SiteView extends Activity {
         castBtn.setTextColor(Color.parseColor("#7FD1FF"));
         castBtn.setOnClickListener(v -> onCastButton());
         bar.addView(castBtn);
+
+        /* 3.5.121：影视站「修复网站」入口——重新自愈模板/用户组/路由并清 WebView 缓存 */
+        if (maccmsPage) {
+            TextView fixBtn = tool("修复", 12);
+            fixBtn.setTextColor(Color.parseColor("#FFD580"));
+            fixBtn.setOnClickListener(v -> repairMaccmsSite());
+            bar.addView(fixBtn);
+        }
 
         TextView reload = tool("⟳", 20);
         reload.setOnClickListener(v -> web.reload());
@@ -621,7 +634,96 @@ public class SiteView extends Activity {
             }
         } catch (Throwable ignored) {
         }
+        /* 3.5.121：打开影视站前先清 WebView 缓存，并在后台跑一遍幂等自愈；完成后强制重载一次 */
+        if (maccmsPage) {
+            try { web.clearCache(true); } catch (Throwable ignored) {}
+            startMaccmsHealAndReload("siteview-open", false);
+        }
         web.loadUrl(url);
+    }
+
+    private static boolean isMaccmsUrl(String u) {
+        if (u == null) return false;
+        return u.contains(":8091") || u.contains(":8444") || u.contains("/maccms");
+    }
+
+    /** 会员中心/登录/充值/邀请路由（/index.php/user/*、/user/* 等） */
+    private static boolean isMemberPath(Uri u) {
+        if (u == null) return false;
+        String p = u.getPath();
+        if (p == null) p = "";
+        p = p.toLowerCase(Locale.ROOT);
+        return p.matches("^/(index\\.php/)?(user|vip|pay|invite|recharge)(/.*)?$");
+    }
+
+    private String maccmsGuardJs() {
+        if (maccmsGuardJs == null) {
+            try (java.io.InputStream in = getAssets().open("tpl/maccms-site-guard.js")) {
+                java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                byte[] b = new byte[4096];
+                int n;
+                while ((n = in.read(b)) > 0) bo.write(b, 0, n);
+                maccmsGuardJs = new String(bo.toByteArray(), "UTF-8");
+            } catch (Throwable e) {
+                maccmsGuardJs = "";
+            }
+        }
+        return maccmsGuardJs;
+    }
+
+    private void startMaccmsHealAndReload(String trigger, boolean forceReload) {
+        if (!maccmsPage || maccmsHealing) return;
+        maccmsHealing = true;
+        final boolean reload = forceReload;
+        new Thread(() -> {
+            MaccmsSiteGuard.Result r = MaccmsSiteGuard.heal(getApplicationContext(), trigger, true);
+            runOnUiThread(() -> {
+                maccmsHealing = false;
+                if (isFinishing() || isDestroyed()) return;
+                Log.i("SiteView", "site-guard[" + trigger + "]: " + r.message);
+                if (!reload) {
+                    try { web.clearCache(true); } catch (Throwable ignored) {}
+                    String cur = web.getUrl();
+                    if (cur == null || cur.isEmpty() || isMaccmsPageUrl(cur)) {
+                        if (isMemberPageUrl(cur)) web.loadUrl(home);
+                        else web.reload();
+                    }
+                }
+            });
+        }, "site-guard-" + trigger).start();
+    }
+
+    private boolean isMaccmsPageUrl(String u) {
+        return maccmsPage && u != null && isMaccmsUrl(u);
+    }
+
+    private boolean isMemberPageUrl(String u) {
+        if (u == null) return false;
+        try {
+            return isMemberPath(Uri.parse(u));
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    private void repairMaccmsSite() {
+        if (!maccmsPage) return;
+        if (maccmsHealing) {
+            toast("正在修复网站，请稍候…");
+            return;
+        }
+        toast("正在修复网站（会员入口/用户组权限/缓存）…");
+        maccmsHealing = true;
+        new Thread(() -> {
+            MaccmsSiteGuard.Result r = MaccmsSiteGuard.heal(getApplicationContext(), "siteview-toolbar", true);
+            runOnUiThread(() -> {
+                maccmsHealing = false;
+                if (isFinishing() || isDestroyed()) return;
+                toast(r.message);
+                try { web.clearCache(true); } catch (Throwable ignored) {}
+                web.loadUrl(home);
+            });
+        }, "site-guard-toolbar").start();
     }
 
     private String readSvcPwd(String rel) {
@@ -736,7 +838,15 @@ public class SiteView extends Activity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
                 Uri u = req.getUrl();
-                if (isInternal(u)) return false;
+                if (isInternal(u)) {
+                    /* 3.5.121：本地站没有账号体系，会员中心/登录/充值/邀请路由一律回首页 */
+                    if (maccmsPage && u != null && isMemberPath(u)) {
+                        toast("本地站不提供会员/登录页，已回首页");
+                        web.loadUrl(home);
+                        return true;
+                    }
+                    return false;
+                }
                 onBlocked(u);
                 return true;
             }
@@ -745,6 +855,18 @@ public class SiteView extends Activity {
             public void onPageStarted(WebView v, String url, android.graphics.Bitmap icon) {
                 errShown = false;
                 pb.setVisibility(View.VISIBLE);
+                /* 3.5.121：兜底拦截直接落到会员中心/登录页的导航（包括 location.href/重定向） */
+                if (maccmsPage && url != null) {
+                    try {
+                        if (isMemberPath(Uri.parse(url))) {
+                            toast("本地站不提供会员/登录页，已回首页");
+                            v.stopLoading();
+                            v.loadUrl(home);
+                            return;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
                 // 换页了就把全屏态收回来，免得工具栏一直藏着
                 applyImmersive(false);
                 // 3.5.111：主框架离开当前播放页（返回详情/跳转新页面）时停掉投屏并回收代理会话
@@ -796,6 +918,21 @@ public class SiteView extends Activity {
                 try {
                     v.evaluateJavascript(CAST_HOOK_JS, null);
                 } catch (Throwable ignored) {
+                }
+                /* 3.5.121：会员入口/弹窗运行时兜底清除；若缓存旧页仍渲染会员中心则直接回首页 */
+                if (maccmsPage) {
+                    try {
+                        String t = v.getTitle();
+                        if (t != null && (t.contains("会员中心") || t.contains("用户登录"))) {
+                            if (url != null && isMaccmsUrl(url)) {
+                                web.loadUrl(home);
+                                return;
+                            }
+                        }
+                        String g = maccmsGuardJs();
+                        if (!g.isEmpty()) v.evaluateJavascript(g, null);
+                    } catch (Throwable ignored) {
+                    }
                 }
             }
         });
