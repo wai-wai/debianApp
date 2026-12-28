@@ -1902,7 +1902,7 @@ public class CastService extends Service {
     private String formatDiag(String status, String devName, String devIp, int port,
                               String st, String hint, String t, String sid, String err, String endReason) {
         StringBuilder sb = new StringBuilder();
-        sb.append("投屏诊断（3.5.119）\n");
+        sb.append("投屏诊断（3.5.120）\n");
         sb.append("状态：").append(status);
         if (st != null && !st.isEmpty()) sb.append(" · ").append(stateLabel(st));
         sb.append("\n设备：").append(devName == null || devName.isEmpty() ? "无" : devName);

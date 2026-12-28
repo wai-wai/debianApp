@@ -34,6 +34,8 @@ public final class LanCastBridge {
     private static final long DISCOVER_WAIT_MS = 3000L;
     private static final long TOKEN_TTL_MS = 6L * 60 * 60 * 1000;
     private static final long START_GRACE_MS = 20000L;
+    /** 3.5.120：最近一次投屏结束记录的保留时长（便于页面区分自然播完/停止/失败/低电）。 */
+    private static final long LAST_END_TTL_MS = 30000L;
     private static final SecureRandom RNG = new SecureRandom();
 
     private static final Object LOCK = new Object();
@@ -41,6 +43,7 @@ public final class LanCastBridge {
     private static Map<String, DlnaSender.Device> cacheDevices = new LinkedHashMap<>();
     private static long cacheAt;
     private static Active active;
+    private static LastEnd lastEnd;
     private static boolean listenerRegistered;
 
     private LanCastBridge() {
@@ -67,6 +70,9 @@ public final class LanCastBridge {
         public String udn = "";
         public long startMs;
         public boolean imageHint;
+        /** 3.5.120：当前投屏项路径与播放列表下标（-1 表示未知）。 */
+        public String path = "";
+        public int playlistIndex = -1;
     }
 
     public static final class TokenMedia {
@@ -89,11 +95,34 @@ public final class LanCastBridge {
         final TokenMedia media;
         final String url;
         final long startedAt;
+        final String path;
+        final String kind;
+        final String udn;
+        final int playlistIndex;
 
-        Active(TokenMedia media, String url, long startedAt) {
+        Active(TokenMedia media, String url, long startedAt, String path, String kind, String udn, int playlistIndex) {
             this.media = media;
             this.url = url;
             this.startedAt = startedAt;
+            this.path = path == null ? "" : path;
+            this.kind = kind == null ? "" : kind;
+            this.udn = udn == null ? "" : udn;
+            this.playlistIndex = playlistIndex;
+        }
+    }
+
+    /** 3.5.120：最近一次投屏结束记录。 */
+    private static final class LastEnd {
+        final String reason;
+        final long at;
+        final String title;
+        final String path;
+
+        LastEnd(String reason, long at, String title, String path) {
+            this.reason = reason;
+            this.at = at;
+            this.title = title == null ? "" : title;
+            this.path = path == null ? "" : path;
         }
     }
 
@@ -142,6 +171,16 @@ public final class LanCastBridge {
                 return a.name.compareToIgnoreCase(b.name);
             }
         });
+        if (infos.isEmpty()) {
+            // 3.5.120：AVD/后台场景 SSDP 可能瞬时失败（send IOException / 无应答）；
+            // 空结果不覆盖已有缓存，避免正在自动连播时按上次设备启动被误判为“设备不在列表”。
+            synchronized (LOCK) {
+                if (!cache.isEmpty()) {
+                    cacheAt = System.currentTimeMillis();
+                    return new ArrayList<>(cache);
+                }
+            }
+        }
         synchronized (LOCK) {
             cache = infos;
             cacheDevices = map;
@@ -151,13 +190,15 @@ public final class LanCastBridge {
     }
 
     static StartResult startCast(Context ctx, File file, String rel, String mime, String kind,
-                                 long startMs, String udn, String lanIp, int portalPort) {
+                                 long startMs, String udn, String lanIp, int portalPort, int playlistIndex) {
         StartResult r = new StartResult();
         r.filename = file == null ? "" : file.getName();
         r.mime = mime == null ? "" : mime;
         r.kind = kind == null ? "" : kind;
         r.startMs = Math.max(0, startMs);
         r.imageHint = "image".equals(r.kind);
+        r.path = rel == null ? "" : rel;
+        r.playlistIndex = playlistIndex < 0 ? -1 : playlistIndex;
         if (ctx == null || file == null || !file.isFile() || mime == null || mime.isEmpty()
                 || kind == null || kind.isEmpty() || udn == null || udn.isEmpty()) {
             r.httpStatus = 400;
@@ -203,7 +244,8 @@ public final class LanCastBridge {
         long expiresAt = System.currentTimeMillis() + TOKEN_TTL_MS;
         TokenMedia tm = new TokenMedia(file, r.filename, r.mime, token, expiresAt);
         synchronized (LOCK) {
-            active = new Active(tm, url, System.currentTimeMillis());
+            active = new Active(tm, url, System.currentTimeMillis(), rel, r.kind, udn, r.playlistIndex);
+            lastEnd = null;
         }
         ensureEndListener();
         DlnaSender.MediaInfo info = new DlnaSender.MediaInfo();
@@ -217,6 +259,7 @@ public final class LanCastBridge {
         if (!started) {
             synchronized (LOCK) {
                 active = null;
+                lastEnd = new LastEnd("failed", System.currentTimeMillis(), r.filename, r.path);
             }
             r.httpStatus = 409;
             r.error = PowerGuard.castBlockedByPower(ctx)
@@ -246,6 +289,12 @@ public final class LanCastBridge {
 
             @Override public void onCastEnded(CastService.EndInfo end) {
                 synchronized (LOCK) {
+                    String reason = endReason(end == null ? "" : end.kind);
+                    Active cur = active;
+                    if (cur != null) {
+                        lastEnd = new LastEnd(reason, end == null || end.at <= 0 ? System.currentTimeMillis() : end.at,
+                                cur.media.filename, cur.path);
+                    }
                     active = null;
                 }
             }
@@ -259,6 +308,15 @@ public final class LanCastBridge {
             @Override public void onNextRequested() {
             }
         });
+    }
+
+    /** 把 CastService 的结束类别归一为 /api/cast/status.lastEnd.reason 口径。 */
+    private static String endReason(String kind) {
+        if ("completed".equals(kind)) return "completed";
+        if ("low_battery".equals(kind)) return "low_battery";
+        if ("interrupted".equals(kind)) return "interrupted";
+        if ("start_failed".equals(kind)) return "failed";
+        return "stopped";
     }
 
     static boolean stopCast(Context ctx) {
@@ -345,9 +403,18 @@ public final class LanCastBridge {
             boolean preStart = s == null || (!s.active && (s.title == null || s.title.isEmpty()));
             boolean alive = (s != null && s.active && s.direct && PAGE_URL.equals(s.pageUrl))
                     || (preStart && withinGrace);
-            if (!alive || now > a.media.expiresAt) {
+            if (now > a.media.expiresAt) {
                 clearIfSame(a);
                 a = null;
+            } else if (!alive) {
+                // 3.5.120：若 CastService 已置 active=false 但 onCastEnded 回调尚未落到 lastEnd，
+                // 不能在这里提前清 active，否则回调拿不到当前项，会偶发丢失 completed/stopped 等结束原因。
+                boolean endCallbackPending = s != null && !s.active
+                        && s.title != null && !s.title.isEmpty() && lastEnd == null;
+                if (!endCallbackPending) {
+                    clearIfSame(a);
+                    a = null;
+                }
             }
         }
         boolean owned = s != null && s.active && s.direct && PAGE_URL.equals(s.pageUrl);
@@ -386,6 +453,38 @@ public final class LanCastBridge {
         sb.append(",\"muted\":").append(s != null && s.muted);
         sb.append(",\"mime\":\"").append(js(mime)).append("\"");
         sb.append(",\"image\":").append(image);
+        // 3.5.120：当前投屏项 path/playlistIndex（便于刷新后恢复）与最近结束记录
+        String curPath = "";
+        int curIndex = -1;
+        String curKind = "";
+        String curUdn = "";
+        if (a != null && (owned || (s != null && s.active && s.direct && PAGE_URL.equals(s.pageUrl)))) {
+            curPath = a.path;
+            curIndex = a.playlistIndex;
+            curKind = a.kind;
+            curUdn = a.udn;
+        }
+        sb.append(",\"path\":\"").append(js(curPath)).append("\"");
+        sb.append(",\"playlistIndex\":").append(curIndex);
+        sb.append(",\"currentKind\":\"").append(js(curKind)).append("\"");
+        sb.append(",\"udn\":\"").append(js(curUdn)).append("\"");
+        LastEnd le;
+        synchronized (LOCK) {
+            le = lastEnd;
+            if (le != null && now - le.at > LAST_END_TTL_MS) {
+                lastEnd = null;
+                le = null;
+            }
+        }
+        sb.append(",\"lastEnd\":");
+        if (le == null || owned) {
+            sb.append("null");
+        } else {
+            sb.append("{\"reason\":\"").append(js(le.reason))
+                    .append("\",\"at\":").append(le.at)
+                    .append(",\"title\":\"").append(js(le.title))
+                    .append("\",\"path\":\"").append(js(le.path)).append("\"}");
+        }
         sb.append("}");
         return sb.toString();
     }

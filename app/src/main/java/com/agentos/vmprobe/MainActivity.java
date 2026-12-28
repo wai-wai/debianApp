@@ -24910,9 +24910,10 @@ public class MainActivity extends Activity {
 
             @Override
             public LanCastBridge.StartResult castStart(File file, String rel, String mime, String kind,
-                                                       long startMs, String udn, String lanIp, int portalPort) {
+                                                       long startMs, String udn, String lanIp, int portalPort,
+                                                       int playlistIndex) {
                 return LanCastBridge.startCast(MainActivity.this, file, rel, mime, kind,
-                        startMs, udn, lanIp, portalPort);
+                        startMs, udn, lanIp, portalPort, playlistIndex);
             }
 
             @Override
