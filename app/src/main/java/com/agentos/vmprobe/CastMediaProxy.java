@@ -276,7 +276,7 @@ final class CastMediaProxy {
         if (info == null || info.url == null || info.url.isEmpty()) throw new IOException("没有媒体地址");
         if (!isHttpUrl(info.url)) throw new IOException("不支持的媒体地址");
         String kind = info.kind != null && !info.kind.isEmpty() ? info.kind : kindForUrl(info.url);
-        if (kind.isEmpty()) throw new IOException("仅支持 m3u8 / mp4");
+        if (kind.isEmpty()) throw new IOException("仅支持 m3u8 / mp4 / flv / mkv");
         if (lanIp == null || lanIp.isEmpty()) throw new IOException("没有可用的局域网地址");
         int p = port;
         if (!running || p <= 0) throw new IOException("代理未启动");
@@ -291,7 +291,7 @@ final class CastMediaProxy {
         s.lastAccess.set(System.currentTimeMillis());
         String rid = ridFor(s, info.url);
         s.mainRid = rid;
-        String url = proxyUrl(s, info.url, kind.equals("hls") ? ".m3u8" : ".mp4");
+        String url = proxyUrl(s, info.url, extForKind(kind));
         s.resources.putIfAbsent(rid, info.url);
         sessions.put(sid, s);
         SessionInfo out = new SessionInfo();
@@ -384,11 +384,16 @@ final class CastMediaProxy {
         return stem + ext;
     }
 
+    private static String extForKind(String kind) {
+        if ("hls".equals(kind)) return ".m3u8";
+        if ("mp4".equals(kind)) return ".mp4";
+        if ("flv".equals(kind)) return ".flv";
+        if ("mkv".equals(kind)) return ".mkv";
+        return ".mp4";
+    }
+
     private static String fallbackExtFor(String url) {
-        String k = kindForUrl(url);
-        if ("hls".equals(k)) return ".m3u8";
-        if ("mp4".equals(k)) return ".mp4";
-        return "";
+        return extForKind(kindForUrl(url));
     }
 
     // ------------------------------------------------------------------
@@ -571,18 +576,35 @@ final class CastMediaProxy {
             }
             h.append("Cache-Control: no-store\r\n");
             h.append("Connection: close\r\n\r\n");
-            out.write(h.toString().getBytes(StandardCharsets.ISO_8859_1));
+            try {
+                out.write(h.toString().getBytes(StandardCharsets.ISO_8859_1));
+            } catch (java.io.IOException we) {
+                Log.i(TAG, "resource: client closed before body session=" + s.shortId());
+                return;
+            }
             if (!headOnly) {
                 byte[] buf = new byte[32 * 1024];
                 int n;
                 InputStream is = o.stream;
                 while (is != null && (n = is.read(buf)) > 0) {
-                    out.write(buf, 0, n);
+                    try {
+                        out.write(buf, 0, n);
+                    } catch (java.io.IOException we) {
+                        // 接收端探测/Seek 时会主动关闭 Range 连接（如 MKV 读 cues），
+                        // 这是正常的客户端行为，不能当成拉流失败而停掉整个代理会话。
+                        Log.i(TAG, "resource: client closed early session=" + s.shortId()
+                                + " after=" + s.bytesOut.get());
+                        return;
+                    }
                     s.bytesOut.addAndGet(n);
                 }
             }
             out.flush();
         } catch (Throwable e) {
+            if (e instanceof java.net.SocketException || e instanceof java.io.InterruptedIOException) {
+                Log.i(TAG, "resource: client closed session=" + s.shortId() + " (" + e.getClass().getSimpleName() + ")");
+                return;
+            }
             Log.w(TAG, "resource: " + e.getClass().getSimpleName() + " session=" + s.shortId());
             notifyFailure(s, isMain, e.getClass().getSimpleName());
             try {
@@ -848,6 +870,8 @@ final class CastMediaProxy {
         if (q >= 0) low = low.substring(0, q);
         if (low.endsWith(".ts")) return "video/mp2t";
         if (low.endsWith(".mp4") || low.endsWith(".m4v")) return "video/mp4";
+        if (low.endsWith(".flv")) return "video/x-flv";
+        if (low.endsWith(".mkv")) return "video/x-matroska";
         if (low.endsWith(".m4s")) return "video/iso.segment";
         if (low.endsWith(".vtt")) return "text/vtt; charset=utf-8";
         if (low.endsWith(".aac")) return "audio/aac";
@@ -937,11 +961,15 @@ final class CastMediaProxy {
         if (h >= 0) low = low.substring(0, h);
         if (low.endsWith(".m3u8") || low.endsWith(".m3u") || low.contains("/index.m3u8")) return "hls";
         if (low.endsWith(".mp4") || low.endsWith(".m4v")) return "mp4";
+        if (low.endsWith(".flv")) return "flv";
+        if (low.endsWith(".mkv")) return "mkv";
         return "";
     }
 
     static String mimeForKind(String kind) {
         if ("mp4".equals(kind)) return "video/mp4";
+        if ("flv".equals(kind)) return "video/x-flv";
+        if ("mkv".equals(kind)) return "video/x-matroska";
         return "application/vnd.apple.mpegurl";
     }
 

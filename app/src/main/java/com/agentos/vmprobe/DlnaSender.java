@@ -445,11 +445,10 @@ final class DlnaSender {
             }
             Document doc = f.newDocumentBuilder()
                     .parse(new org.xml.sax.InputSource(new java.io.StringReader(xml)));
-            NodeList devices = doc.getElementsByTagName("device");
-            for (int i = 0; i < devices.getLength(); i++) {
-                Node n = devices.item(i);
-                if (!(n instanceof Element)) continue;
-                Element el = (Element) n;
+            Element docRoot = doc.getDocumentElement();
+            List<Element> devices = elementsByLocalName(docRoot, "device");
+            for (int i = 0; i < devices.size(); i++) {
+                Element el = devices.get(i);
                 String dtype = childText(el, "deviceType");
                 String friendly = childText(el, "friendlyName");
                 String model = childText(el, "modelName");
@@ -463,11 +462,9 @@ final class DlnaSender {
                 d.udn = udn;
                 d.location = location;
                 d.ip = locUrl.getHost();
-                NodeList svcs = el.getElementsByTagName("service");
-                for (int j = 0; j < svcs.getLength(); j++) {
-                    Node sn = svcs.item(j);
-                    if (!(sn instanceof Element)) continue;
-                    Element se = (Element) sn;
+                List<Element> svcs = elementsByLocalName(el, "service");
+                for (int j = 0; j < svcs.size(); j++) {
+                    Element se = svcs.get(j);
                     String st = childText(se, "serviceType");
                     String ctl = childText(se, "controlURL");
                     String scpd = childText(se, "SCPDURL");
@@ -537,10 +534,34 @@ final class DlnaSender {
         }
     }
 
+    /** 3.5.113：按本地名匹配元素，忽略命名空间前缀与大小写（部分电视会发 upnp:device / DEVICE）。 */
+    private static List<Element> elementsByLocalName(Element root, String localName) {
+        List<Element> out = new ArrayList<>();
+        if (root == null || localName == null || localName.isEmpty()) return out;
+        NodeList all = root.getElementsByTagName("*");
+        if (all == null) return out;
+        for (int i = 0; i < all.getLength(); i++) {
+            Node n = all.item(i);
+            if (!(n instanceof Element)) continue;
+            String name = n.getNodeName();
+            if (name == null) continue;
+            int c = name.indexOf(':');
+            if (c >= 0) name = name.substring(c + 1);
+            if (localName.equalsIgnoreCase(name)) out.add((Element) n);
+        }
+        return out;
+    }
+
     private static String childText(Element parent, String tag) {
+        if (parent == null) return "";
         NodeList nl = parent.getElementsByTagName(tag);
-        if (nl == null || nl.getLength() == 0) return "";
-        String s = nl.item(0).getTextContent();
+        if (nl != null && nl.getLength() > 0) {
+            String s = nl.item(0).getTextContent();
+            return s == null ? "" : s.trim();
+        }
+        List<Element> alt = elementsByLocalName(parent, tag);
+        if (alt.isEmpty()) return "";
+        String s = alt.get(0).getTextContent();
         return s == null ? "" : s.trim();
     }
 
@@ -801,6 +822,9 @@ final class DlnaSender {
 
     interface EventListener {
         void onEvent(TransportStatus status);
+        /** 订阅多次失败后回退 1.5s 轮询时回调（可选），不影响投屏主流程。 */
+        default void onFallback(String reason) {
+        }
     }
 
     /**
@@ -895,6 +919,10 @@ final class DlnaSender {
                 fails++;
                 if (fails >= 3) {
                     Log.i(TAG, "GENA unavailable after retries, keep polling fallback");
+                    try {
+                        listener.onFallback("event subscription failed");
+                    } catch (Throwable ignored) {
+                    }
                     break;
                 }
                 try {
@@ -1167,7 +1195,10 @@ final class DlnaSender {
      */
     static EventSubscription subscribeEvents(String lanIp, Device d, EventListener listener) {
         if (d == null || listener == null) return null;
-        if (d.avEventUrl == null || d.avEventUrl.isEmpty()) return null;
+        if (d.avEventUrl == null || d.avEventUrl.isEmpty()) {
+            Log.i(TAG, "GENA skipped: no eventSubURL, polling fallback");
+            return null;
+        }
         if (lanIp == null || lanIp.isEmpty()) lanIp = pickLanIp();
         if (lanIp == null || lanIp.isEmpty()) return null;
         ServerSocket ss = bindCallbackSocket();
@@ -1182,12 +1213,27 @@ final class DlnaSender {
 
     private static String eventVal(String xml, String name) {
         if (xml == null || xml.isEmpty() || name == null || name.isEmpty()) return "";
+        // 3.5.113：兼容命名空间前缀（upnp:val）、大小写、单双引号；不写 val 时回退元素文本
         Pattern p = Pattern.compile("<(?:[A-Za-z0-9_.-]+:)?" + Pattern.quote(name)
-                + "\\b[^>]*?\\bval\\s*=\\s*[\"']([^\"']*)[\"']", Pattern.CASE_INSENSITIVE);
+                + "\\b[^>]*?(?:[A-Za-z0-9_.-]+:)?val\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')",
+                Pattern.CASE_INSENSITIVE);
         Matcher m = p.matcher(xml);
-        if (m.find()) return unescXml(m.group(1).trim());
+        if (m.find()) {
+            String v = m.group(1) != null ? m.group(1) : m.group(2);
+            return unescXml(v == null ? "" : v.trim());
+        }
         String t = tag(xml, name);
         return t == null ? "" : t.trim();
+    }
+
+    private static String normTransportState(String raw) {
+        String s = raw == null ? "" : raw.trim().toUpperCase(Locale.US).replace('-', '_').replace(' ', '_');
+        if ("PLAY".equals(s) || "PLAYING".equals(s)) return "PLAYING";
+        if ("PAUSE".equals(s) || "PAUSED".equals(s) || "PAUSED_PLAYBACK".equals(s)) return "PAUSED_PLAYBACK";
+        if ("STOP".equals(s) || "STOPPED".equals(s)) return "STOPPED";
+        if ("TRANSITION".equals(s) || "TRANSITIONING".equals(s) || "BUFFERING".equals(s)) return "TRANSITIONING";
+        if ("NO_MEDIA".equals(s) || "NO_MEDIA_PRESENT".equals(s)) return "NO_MEDIA_PRESENT";
+        return s;
     }
 
     static TransportStatus parseLastChange(String body) {
@@ -1197,18 +1243,19 @@ final class DlnaSender {
         for (int i = 0; i < 3 && (lc.contains("&lt;") || lc.contains("&quot;") || lc.contains("&amp;lt;")); i++) {
             lc = unescXml(lc);
         }
-        String state = eventVal(lc, "TransportState");
+        String state = firstNonEmpty(eventVal(lc, "TransportState"), eventVal(lc, "CurrentTransportState"));
         if (state.isEmpty()) return null;
         TransportStatus st = new TransportStatus();
         st.ok = true;
-        st.state = state.toUpperCase(Locale.US);
-        String rel = eventVal(lc, "RelativeTimePosition");
+        st.state = normTransportState(state);
+        String rel = firstNonEmpty(eventVal(lc, "RelativeTimePosition"),
+                eventVal(lc, "CurrentTrackPosition"), eventVal(lc, "RelativeTime"));
         if (!rel.isEmpty()) {
             st.positionOk = true;
             st.positionMs = Math.max(0, parseTimeMs(rel));
         }
         String dur = firstNonEmpty(eventVal(lc, "CurrentTrackDuration"),
-                eventVal(lc, "CurrentMediaDuration"));
+                eventVal(lc, "CurrentMediaDuration"), eventVal(lc, "Duration"));
         if (!dur.isEmpty()) st.durationMs = Math.max(0, parseTimeMs(dur));
         st.currentUri = firstNonEmpty(eventVal(lc, "CurrentTrackURI"), eventVal(lc, "AVTransportURI"));
         return st;
@@ -1226,7 +1273,8 @@ final class DlnaSender {
     static String tag(String xml, String name) {
         if (xml == null || xml.isEmpty() || name == null || name.isEmpty()) return "";
         Pattern p = Pattern.compile("<(?:[A-Za-z0-9_.-]+:)?" + Pattern.quote(name)
-                + "(?:\\s[^>]*)?>([\\s\\S]*?)</(?:[A-Za-z0-9_.-]+:)?" + Pattern.quote(name) + ">");
+                + "(?:\\s[^>]*)?>([\\s\\S]*?)</(?:[A-Za-z0-9_.-]+:)?" + Pattern.quote(name) + ">",
+                Pattern.CASE_INSENSITIVE);
         Matcher m = p.matcher(xml);
         if (!m.find()) return "";
         String v = m.group(1);

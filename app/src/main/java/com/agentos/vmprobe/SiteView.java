@@ -121,6 +121,8 @@ public class SiteView extends Activity {
                 return (s.length>=5 && s.lastIndexOf('.m3u8')===s.length-5) ||
                        (s.length>=4 && s.lastIndexOf('.mp4')===s.length-4) ||
                        (s.length>=4 && s.lastIndexOf('.m4v')===s.length-4) ||
+                       (s.length>=4 && s.lastIndexOf('.flv')===s.length-4) ||
+                       (s.length>=4 && s.lastIndexOf('.mkv')===s.length-4) ||
                        s.indexOf('/index.m3u8')>=0;
               }
               function note(w,u){
@@ -412,6 +414,8 @@ public class SiteView extends Activity {
     private final List<Map<String, String>> deviceRows = new ArrayList<>();
     private final List<DlnaSender.Device> deviceList = new ArrayList<>();
     private boolean deviceDialogSearching;
+    private boolean deviceDialogSwitchMode;
+    private DlnaSender.Device lastSeenDevice;
     private int discoverySeq;
 
     private volatile boolean casting;
@@ -431,6 +435,9 @@ public class SiteView extends Activity {
     private int castPollFailures;
     private Runnable pollRunnable;
     private DlnaSender.EventSubscription castEvents;
+    private String castEventsHint = "";
+    private boolean castFallbackToastShown;
+    private long castEventsLastAt;
     private boolean castLeaving;
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -1088,6 +1095,9 @@ public class SiteView extends Activity {
         TextView stopBtn = smallBtn("停止");
         stopBtn.setOnClickListener(v -> onCastStopClicked());
         btnRow.addView(stopBtn);
+        TextView switchDevBtn = smallBtn("换设备");
+        switchDevBtn.setOnClickListener(v -> openDeviceDialogForSwitch());
+        btnRow.addView(switchDevBtn);
         TextView volDown = smallBtn("音量−");
         volDown.setOnClickListener(v -> adjustCastVolume(-5));
         btnRow.addView(volDown);
@@ -1226,7 +1236,7 @@ public class SiteView extends Activity {
                 String low = rawUrl.toLowerCase(Locale.US);
                 String tag = low.contains(".flv") ? "FLV" : (low.contains(".mkv") ? "MKV"
                         : (low.contains(".mpd") ? "DASH" : "当前"));
-                showCaptureFailure(tag + " 片源格式暂不支持投屏（当前仅支持 HLS m3u8 / MP4）。");
+                showCaptureFailure(tag + " 片源格式暂不支持投屏（当前支持 HLS m3u8 / MP4 / FLV / MKV，DASH 暂不支持）。");
             } else {
                 showCaptureFailure("未在当前页面检测到正在播放的视频，请先开始播放后再点「投屏」。");
             }
@@ -1249,7 +1259,25 @@ public class SiteView extends Activity {
             return;
         }
         pendingMedia = info;
-        openDeviceDialog();
+        deviceDialogSwitchMode = false;
+        // 3.5.113：FLV/MKV 直链可经代理原样投递，但通用电视/盒子兼容性不如 HLS/MP4，明确提示风险
+        if ("flv".equals(pickedKind) || "mkv".equals(pickedKind)) {
+            final String fmt = pickedKind.toUpperCase(Locale.US);
+            final String receiverNote = "mkv".equals(pickedKind)
+                    ? "• AgentOS 投屏 接收端对 MKV 兼容性有限（部分 MKV 可能解析失败，建议优先改用 HLS/MP4/FLV）\n"
+                    : "• AgentOS 投屏 接收端已验证可播放\n";
+            new AlertDialog.Builder(this)
+                    .setTitle(fmt + " 投屏兼容性提示")
+                    .setMessage("当前片源为 " + fmt + " 直链，将经手机代理原样投递给接收端。\n\n"
+                            + receiverNote
+                            + "• 通用电视/盒子可能不支持 " + fmt + "，如无法播放请改用 HLS/MP4 片源或本地播放\n\n"
+                            + "本地播放不受影响，是否继续选择投屏设备？")
+                    .setPositiveButton("继续选择设备", (d, w) -> openDeviceDialog())
+                    .setNegativeButton("取消", (d, w) -> pendingMedia = null)
+                    .show();
+        } else {
+            openDeviceDialog();
+        }
     }
 
     private boolean isHttpMedia(String u) {
@@ -1277,7 +1305,90 @@ public class SiteView extends Activity {
                 .show();
     }
 
-    // ---------------- 设备选择弹层 ----------------
+    // ---------------- 设备选择弹层（3.5.113：记住上次 DMR / 置顶默认 / 重新搜索 / 切换设备） ----------------
+
+    private static final String CAST_PREF = "cast_prefs";
+
+    private android.content.SharedPreferences castPrefs() {
+        return getSharedPreferences(CAST_PREF, MODE_PRIVATE);
+    }
+
+    private boolean hasLastDevicePref() {
+        android.content.SharedPreferences sp = castPrefs();
+        return !sp.getString("lastUdn", "").isEmpty()
+                || !sp.getString("lastIp", "").isEmpty()
+                || !sp.getString("lastName", "").isEmpty();
+    }
+
+    private String lastDeviceLabel() {
+        android.content.SharedPreferences sp = castPrefs();
+        String name = sp.getString("lastName", "");
+        String ip = sp.getString("lastIp", "");
+        if (name.isEmpty()) name = "上次设备";
+        return ip.isEmpty() ? name : name + "（" + ip + "）";
+    }
+
+    private void saveLastDevice(DlnaSender.Device d) {
+        if (d == null) return;
+        try {
+            castPrefs().edit()
+                    .putString("lastUdn", d.udn == null ? "" : d.udn)
+                    .putString("lastIp", d.ip == null ? "" : d.ip)
+                    .putString("lastName", d.displayName())
+                    .putLong("lastAt", System.currentTimeMillis())
+                    .apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private DlnaSender.Device matchLastDevice(List<DlnaSender.Device> devices) {
+        if (devices == null || devices.isEmpty()) return null;
+        android.content.SharedPreferences sp = castPrefs();
+        String udn = sp.getString("lastUdn", "");
+        String ip = sp.getString("lastIp", "");
+        String name = sp.getString("lastName", "");
+        if (!udn.isEmpty()) {
+            for (DlnaSender.Device d : devices) {
+                if (d != null && udn.equalsIgnoreCase(d.udn)) return d;
+            }
+        }
+        if (!ip.isEmpty()) {
+            for (DlnaSender.Device d : devices) {
+                if (d != null && ip.equals(d.ip)
+                        && (name.isEmpty() || name.equals(d.displayName()))) return d;
+            }
+        }
+        return null;
+    }
+
+    private boolean sameDevice(DlnaSender.Device a, DlnaSender.Device b) {
+        if (a == null || b == null) return false;
+        if (a.udn != null && !a.udn.isEmpty() && b.udn != null && !b.udn.isEmpty()) {
+            return a.udn.equalsIgnoreCase(b.udn);
+        }
+        return a.ip != null && a.ip.equals(b.ip) && a.displayName().equals(b.displayName());
+    }
+
+    private void updateDeviceActionButton() {
+        if (deviceDialog == null || !deviceDialog.isShowing()) return;
+        try {
+            android.widget.Button pb = deviceDialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            if (pb == null) return;
+            if (!hasLastDevicePref()) {
+                pb.setVisibility(View.GONE);
+                return;
+            }
+            pb.setVisibility(View.VISIBLE);
+            if (lastSeenDevice != null) {
+                pb.setEnabled(true);
+                pb.setText(deviceDialogSwitchMode ? "切到上次设备" : "投上次设备");
+            } else {
+                pb.setEnabled(false);
+                pb.setText(deviceDialogSearching ? "投上次设备" : "上次设备离线");
+            }
+        } catch (Throwable ignored) {
+        }
+    }
 
     private void openDeviceDialog() {
         if (isFinishing()) return;
@@ -1306,11 +1417,13 @@ public class SiteView extends Activity {
         list.setOnItemClickListener((AdapterView<?> parent, View view, int position, long id) -> {
             if (position < deviceList.size()) {
                 DlnaSender.Device d = deviceList.get(position);
+                boolean switchMode = deviceDialogSwitchMode;
                 try {
                     if (deviceDialog != null) deviceDialog.dismiss();
                 } catch (Throwable ignored) {
                 }
-                startCasting(d);
+                if (switchMode) switchCastingTo(d);
+                else startCasting(d);
             } else {
                 refreshDiscovery();
             }
@@ -1320,24 +1433,91 @@ public class SiteView extends Activity {
         box.addView(list, llp);
 
         deviceDialog = new AlertDialog.Builder(this)
-                .setTitle("选择投屏设备")
+                .setTitle(deviceDialogSwitchMode ? "切换投屏设备" : "选择投屏设备")
                 .setView(box)
                 .setNegativeButton("取消", null)
-                .setNeutralButton("刷新", null)
+                .setNeutralButton("重新搜索", null)
+                .setPositiveButton("投上次设备", null)
                 .create();
         deviceDialog.setOnShowListener(dlg -> {
             try {
-                android.widget.Button b = deviceDialog.getButton(AlertDialog.BUTTON_NEUTRAL);
-                if (b != null) b.setOnClickListener(v -> refreshDiscovery());
+                android.widget.Button nb = deviceDialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+                if (nb != null) nb.setOnClickListener(v -> refreshDiscovery());
+                android.widget.Button pb = deviceDialog.getButton(AlertDialog.BUTTON_POSITIVE);
+                if (pb != null) {
+                    pb.setOnClickListener(v -> {
+                        DlnaSender.Device d = lastSeenDevice;
+                        if (d == null) return;
+                        boolean switchMode = deviceDialogSwitchMode;
+                        try {
+                            deviceDialog.dismiss();
+                        } catch (Throwable ignored) {
+                        }
+                        if (switchMode) switchCastingTo(d);
+                        else startCasting(d);
+                    });
+                }
             } catch (Throwable ignored) {
             }
+            updateDeviceActionButton();
         });
         deviceDialog.setOnDismissListener(dlg -> {
             discoverySeq++;
             deviceDialog = null;
+            deviceDialogSwitchMode = false;
+            lastSeenDevice = null;
         });
         deviceDialog.show();
         refreshDiscovery();
+    }
+
+    private void openDeviceDialogForSwitch() {
+        if (!casting || castDevice == null) return;
+        if (castSourceUrl == null || castSourceUrl.isEmpty()) {
+            toast("未找到当前剧集地址，请停止后重新投屏");
+            return;
+        }
+        DlnaSender.MediaInfo info = new DlnaSender.MediaInfo();
+        info.url = castSourceUrl;
+        info.kind = CastMediaProxy.kindForUrl(castSourceUrl);
+        try {
+            info.title = title != null ? String.valueOf(title.getText()) : "AgentOS 投屏";
+        } catch (Throwable ignored) {
+            info.title = "AgentOS 投屏";
+        }
+        info.pageUrl = castPageUrl;
+        info.currentMs = Math.max(0, castPosMs);
+        info.durationMs = Math.max(0, castDurMs);
+        pendingMedia = info;
+        deviceDialogSwitchMode = true;
+        openDeviceDialog();
+    }
+
+    private void switchCastingTo(final DlnaSender.Device newDev) {
+        if (!casting || castDevice == null || newDev == null) return;
+        if (sameDevice(castDevice, newDev)) {
+            pendingMedia = null;
+            toast("当前已投屏到该设备");
+            return;
+        }
+        DlnaSender.MediaInfo info = pendingMedia;
+        pendingMedia = null;
+        if (info == null || info.url == null || info.url.isEmpty()) {
+            toast("未找到当前剧集地址，请停止后重新投屏");
+            return;
+        }
+        if (info.title == null || info.title.trim().isEmpty()) {
+            try {
+                info.title = String.valueOf(title.getText());
+            } catch (Throwable ignored) {
+                info.title = "AgentOS 投屏";
+            }
+        }
+        info.currentMs = Math.max(0, castPosMs);
+        info.durationMs = Math.max(0, castDurMs);
+        cleanupCastSession(true, true);
+        pendingMedia = info;
+        startCasting(newDev);
     }
 
     private void refreshDiscovery() {
@@ -1345,25 +1525,53 @@ public class SiteView extends Activity {
         final int seq = ++discoverySeq;
         deviceDialogSearching = true;
         deviceList.clear();
+        lastSeenDevice = null;
         if (deviceStatusTv != null) {
-            deviceStatusTv.setText("正在搜索局域网内的投屏设备（MediaRenderer）…");
+            deviceStatusTv.setText(deviceDialogSwitchMode
+                    ? "正在重新搜索投屏设备…（选择新设备会停止旧会话并保留进度切换）"
+                    : "正在搜索局域网内的投屏设备（MediaRenderer）…");
         }
         updateDeviceRows();
+        updateDeviceActionButton();
         DlnaSender.discover(this, (devices, error) -> castUi.post(() -> {
             if (seq != discoverySeq || deviceDialog == null || !deviceDialog.isShowing()) return;
             deviceDialogSearching = false;
             deviceList.clear();
-            if (devices != null) deviceList.addAll(devices);
+            lastSeenDevice = null;
+            boolean hadLast = hasLastDevicePref();
+            String oldIp = castPrefs().getString("lastIp", "");
+            DlnaSender.Device found = matchLastDevice(devices);
+            if (devices != null) {
+                if (found != null) {
+                    lastSeenDevice = found;
+                    deviceList.add(found);
+                }
+                for (DlnaSender.Device d : devices) {
+                    if (d != null && d != found) deviceList.add(d);
+                }
+            }
             if (deviceList.isEmpty()) {
                 if (deviceStatusTv != null) {
-                    deviceStatusTv.setText(error == null || error.isEmpty()
+                    String msg = error == null || error.isEmpty()
                             ? "未发现设备：请确认电视/盒子/接收端已开启，且与手机在同一局域网。"
-                            : error);
+                            : error;
+                    if (hadLast) msg += "\n上次使用的设备「" + lastDeviceLabel() + "」当前离线或未发现";
+                    deviceStatusTv.setText(msg);
                 }
             } else if (deviceStatusTv != null) {
-                deviceStatusTv.setText("发现 " + deviceList.size() + " 台设备，点击选择");
+                String msg = "发现 " + deviceList.size() + " 台设备，点击选择";
+                if (lastSeenDevice != null) {
+                    msg += "\n★ 上次使用的「" + lastSeenDevice.displayName() + "」已置顶并默认选中";
+                    if (!oldIp.isEmpty() && !oldIp.equals(lastSeenDevice.ip)) {
+                        msg += "（设备地址已变更 " + oldIp + " → " + lastSeenDevice.ip + "）";
+                    }
+                } else if (hadLast) {
+                    msg += "\n上次使用的「" + lastDeviceLabel() + "」当前离线或未发现，已列出当前设备";
+                }
+                deviceStatusTv.setText(msg);
             }
             updateDeviceRows();
+            updateDeviceActionButton();
         }));
     }
 
@@ -1372,14 +1580,16 @@ public class SiteView extends Activity {
         if (deviceList.isEmpty()) {
             Map<String, String> row = new LinkedHashMap<>();
             row.put("name", deviceDialogSearching ? "正在搜索…" : "未发现设备");
-            row.put("ip", deviceDialogSearching ? "媒体渲染端会在 1-3 秒内出现" : "点「刷新」重新搜索");
+            row.put("ip", deviceDialogSearching ? "媒体渲染端会在 1-3 秒内出现" : "点「重新搜索」重新搜索");
             deviceRows.add(row);
         } else {
             for (DlnaSender.Device d : deviceList) {
                 Map<String, String> row = new LinkedHashMap<>();
-                row.put("name", d.displayName());
+                boolean isLast = lastSeenDevice != null && sameDevice(d, lastSeenDevice);
+                row.put("name", (isLast ? "★ 上次使用 · " : "") + d.displayName());
                 row.put("ip", d.ip + (d.hasRenderingControl()
-                        ? " · AVTransport / RenderingControl" : " · AVTransport"));
+                        ? " · AVTransport / RenderingControl" : " · AVTransport")
+                        + (isLast ? " · 已置顶" : ""));
                 deviceRows.add(row);
             }
         }
@@ -1428,6 +1638,9 @@ public class SiteView extends Activity {
         castPollFailures = 0;
         castSeeking = false;
         castMuted = false;
+        castEventsHint = "";
+        castFallbackToastShown = false;
+        castEventsLastAt = 0;
         castStartWall = System.currentTimeMillis();
         if (castBtn != null) castBtn.setText("投屏中");
         if (castPanel != null) castPanel.setVisibility(View.VISIBLE);
@@ -1442,6 +1655,7 @@ public class SiteView extends Activity {
             }
             castState = "PLAYING";
             castStartWall = System.currentTimeMillis();
+            saveLastDevice(d);
             updateCastPanel();
             if (!out.seekOk) toast("已投屏，但起始进度未能同步");
             attachCastEvents(d, gen);
@@ -1465,6 +1679,7 @@ public class SiteView extends Activity {
         else label = "已连接";
         String status = "投屏到 " + castDevice.displayName() + "（" + castDevice.ip + "）· " + label;
         if (castSession != null) status += " · 手机代理 :" + castProxy.port();
+        if (castEventsHint != null && !castEventsHint.isEmpty()) status += " · " + castEventsHint;
         castStatusTv.setText(status);
         if (castPauseBtn != null) {
             castPauseBtn.setText("PAUSED_PLAYBACK".equals(up) ? "继续" : "暂停");
@@ -1522,7 +1737,14 @@ public class SiteView extends Activity {
             return;
         }
         castPollFailures = 0;
+        String prev = castState == null ? "" : castState.toUpperCase(Locale.US);
         String up = st.state == null ? "" : st.state.toUpperCase(Locale.US);
+        // 3.5.113：GENA 订阅存在但超过 15s 没有任何事件、而轮询已拿到不同状态 -> 自动回落轮询并提示
+        if (castEvents != null && castEvents.isSubscribed() && "实时事件".equals(castEventsHint)
+                && castEventsLastAt > 0 && System.currentTimeMillis() - castEventsLastAt > 15000
+                && !up.isEmpty() && !up.equals(prev)) {
+            onCastEventsFallback("events silent >15s, polling recovered state=" + up);
+        }
         if ("PLAYING".equals(up) || "PAUSED_PLAYBACK".equals(up) || "TRANSITIONING".equals(up)) {
             castState = up;
             if (!"TRANSITIONING".equals(up)) castSeenActive = true;
@@ -1551,21 +1773,62 @@ public class SiteView extends Activity {
         }
     }
 
-    // 3.5.112：AVTransport GENA 事件订阅（1.5s 轮询保留兜底，事件只加速状态刷新）
+    // 3.5.112：AVTransport GENA 事件订阅；3.5.113：方言宽容 + 无 eventSubURL/订阅失败/事件静默时回退 1.5s 轮询并提示
     private void attachCastEvents(DlnaSender.Device d, final int gen) {
         stopCastEvents();
-        if (d == null || d.avEventUrl == null || d.avEventUrl.isEmpty()) return;
+        castEventsHint = "1.5s 轮询";
+        castEventsLastAt = 0;
+        if (d == null || d.avEventUrl == null || d.avEventUrl.isEmpty()) {
+            Log.i("SiteView", "cast GENA skipped: no eventSubURL, using 1.5s polling");
+            if (!castFallbackToastShown) {
+                castFallbackToastShown = true;
+                toast("该设备不支持事件订阅，使用 1.5 秒轮询");
+            }
+            updateCastPanel();
+            return;
+        }
         String lanIp = castSession != null && castSession.lanIp != null && !castSession.lanIp.isEmpty()
                 ? castSession.lanIp : DlnaSender.pickLanIp();
         try {
-            castEvents = DlnaSender.subscribeEvents(lanIp, d, st -> castUi.post(() -> {
-                if (!casting || gen != castGen) return;
-                onTransportEvent(st);
-            }));
+            castEvents = DlnaSender.subscribeEvents(lanIp, d, new DlnaSender.EventListener() {
+                @Override
+                public void onEvent(DlnaSender.TransportStatus st) {
+                    castUi.post(() -> {
+                        if (!casting || gen != castGen) return;
+                        onTransportEvent(st);
+                    });
+                }
+
+                @Override
+                public void onFallback(String reason) {
+                    castUi.post(() -> {
+                        if (!casting || gen != castGen) return;
+                        onCastEventsFallback(reason);
+                    });
+                }
+            });
+            if (castEvents != null) {
+                castEventsHint = "实时事件";
+                castEventsLastAt = System.currentTimeMillis();
+                Log.i("SiteView", "cast GENA attached, 1.5s polling fallback kept");
+            } else {
+                castEventsHint = "1.5s 轮询";
+                Log.i("SiteView", "cast GENA unavailable, using 1.5s polling");
+                if (!castFallbackToastShown) {
+                    castFallbackToastShown = true;
+                    toast("事件订阅不可用，已使用 1.5 秒轮询");
+                }
+            }
         } catch (Throwable e) {
             castEvents = null;
+            castEventsHint = "1.5s 轮询";
             Log.w("SiteView", "cast GENA subscribe failed: " + e.getClass().getSimpleName());
+            if (!castFallbackToastShown) {
+                castFallbackToastShown = true;
+                toast("事件订阅不可用，已自动回落 1.5 秒轮询");
+            }
         }
+        updateCastPanel();
     }
 
     private void stopCastEvents() {
@@ -1579,11 +1842,27 @@ public class SiteView extends Activity {
         }
     }
 
+    private void onCastEventsFallback(String reason) {
+        if (!casting) return;
+        stopCastEvents();
+        castEventsHint = "1.5s 轮询";
+        Log.i("SiteView", "cast GENA fallback -> 1.5s polling (" + (reason == null ? "" : reason) + ")");
+        if (!castFallbackToastShown) {
+            castFallbackToastShown = true;
+            toast("事件订阅不可用，已自动回落 1.5 秒轮询");
+        }
+        updateCastPanel();
+    }
+
     private void onTransportEvent(DlnaSender.TransportStatus st) {
         if (!casting || st == null || !st.ok) return;
         String up = st.state == null ? "" : st.state.toUpperCase(Locale.US);
         if (up.isEmpty()) return;
         if (castSession != null) castProxy.touchSession(castSession.sessionId);
+        castEventsLastAt = System.currentTimeMillis();
+        if ("1.5s 轮询".equals(castEventsHint) && castEvents != null && castEvents.isSubscribed()) {
+            castEventsHint = "实时事件";
+        }
         castPollFailures = 0;
         Log.i("SiteView", "GENA event state=" + up + " pos=" + st.positionMs + " dur=" + st.durationMs);
         if ("PLAYING".equals(up) || "PAUSED_PLAYBACK".equals(up) || "TRANSITIONING".equals(up)) {
@@ -1743,6 +2022,9 @@ public class SiteView extends Activity {
         castPollFailures = 0;
         castSeeking = false;
         castMuted = false;
+        castEventsHint = "";
+        castFallbackToastShown = false;
+        castEventsLastAt = 0;
         if (sess != null) {
             try {
                 castProxy.stopSession(sess.sessionId);
@@ -1888,6 +2170,9 @@ public class SiteView extends Activity {
         castState = "TRANSITIONING";
         castSeenActive = false;
         castPollFailures = 0;
+        castEventsHint = "";
+        castFallbackToastShown = false;
+        castEventsLastAt = 0;
         castStartWall = System.currentTimeMillis();
         if (oldSess != null) {
             try {
@@ -1926,6 +2211,7 @@ public class SiteView extends Activity {
                         }
                         castState = "PLAYING";
                         castStartWall = System.currentTimeMillis();
+                        saveLastDevice(dev);
                         updateCastPanel();
                         attachCastEvents(dev, gen);
                         startPolling(gen);

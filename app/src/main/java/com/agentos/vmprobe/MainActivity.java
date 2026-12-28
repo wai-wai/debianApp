@@ -17380,6 +17380,29 @@ public class MainActivity extends Activity {
         }
         /* 3.5.93：分类页 / 全部片库改成分页 + 滚动加载，升级装包不会重跑模板 after，这里补接口和模板 */
         ensureMaccmsFastList();
+        /* 3.5.113：已安装站点升级 APK 后不会重跑 after，自动把新版 dplayer.html（__agentos* 暴露）同步过去 */
+        syncMaccmsDplayer("startup");
+    }
+
+    /** 3.5.113：同步已安装 maccms 站点的 static/player/dplayer.html（启动/安装后自动，详情页可手动/回滚）。 */
+    private DplayerSync.Result syncMaccmsDplayer(String trigger) {
+        DplayerSync.Result r = DplayerSync.sync(this, trigger);
+        if (!r.ok) {
+            appendLog("dplayer-sync[" + trigger + "]: " + r.message);
+        } else if (r.changed || !"startup".equals(trigger)) {
+            appendLog("dplayer-sync[" + trigger + "]: " + r.message);
+        }
+        return r;
+    }
+
+    private void maccmsDplayerAction(boolean rollback) {
+        DplayerSync.Result r = rollback ? DplayerSync.rollback(this) : DplayerSync.sync(this, "manual");
+        appendLog("dplayer-sync[manual]: " + r.message);
+        try {
+            Toast.makeText(this, r.message, Toast.LENGTH_SHORT).show();
+        } catch (Throwable ignored) {
+        }
+        renderSvcPage();
     }
 
     /**
@@ -18135,6 +18158,7 @@ public class MainActivity extends Activity {
                         plantMaccmsScript();
                         ensureDailyCollect();
                         ensureMaccmsFastList();
+                        syncMaccmsDplayer("install");
                     }
                     /* 3.5.24：mihomo 装完把已配置的订阅写进配置（没有订阅就保持模板空配置，等用户在详情页添加） */
                     if ("mihomo".equals(t.key)) {
@@ -19742,6 +19766,10 @@ public class MainActivity extends Activity {
         /* 3.5.91：影视站片库恢复卡——新手机装完只有十几个演示视频，一键灌全量片库 */
         if ("8091".equals(port)) {
             svcBody.addView(vodImportCard());
+        }
+        /* 3.5.113：播放页投屏脚本（dplayer.html）自动同步状态 + 手工同步/回滚 */
+        if ("8091".equals(port)) {
+            svcBody.addView(maccmsCastScriptCard());
         }
         /* 3.4.64：影视站一键备份卡——库 + 站点目录打成一个包，文件页可拉 */
         if ("8091".equals(port)) {
@@ -23507,6 +23535,60 @@ public class MainActivity extends Activity {
      * 产物 = 数据库全量 SQL + 站点目录 tar（排除 runtime 缓存），合并成一个 tar.gz，
      * 只留最近 3 份；「文件里看」直达 /opt/backups，方便从文件页长按拉到手机/电脑。
      */
+    /* 3.5.113：已安装影视站的播放页投屏脚本（dplayer.html）状态 + 立即同步 / 回滚 */
+    private View maccmsCastScriptCard() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(round(PANEL, LINE, 10));
+        box.setPadding(dp(11), dp(9), dp(11), dp(9));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(10);
+        box.setLayoutParams(lp);
+
+        DplayerSync.Status st = DplayerSync.inspect(this);
+        StringBuilder sb = new StringBuilder();
+        sb.append("播放页投屏脚本：").append(st.state);
+        if (!st.detail.isEmpty()) sb.append("\n").append(st.detail);
+        if (st.installed) {
+            sb.append("\n站点: ").append(st.targetExists
+                    ? "dplayer.html " + Math.max(1, st.targetSize / 1024) + "KB · "
+                    + (st.targetVersion.isEmpty() ? "无版本标记" : "v" + st.targetVersion)
+                    : "缺失");
+            sb.append(" · 模板: ").append(st.templateSize > 0 ? Math.max(1, st.templateSize / 1024) + "KB · " : "")
+                    .append(st.templateVersion.isEmpty() ? "当前打包版" : "v" + st.templateVersion);
+            if (!st.targetHash.isEmpty() && !st.templateHash.isEmpty()) {
+                sb.append("\nhash 站点 ").append(st.targetHash.substring(0, Math.min(8, st.targetHash.length())))
+                        .append(" / 模板 ").append(st.templateHash.substring(0, Math.min(8, st.templateHash.length())));
+            }
+            sb.append(" · 日志 /var/log/agentos-dplayer-sync.log");
+        }
+        TextView info = new TextView(this);
+        info.setText(sb.toString());
+        info.setTextColor(TEXT);
+        info.setTextSize(12f);
+        box.addView(info);
+
+        TextView act = new TextView(this);
+        act.setText(st.upToDate ? "重新检查 / 同步 ›" : "立即同步最新脚本 ›");
+        act.setTextColor(ACCENT);
+        act.setTextSize(12f);
+        act.setPadding(0, dp(6), 0, 0);
+        act.setOnClickListener(v -> maccmsDplayerAction(false));
+        box.addView(act);
+
+        if (st.backupExists) {
+            TextView rb = new TextView(this);
+            rb.setText("回滚到同步前备份 ›");
+            rb.setTextColor(Color.parseColor("#FFB86B"));
+            rb.setTextSize(12f);
+            rb.setPadding(0, dp(4), 0, 0);
+            rb.setOnClickListener(v -> maccmsDplayerAction(true));
+            box.addView(rb);
+        }
+        return box;
+    }
+
     private View siteBackupCard() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
