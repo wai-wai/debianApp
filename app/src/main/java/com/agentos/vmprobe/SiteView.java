@@ -111,7 +111,7 @@ public class SiteView extends Activity {
               function mediaExt(u){
                 if(!u) return false;
                 var s=String(u).split('#')[0].split('?')[0].toLowerCase();
-                var ex=['.m3u8','.mp4','.m4v','.flv','.mkv','.webm'];
+                var ex=['.m3u8','.mpd','.mp4','.m4v','.flv','.mkv','.webm'];
                 for(var i=0;i<ex.length;i++){ if(s.length>=ex[i].length && s.lastIndexOf(ex[i])===s.length-ex[i].length) return true; }
                 return s.indexOf('/index.m3u8')>=0;
               }
@@ -119,6 +119,7 @@ public class SiteView extends Activity {
                 if(!u) return false;
                 var s=String(u).split('#')[0].split('?')[0].toLowerCase();
                 return (s.length>=5 && s.lastIndexOf('.m3u8')===s.length-5) ||
+                       (s.length>=4 && s.lastIndexOf('.mpd')===s.length-4) ||
                        (s.length>=4 && s.lastIndexOf('.mp4')===s.length-4) ||
                        (s.length>=4 && s.lastIndexOf('.m4v')===s.length-4) ||
                        (s.length>=4 && s.lastIndexOf('.flv')===s.length-4) ||
@@ -1367,7 +1368,7 @@ public class SiteView extends Activity {
                 String low = rawUrl.toLowerCase(Locale.US);
                 String tag = low.contains(".flv") ? "FLV" : (low.contains(".mkv") ? "MKV"
                         : (low.contains(".mpd") ? "DASH" : "当前"));
-                showCaptureFailure(tag + " 片源格式暂不支持投屏（当前支持 HLS m3u8 / MP4 / FLV / MKV，DASH 暂不支持）。");
+                showCaptureFailure(tag + " 片源格式暂不支持投屏（当前支持 HLS m3u8 / DASH mpd / MP4 / FLV / MKV）。");
             } else {
                 showCaptureFailure("未在当前页面检测到正在播放的视频，请先开始播放后再点「投屏」。");
             }
@@ -1391,19 +1392,28 @@ public class SiteView extends Activity {
         }
         pendingMedia = info;
         deviceDialogSwitchMode = false;
-        // 3.5.114：标准 ffmpeg H.264/AAC MKV 经 AgentOS 投屏 1.0.1 接收端验证可播，放开 MKV 投递；
-        // 旧重封装样本仍可能被 Media3 拒绝，提示接收端升级 1.0.1；通用电视/盒子兼容性仍提示。
-        if ("flv".equals(pickedKind) || "mkv".equals(pickedKind)) {
-            final String fmt = pickedKind.toUpperCase(Locale.US);
-            final String receiverNote = "mkv".equals(pickedKind)
-                    ? "• AgentOS 投屏 1.0.1 接收端已验证可播放（旧版 1.0.0 对部分非标准封装 MKV 可能解析失败，建议接收端升级到 1.0.1）\n"
-                    : "• AgentOS 投屏 接收端已验证可播放\n";
+        // 3.5.115：DASH（.mpd）经手机代理重写 MPD 后投递，需 AgentOS 投屏 1.0.2+（DASH + 中文字幕/音轨优先）。
+        if ("flv".equals(pickedKind) || "mkv".equals(pickedKind) || "dash".equals(pickedKind)) {
+            final String fmt = "dash".equals(pickedKind) ? "DASH" : pickedKind.toUpperCase(Locale.US);
+            final String receiverNote;
+            final String fmtNote;
+            if ("dash".equals(pickedKind)) {
+                receiverNote = "• 需 AgentOS 投屏 1.0.2+（1.0.2 已支持 DASH 与中文字幕/音轨优先；旧版 1.0.1 及以下不支持 DASH）\n";
+                fmtNote = "• 通用电视/盒子对 DASH 支持不一；如无法播放请改用 HLS/MP4 片源或本地播放\n";
+            } else if ("mkv".equals(pickedKind)) {
+                receiverNote = "• AgentOS 投屏 1.0.1 接收端已验证可播放（旧版 1.0.0 对部分非标准封装 MKV 可能解析失败，建议接收端升级到 1.0.1）\n";
+                fmtNote = "• 通用电视/盒子可能不支持 MKV，如无法播放请改用 HLS/MP4 片源或本地播放\n";
+            } else {
+                receiverNote = "• AgentOS 投屏 接收端已验证可播放\n";
+                fmtNote = "• 通用电视/盒子可能不支持 FLV，如无法播放请改用 HLS/MP4 片源或本地播放\n";
+            }
             new AlertDialog.Builder(this)
                     .setTitle(fmt + " 投屏兼容性提示")
-                    .setMessage("当前片源为 " + fmt + " 直链，将经手机代理原样投递给接收端。\n\n"
+                    .setMessage("当前片源为 " + fmt + " 直链，将经手机代理"
+                            + ("dash".equals(pickedKind) ? "重写 MPD 与分片地址后" : "原样") + "投递给接收端。\n\n"
                             + receiverNote
-                            + "• 通用电视/盒子可能不支持 " + fmt + "，如无法播放请改用 HLS/MP4 片源或本地播放\n\n"
-                            + "本地播放不受影响，是否继续选择投屏设备？")
+                            + fmtNote
+                            + "\n本地播放不受影响，是否继续选择投屏设备？")
                     .setPositiveButton("继续选择设备", (d, w) -> openDeviceDialog())
                     .setNegativeButton("取消", (d, w) -> pendingMedia = null)
                     .show();

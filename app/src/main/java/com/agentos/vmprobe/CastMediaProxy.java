@@ -100,6 +100,8 @@ final class CastMediaProxy {
         final String baseUrl;
         final long createdAt;
         final Map<String, String> resources = new ConcurrentHashMap<>();
+        final Map<String, DashMpdRewriter.UrlTemplate> templates = new ConcurrentHashMap<>();
+        final Map<String, String> bases = new ConcurrentHashMap<>();
         volatile String mainRid = "";
         final AtomicLong lastAccess = new AtomicLong();
         final AtomicLong bytesOut = new AtomicLong();
@@ -276,7 +278,7 @@ final class CastMediaProxy {
         if (info == null || info.url == null || info.url.isEmpty()) throw new IOException("没有媒体地址");
         if (!isHttpUrl(info.url)) throw new IOException("不支持的媒体地址");
         String kind = info.kind != null && !info.kind.isEmpty() ? info.kind : kindForUrl(info.url);
-        if (kind.isEmpty()) throw new IOException("仅支持 m3u8 / mp4 / flv / mkv");
+        if (kind.isEmpty()) throw new IOException("仅支持 m3u8 / mpd / mp4 / flv / mkv");
         if (lanIp == null || lanIp.isEmpty()) throw new IOException("没有可用的局域网地址");
         int p = port;
         if (!running || p <= 0) throw new IOException("代理未启动");
@@ -357,6 +359,93 @@ final class CastMediaProxy {
         return s.baseUrl + "/c/" + s.id + "/" + s.token + "/r/" + rid + "/" + name;
     }
 
+    /** 注册含 $...$ 占位符的 DASH 模板；实际请求由 /t/<rid>/<已替换后缀> 匹配后回填上游。 */
+    private String proxyTemplateUrl(Session s, String absTemplate) {
+        if (absTemplate == null || !isHttpUrl(absTemplate)) return null;
+        DashMpdRewriter.UrlTemplate tpl = DashMpdRewriter.UrlTemplate.compile(absTemplate);
+        if (tpl == null) return null;
+        String rid = sha256Hex(s.token + "\ntpl\n" + tpl.absoluteTemplate).substring(0, 20);
+        s.templates.putIfAbsent(rid, tpl);
+        return s.baseUrl + "/c/" + s.id + "/" + s.token + "/t/" + rid + "/" + tpl.requestSuffixTemplate;
+    }
+
+    /** 注册 MPD BaseURL（目录或单文件），后续相对引用经 /b/<rid>/<relative> 在同源内解析。 */
+    private String proxyBaseUrl(Session s, String absBase) {
+        if (absBase == null || !isHttpUrl(absBase)) return null;
+        String url = absBase;
+        int hash = url.indexOf('#');
+        if (hash >= 0) url = url.substring(0, hash);
+        String rid = sha256Hex(s.token + "\nbase\n" + url).substring(0, 20);
+        s.bases.putIfAbsent(rid, url);
+        return s.baseUrl + "/c/" + s.id + "/" + s.token + "/b/" + rid + "/";
+    }
+
+    private String resolveTemplateRequest(Session s, DashMpdRewriter.UrlTemplate tpl, String suffix) {
+        String rendered = tpl.render(suffix);
+        if (rendered == null || !isHttpUrl(rendered)) return null;
+        try {
+            new URL(rendered);
+        } catch (Throwable e) {
+            return null;
+        }
+        if (!DashMpdRewriter.originOf(rendered).equalsIgnoreCase(
+                DashMpdRewriter.originOf(tpl.absoluteTemplate))) return null;
+        if (hasDotDotSegment(rendered)) return null;
+        if (!isAllowedTarget(s, rendered)) return null;
+        return rendered;
+    }
+
+    private String resolveBaseRequest(Session s, String base, String suffix) {
+        if (base == null || suffix == null || !isHttpUrl(base)) return null;
+        String rest = suffix;
+        String query = "";
+        int q = rest.indexOf('?');
+        if (q >= 0) {
+            query = rest.substring(q);
+            rest = rest.substring(0, q);
+        }
+        if (rest.startsWith("/") || rest.contains("\\") || rest.contains("://")) return null;
+        if (!rest.isEmpty()) {
+            for (String seg : rest.split("/", -1)) {
+                if ("..".equals(seg) || ".".equals(seg)) return null;
+            }
+        }
+        String finalUrl;
+        if (rest.isEmpty()) {
+            finalUrl = base + query;
+        } else {
+            String baseNoQuery = base;
+            int bq = baseNoQuery.indexOf('?');
+            if (bq >= 0) baseNoQuery = baseNoQuery.substring(0, bq);
+            String dir = baseNoQuery.endsWith("/") ? baseNoQuery
+                    : baseNoQuery.substring(0, baseNoQuery.lastIndexOf('/') + 1);
+            finalUrl = dir + rest + query;
+        }
+        if (!isHttpUrl(finalUrl)) return null;
+        try {
+            new URL(finalUrl);
+        } catch (Throwable e) {
+            return null;
+        }
+        if (!DashMpdRewriter.originOf(finalUrl).equalsIgnoreCase(DashMpdRewriter.originOf(base))) return null;
+        if (hasDotDotSegment(finalUrl)) return null;
+        if (!isAllowedTarget(s, finalUrl)) return null;
+        return finalUrl;
+    }
+
+    private static boolean hasDotDotSegment(String url) {
+        try {
+            String path = new URL(url).getPath();
+            if (path == null) return false;
+            for (String seg : path.split("/")) {
+                if ("..".equals(seg)) return true;
+            }
+            return false;
+        } catch (Throwable e) {
+            return true;
+        }
+    }
+
     private static String safeName(String url, String fallbackExt) {
         String path = "";
         try {
@@ -386,6 +475,7 @@ final class CastMediaProxy {
 
     private static String extForKind(String kind) {
         if ("hls".equals(kind)) return ".m3u8";
+        if ("dash".equals(kind)) return ".mpd";
         if ("mp4".equals(kind)) return ".mp4";
         if ("flv".equals(kind)) return ".flv";
         if ("mkv".equals(kind)) return ".mkv";
@@ -439,33 +529,71 @@ final class CastMediaProxy {
                 sendError(out, 400, "Bad Request");
                 return;
             }
+            String rawQuery = "";
             String path = rawTarget;
-            int q = path.indexOf('?');
-            if (q >= 0) path = path.substring(0, q);
-            String[] parts = path.split("/");
-            if (parts.length != 7 || !"c".equals(parts[1]) || !"r".equals(parts[4])) {
+            int q = rawTarget.indexOf('?');
+            if (q >= 0) {
+                path = rawTarget.substring(0, q);
+                rawQuery = rawTarget.substring(q + 1);
+            }
+            String[] parts = path.split("/", -1);
+            if (parts.length < 7 || !"c".equals(parts[1])
+                    || !("r".equals(parts[4]) || "t".equals(parts[4]) || "b".equals(parts[4]))) {
                 sendError(out, 403, "Forbidden");
                 return;
             }
             String sid = parts[2];
             String tok = parts[3];
+            String route = parts[4];
             String rid = parts[5];
             Session s = sessions.get(sid);
             if (s == null || s.closed.get() || !tokenEquals(tok, s.token)) {
                 sendError(out, 403, "Forbidden");
                 return;
             }
-            String target = s.resources.get(rid);
-            if (target == null) {
-                sendError(out, 404, "Not Found");
-                return;
+            String target;
+            boolean isMain = false;
+            String routePrefix = "/c/" + sid + "/" + tok + "/" + route + "/" + rid + "/";
+            if ("r".equals(route)) {
+                if (parts.length != 7) {
+                    sendError(out, 403, "Forbidden");
+                    return;
+                }
+                target = s.resources.get(rid);
+                isMain = rid.equals(s.mainRid);
+                if (target == null) {
+                    sendError(out, 404, "Not Found");
+                    return;
+                }
+            } else {
+                String rest = path.startsWith(routePrefix) ? path.substring(routePrefix.length()) : "";
+                String suffix = rest + (rawQuery.isEmpty() ? "" : "?" + rawQuery);
+                if ("t".equals(route)) {
+                    DashMpdRewriter.UrlTemplate tpl = s.templates.get(rid);
+                    if (tpl == null) {
+                        sendError(out, 404, "Not Found");
+                        return;
+                    }
+                    target = resolveTemplateRequest(s, tpl, suffix);
+                } else {
+                    String base = s.bases.get(rid);
+                    if (base == null) {
+                        sendError(out, 404, "Not Found");
+                        return;
+                    }
+                    target = resolveBaseRequest(s, base, suffix);
+                }
+                if (target == null) {
+                    sendError(out, 403, "Forbidden");
+                    return;
+                }
             }
             long now = System.currentTimeMillis();
             s.lastAccess.set(now);
             String range = headers.get("range");
             if (range != null && !range.toLowerCase(Locale.US).startsWith("bytes=")) range = null;
             boolean headOnly = "HEAD".equals(method);
-            serveResource(s, target, rid.equals(s.mainRid), range, headOnly, out);
+            serveResource(s, target, isMain, range, headOnly, out);
         } catch (Throwable e) {
             Log.w(TAG, "serve error: " + e.getClass().getSimpleName());
         } finally {
@@ -500,6 +628,51 @@ final class CastMediaProxy {
                 return;
             }
             String ct = lower(o.contentType);
+            // 3.5.115：DASH MPD 重写（基于最终响应 URL 解析 BaseURL/模板/静态分片/字幕等 URI）
+            boolean dashHint = isDashUrl(target) || isDashUrl(o.finalUrl) || ct.contains("dash+xml");
+            if (dashHint) {
+                byte[] raw = readLimited(o.stream, MAX_PLAYLIST_BYTES);
+                byte[] plain = maybeGunzip(raw, o.contentEncoding);
+                String text = new String(plain, StandardCharsets.UTF_8);
+                if (text.startsWith("\uFEFF")) text = text.substring(1);
+                if (text.contains("<MPD")) {
+                    DashMpdRewriter.Result rr = DashMpdRewriter.rewrite(text, o.finalUrl,
+                            new DashMpdRewriter.Handler() {
+                                @Override
+                                public String staticRef(String absoluteUrl) {
+                                    return proxyUrl(s, absoluteUrl, fallbackExtFor(absoluteUrl));
+                                }
+
+                                @Override
+                                public String templateRef(String absoluteTemplate) {
+                                    return proxyTemplateUrl(s, absoluteTemplate);
+                                }
+
+                                @Override
+                                public String baseRef(String absoluteBase) {
+                                    return proxyBaseUrl(s, absoluteBase);
+                                }
+
+                                @Override
+                                public boolean allowed(String absoluteUrl) {
+                                    return isAllowedTarget(s, absoluteUrl);
+                                }
+                            });
+                    byte[] body = rr.text.getBytes(StandardCharsets.UTF_8);
+                    s.bytesOut.addAndGet(body.length);
+                    sendFixed(out, 200, "OK", "application/dash+xml; charset=utf-8",
+                            body, headOnly, true, "", "");
+                    Log.i(TAG, "session " + s.shortId() + " mpd ok bytes=" + body.length
+                            + " refs=" + rr.refs + " templates=" + s.templates.size()
+                            + " bases=" + s.bases.size());
+                    return;
+                }
+                // 扩展名/类型像 MPD 但正文不是 XML，按原字节透传
+                sendFixed(out, 200, "OK", ct.isEmpty() ? "application/dash+xml" : o.contentType,
+                        plain, headOnly, false, "", "");
+                s.bytesOut.addAndGet(plain.length);
+                return;
+            }
             boolean playlistHint = isPlaylistUrl(target) || isPlaylistUrl(o.finalUrl) || ct.contains("mpegurl");
             if (playlistHint) {
                 byte[] raw = readLimited(o.stream, MAX_PLAYLIST_BYTES);
@@ -819,6 +992,16 @@ final class CastMediaProxy {
         return s == null ? "" : s.toLowerCase(Locale.US);
     }
 
+    private static boolean isDashUrl(String url) {
+        if (url == null) return false;
+        String low = url.toLowerCase(Locale.US);
+        int q = low.indexOf('?');
+        if (q >= 0) low = low.substring(0, q);
+        int h = low.indexOf('#');
+        if (h >= 0) low = low.substring(0, h);
+        return low.endsWith(".mpd");
+    }
+
     private static boolean isPlaylistUrl(String url) {
         if (url == null) return false;
         String low = url.toLowerCase(Locale.US);
@@ -881,8 +1064,10 @@ final class CastMediaProxy {
         if (low.endsWith(".mkv")) return "video/x-matroska";
         if (low.endsWith(".m4s")) return "video/iso.segment";
         if (low.endsWith(".vtt")) return "text/vtt; charset=utf-8";
+        if (low.endsWith(".ttml")) return "application/ttml+xml";
         if (low.endsWith(".aac")) return "audio/aac";
         if (low.endsWith(".mp3")) return "audio/mpeg";
+        if (low.endsWith(".mpd")) return "application/dash+xml";
         if (low.endsWith(".m3u8") || low.endsWith(".m3u")) return "application/vnd.apple.mpegurl";
         return "application/octet-stream";
     }
@@ -967,6 +1152,7 @@ final class CastMediaProxy {
         int h = low.indexOf('#');
         if (h >= 0) low = low.substring(0, h);
         if (low.endsWith(".m3u8") || low.endsWith(".m3u") || low.contains("/index.m3u8")) return "hls";
+        if (low.endsWith(".mpd")) return "dash";
         if (low.endsWith(".mp4") || low.endsWith(".m4v")) return "mp4";
         if (low.endsWith(".flv")) return "flv";
         if (low.endsWith(".mkv")) return "mkv";
@@ -974,6 +1160,7 @@ final class CastMediaProxy {
     }
 
     static String mimeForKind(String kind) {
+        if ("dash".equals(kind)) return "application/dash+xml";
         if ("mp4".equals(kind)) return "video/mp4";
         if ("flv".equals(kind)) return "video/x-flv";
         if ("mkv".equals(kind)) return "video/x-matroska";
