@@ -301,7 +301,7 @@ public class MainActivity extends Activity {
     private View pageStore;
     private LinearLayout storeBody;
     /** 3.4.86：当前列表 ScrollView 与上次渲染指纹——定时刷新不再整页重画，滚动位置也不丢 */
-    private ScrollView storeListSv;
+    private android.widget.ListView storeListLv;
     private String storeLastSig = "";
     /** 3.4.87：列表页定时/后台刷新时保住滚动位置（任务列表、概览） */
     private ScrollView taskScroll, homeScroll;
@@ -13769,10 +13769,16 @@ public class MainActivity extends Activity {
     /** 整页重画：手机单列 / 平板竖屏（单列 + 底部抽屉）/ 平板横屏（双列 + 右侧详情面板） */
     private void renderStore(boolean keepScroll) {
         if (storeBody == null) return;
-        int keepY = 0;
-        if (keepScroll && storeListSv != null) keepY = storeListSv.getScrollY();
+        int keepPos = 0, keepTop = 0;
+        boolean hadList = false;
+        if (keepScroll && storeListLv != null && storeListLv.getChildCount() > 0) {
+            keepPos = storeListLv.getFirstVisiblePosition();
+            View fv = storeListLv.getChildAt(0);
+            keepTop = fv == null ? 0 : fv.getTop();
+            hadList = true;
+        }
         storeBody.removeAllViews();
-        storeListSv = null;
+        storeListLv = null;
 
         final java.util.Map<String, String[]> byPort = new java.util.HashMap<>();
         for (String[] s : myServices()) byPort.put(s[1], s);
@@ -13873,7 +13879,13 @@ public class MainActivity extends Activity {
                     new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         }
         storeLastSig = storeSig();
-        if (keepY > 0) restoreScrollOnLayout(storeListSv, keepY);
+        if (hadList && storeListLv != null) {
+            final int pos = keepPos, top = keepTop;
+            final android.widget.ListView lv = storeListLv;
+            lv.post(() -> {
+                if (lv == storeListLv) lv.setSelectionFromTop(pos, top);
+            });
+        }
     }
 
     /* ---------- 卡片列表 ---------- */
@@ -13890,15 +13902,28 @@ public class MainActivity extends Activity {
         return hay.contains(qLower);
     }
 
-    private ScrollView buildStoreList(java.util.List<Templates.Tpl> all,
-                                      java.util.Map<String, String[]> byPort, boolean twoCol) {
-        ScrollView sv = new ScrollView(this);
-        storeListSv = sv;
-        sv.setFillViewport(true);
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(14), dp(4), dp(14), dp(20));
-        sv.addView(box);
+    /** 3.5.123：服务商店列表改成 ListView 虚拟化。旧实现进页面时一次性把 77 张复杂卡片
+     *  全建出来并参与 LinearLayout 嵌套权重测量，平板实测主线程卡 15s+ 触发 ANR；
+     *  ListView 只构建屏幕可见的几行，滚动时复用，进入页面不再阻塞输入分发。 */
+    private static final class StoreRow {
+        int kind; // 0 分组标题 / 1 卡片行 / 2 空状态
+        String title;
+        int color;
+        Templates.Tpl a, b;
+        StoreRow(int kind) { this.kind = kind; }
+    }
+
+    private android.widget.ListView buildStoreList(java.util.List<Templates.Tpl> all,
+                                                   final java.util.Map<String, String[]> byPort,
+                                                   final boolean twoCol) {
+        android.widget.ListView lv = new android.widget.ListView(this);
+        storeListLv = lv;
+        lv.setDivider(null);
+        lv.setDividerHeight(0);
+        lv.setSelector(new android.graphics.drawable.ColorDrawable(0));
+        lv.setClipToPadding(false);
+        lv.setPadding(dp(14), dp(4), dp(14), dp(20));
+        lv.setVerticalScrollBarEnabled(true);
 
         String q = storeQuery == null ? "" : storeQuery.toLowerCase();
         java.util.List<Templates.Tpl> hit = new java.util.ArrayList<>();
@@ -13906,55 +13931,92 @@ public class MainActivity extends Activity {
             if (!storeInCat(t) || !storeSearchHit(t, q)) continue;
             hit.add(t);
         }
+        final java.util.List<StoreRow> rows = new java.util.ArrayList<>();
         if (hit.isEmpty()) {
-            String emptyTip = storeCat.isEmpty()
+            StoreRow er = new StoreRow(2);
+            er.title = storeCat.isEmpty()
                     ? "换个词试试；模板一共 " + all.size() + " 个"
                     : "「" + storeCat + "」里没有匹配的模板；换个分类或清掉搜索词试试";
-            box.addView(emptyBox(Icons.BOX, "没找到模板", emptyTip));
-            return sv;
+            rows.add(er);
+        } else {
+            int[] states = {ST_INST, ST_RUN, ST_STOP, ST_NONE};
+            String[] gtitle = {"安装中", "在跑", "已停止", "未安装"};
+            int[] gcolor = {ACCENT, OK, WARN, DIM};
+            for (int gi = 0; gi < states.length; gi++) {
+                final int st = states[gi];
+                if (storeFilter == 1 && st != ST_RUN) continue;
+                if (storeFilter == 2 && st != ST_STOP) continue;
+                if (storeFilter == 3 && st != ST_NONE) continue;
+                java.util.List<Templates.Tpl> g = new java.util.ArrayList<>();
+                for (Templates.Tpl t : hit) {
+                    if (storeStateOf(t, byPort) == st) g.add(t);
+                }
+                if (g.isEmpty()) continue;
+                StoreRow hr = new StoreRow(0);
+                hr.title = "● " + gtitle[gi] + " · " + g.size();
+                hr.color = gcolor[gi];
+                rows.add(hr);
+                if (twoCol) {
+                    for (int i = 0; i < g.size(); i += 2) {
+                        StoreRow cr = new StoreRow(1);
+                        cr.a = g.get(i);
+                        if (i + 1 < g.size()) cr.b = g.get(i + 1);
+                        rows.add(cr);
+                    }
+                } else {
+                    for (Templates.Tpl t : g) {
+                        StoreRow cr = new StoreRow(1);
+                        cr.a = t;
+                        rows.add(cr);
+                    }
+                }
+            }
         }
 
-        int[] states = {ST_INST, ST_RUN, ST_STOP, ST_NONE};
-        String[] gtitle = {"安装中", "在跑", "已停止", "未安装"};
-        int[] gcolor = {ACCENT, OK, WARN, DIM};
-        for (int gi = 0; gi < states.length; gi++) {
-            final int st = states[gi];
-            if (storeFilter == 1 && st != ST_RUN) continue;
-            if (storeFilter == 2 && st != ST_STOP) continue;
-            if (storeFilter == 3 && st != ST_NONE) continue;
-            java.util.List<Templates.Tpl> g = new java.util.ArrayList<>();
-            for (Templates.Tpl t : hit) {
-                if (storeStateOf(t, byPort) == st) g.add(t);
-            }
-            if (g.isEmpty()) continue;
-            TextView gt = new TextView(this);
-            gt.setText("● " + gtitle[gi] + " · " + g.size());
-            gt.setTextColor(gcolor[gi]);
-            gt.setTextSize(11f);
-            gt.setPadding(dp(2), dp(10), dp(2), dp(6));
-            box.addView(gt);
-            if (twoCol) {
-                for (int i = 0; i < g.size(); i += 2) {
-                    LinearLayout r = new LinearLayout(this);
-                    r.setOrientation(LinearLayout.HORIZONTAL);
-                    r.addView(buildStoreCard(g.get(i), byPort, true), storeCardLp(true));
-                    if (i + 1 < g.size()) {
-                        r.addView(buildStoreCard(g.get(i + 1), byPort, true), storeCardLp(false));
+        lv.setAdapter(new android.widget.BaseAdapter() {
+            @Override public int getCount() { return rows.size(); }
+            @Override public Object getItem(int position) { return rows.get(position); }
+            @Override public long getItemId(int position) { return position; }
+            @Override public int getViewTypeCount() { return 3; }
+            @Override public int getItemViewType(int position) { return rows.get(position).kind; }
+            @Override public View getView(int position, View convertView, android.view.ViewGroup parent) {
+                StoreRow r = rows.get(position);
+                if (r.kind == 0) {
+                    TextView gt = new TextView(MainActivity.this);
+                    gt.setText(r.title);
+                    gt.setTextColor(r.color);
+                    gt.setTextSize(11f);
+                    gt.setPadding(dp(2), dp(10), dp(2), dp(6));
+                    gt.setLayoutParams(new android.widget.AbsListView.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                    return gt;
+                }
+                if (r.kind == 2) {
+                    View empty = emptyBox(Icons.BOX, "没找到模板", r.title);
+                    empty.setLayoutParams(new android.widget.AbsListView.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                    return empty;
+                }
+                LinearLayout row = new LinearLayout(MainActivity.this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setLayoutParams(new android.widget.AbsListView.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                if (twoCol) {
+                    row.addView(buildStoreCard(r.a, byPort, true), storeCardLp(true));
+                    if (r.b != null) {
+                        row.addView(buildStoreCard(r.b, byPort, true), storeCardLp(false));
                     } else {
-                        r.addView(new View(this), storeCardLp(false));
+                        row.addView(new View(MainActivity.this), storeCardLp(false));
                     }
-                    box.addView(r);
+                } else {
+                    row.addView(buildStoreCard(r.a, byPort, false),
+                            new LinearLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                 }
-            } else {
-                for (Templates.Tpl t : g) {
-                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                    lp.bottomMargin = dp(9);
-                    box.addView(buildStoreCard(t, byPort, false), lp);
-                }
+                return row;
             }
-        }
-        return sv;
+        });
+        return lv;
     }
 
     private LinearLayout.LayoutParams storeCardLp(boolean first) {
