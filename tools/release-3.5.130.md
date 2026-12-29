@@ -52,9 +52,9 @@
 | apk.part11 | 7,544,965 | `c8e392a55c0566e6437bfa78dc13c09eb32507697fb1bb339050c268d5eb1ccd` |
 
 ## 发版
-- Gitee Release `v3.5.130`（id 待回填）：待上传后回填。
-- 旧版清理：待清理 `v3.5.129` 的 13 个旧 APK 分卷附件（保留说明/tag/本地备份）。
-- 匿名校验：待回填。
+- Gitee Release `v3.5.130`（id `1537972`）：https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.130
+- 附件 13 个（`apk-manifest.json` + `apk.part0`~`apk.part11`，附件 id `4430925/4430980/4430990/4430995/4431000/4431008/4431013/4431019/4431025/4431031/4431036/4431037/4431040`）；匿名逐卷下载与整包重组校验 `total 192094341 full_sha_ok True all_ok True`（日志 `artifacts/3.5.130-test/release-verify.log`）。
+- 旧版清理：已清理 `v3.5.129` 的 13 个旧 APK 分卷附件（日志 `artifacts/_del_35129_attachments.log`，编辑页附件数 13 → 0，Release 说明/tag/本地备份保留）；受 Gitee 1GB 附件配额限制，先清理旧附件再上传并校验通过。
 
 ## 真机待补（晚上统一执行）
 - 见 `tools/night-regression-3.5.130.md`：四机/平板安装 3.5.130（vc421）并复测冷启动（logcat `Displayed`）、`adb logcat -s AgentOSPerf` 慢渲染、文件大目录滚动/勾选、概览 40+ 服务分页、任务 80+ 分页、8091 服务详情异步加载与快速返回不串写、LanPortal 文件页/预览 HTTP、`dumpsys gfxinfo`/`lastanr`/`meminfo`；同时累积 3.5.129/3.5.128/接收端 1.0.5/3.5.131 夜间清单。
