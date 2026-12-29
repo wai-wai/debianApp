@@ -13788,6 +13788,11 @@ public class MainActivity extends Activity {
             sb.append(t.key).append(':').append(storeStateOf(t, byPort)).append(',');
         }
         sb.append('|').append(new java.util.TreeSet<>(byPort.keySet()));
+        /* 3.5.133：安装任务队列的成员/状态也算指纹——清理/重试/成败变化时才整页重画一次；进度推进不走这里 */
+        sb.append('|');
+        synchronized (TPL_QUEUE_LOCK) {
+            for (TplRun r : tplTasks) sb.append(r.id).append(':').append(r.state).append(',');
+        }
         return sb.toString();
     }
 
@@ -18050,8 +18055,8 @@ public class MainActivity extends Activity {
         if (task == null || task.tpl == null) return;
         loadTplTasksIfNeeded();
         Templates.Tpl t = task.tpl;
-        TplRun active = activeTplTask(t.key);
-        if (active != null) {
+        TplRun active = existingTplTask(t.key);
+        if (active != null && active != task && isActiveState(active.state)) {
             toast("「" + t.name + "」已经在队列里了：" + tplTaskStateLabel(active));
             return;
         }
@@ -18085,17 +18090,85 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 3.5.133：只清「已完成 / 已停止」；失败任务保留在列表里方便一键重试，运行中/排队中不动。 */
     private void clearFinishedTplTasks() {
         synchronized (TPL_QUEUE_LOCK) {
             java.util.Iterator<TplRun> it = tplTasks.iterator();
             while (it.hasNext()) {
                 TplRun r = it.next();
-                if (!isActiveState(r.state)) it.remove();
+                if (TplRun.DONE.equals(r.state) || TplRun.STOPPED.equals(r.state)) it.remove();
             }
         }
         saveTplTasks();
         onTplQueueChanged();
-        toast("已清除已结束的安装任务");
+        toast("已清除已完成 / 已停止的安装任务（失败任务已保留）");
+    }
+
+    /** 3.5.133：汇总一条安装任务的持久化原因与 rootfs 内日志（apt / 解包 / 记录），供查看、复制、导出。 */
+    private String collectTplTaskLog(TplRun task) {
+        StringBuilder sb = new StringBuilder();
+        if (task == null || task.tpl == null) return "暂无任务记录";
+        sb.append("模板：").append(task.tpl.name).append("（").append(rayKey(task)).append("）\n");
+        sb.append("状态：").append(tplTaskStateLabel(task)).append("\n");
+        if (task.updatedAt > 0) {
+            sb.append("时间：").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+                    .format(new Date(task.updatedAt))).append("\n");
+        }
+        String err = task.error == null ? "" : task.error.trim();
+        String txt = task.text == null ? "" : task.text.trim();
+        if (!err.isEmpty()) sb.append("原因：").append(err).append("\n");
+        if (!txt.isEmpty() && !txt.equals(err)) sb.append("过程：").append(txt).append("\n");
+        String key = rayKey(task);
+        String[][] files = {
+                {"/var/log/agentos-tpl-" + key + "-apt.log", "apt 安装日志"},
+                {"/tmp/agentos-tpl-" + key + "-after.log", "解包/初始化日志"},
+                {"/tmp/agentos-tpl-" + key + ".log", "安装记录"}
+        };
+        boolean any = false;
+        for (String[] f : files) {
+            File lf = new File(getFilesDir(), "rootfs" + f[0]);
+            String body = lf.isFile() ? readTextFile(lf).trim() : "";
+            sb.append("\n--- ").append(f[1]).append(" ---\n");
+            sb.append(body.isEmpty() ? "（本次未生成，或进程重启后临时日志已清空）" : body).append("\n");
+            if (!body.isEmpty()) any = true;
+        }
+        if (!any && err.isEmpty() && txt.isEmpty()) sb.append("\n（暂无详细日志）\n");
+        return sb.toString();
+    }
+
+    private void showTplTaskLog(final TplRun task) {
+        if (task == null) return;
+        final String body = collectTplTaskLog(task);
+        TextView tv = new TextView(this);
+        tv.setTextSize(11.5f);
+        tv.setTextIsSelectable(true);
+        tv.setText(body);
+        tv.setPadding(dp(14), dp(10), dp(14), dp(10));
+        ScrollView sv = new ScrollView(this);
+        sv.addView(tv);
+        new AlertDialog.Builder(this)
+                .setTitle("安装日志 · " + (task.tpl == null ? "" : task.tpl.name))
+                .setView(sv)
+                .setPositiveButton("关闭", null)
+                .setNeutralButton("复制日志", (d, w) -> copyText("安装任务日志", body))
+                .setNegativeButton("导出", (d, w) -> exportTplTaskLog(task, body))
+                .show();
+    }
+
+    private void exportTplTaskLog(TplRun task, String body) {
+        if (body == null || body.trim().isEmpty()) {
+            toast("暂无日志可导出");
+            return;
+        }
+        final String raw = rayKey(task);
+        final String key = raw == null ? "" : raw.replaceAll("[^A-Za-z0-9_-]", "");
+        final String name = "agentos-tpl-" + (key.isEmpty() ? "task" : key) + "-"
+                + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date()) + ".txt";
+        new Thread(() -> {
+            final String saved = DiagBundle.saveDownloads(MainActivity.this, name, "text/plain",
+                    body.getBytes(StandardCharsets.UTF_8));
+            ui.post(() -> toast(saved != null ? ("已导出到 " + saved) : "导出失败：没有可用的下载目录"));
+        }, "tpl-log-export").start();
     }
 
     /**
@@ -18138,9 +18211,9 @@ public class MainActivity extends Activity {
         title.setTextSize(12.5f);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         head.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        if (nDone + nFailed + nStopped > 0) {
+        if (nDone + nStopped > 0) {
             TextView clear = new TextView(this);
-            clear.setText("清除已结束");
+            clear.setText("清除已完成/已停止");
             clear.setTextColor(DIM);
             clear.setTextSize(10.5f);
             clear.setPadding(dp(8), dp(2), dp(2), dp(2));
@@ -18186,6 +18259,13 @@ public class MainActivity extends Activity {
             pill.setTextSize(10.5f);
             pill.setPadding(dp(7), dp(2), dp(7), dp(3));
             h.addView(pill);
+            final TextView logBtn = new TextView(this);
+            logBtn.setText("日志");
+            logBtn.setTextSize(11f);
+            logBtn.setTextColor(DIM);
+            logBtn.setPadding(dp(9), dp(3), dp(2), dp(3));
+            logBtn.setOnClickListener(v -> showTplTaskLog(task));
+            h.addView(logBtn);
             final TextView act = new TextView(this);
             act.setTextSize(11f);
             act.setPadding(dp(9), dp(3), dp(2), dp(3));
@@ -18233,6 +18313,7 @@ public class MainActivity extends Activity {
                 } else {
                     act.setVisibility(View.GONE);
                 }
+                logBtn.setVisibility(isActiveState(task.state) ? View.GONE : View.VISIBLE);
             };
             if (sink != null) sink.add(upd);
             upd.run();
@@ -18317,8 +18398,8 @@ public class MainActivity extends Activity {
             }
         }
         loadTplTasksIfNeeded();
-        TplRun already = activeTplTask(t.key);
-        if (already != null) {
+        TplRun already = existingTplTask(t.key);
+        if (already != null && isActiveState(already.state)) {
             toast("「" + t.name + "」已在安装队列中：" + tplTaskStateLabel(already));
             return;
         }
@@ -18349,11 +18430,23 @@ public class MainActivity extends Activity {
         final TplRun run;
         synchronized (TPL_QUEUE_LOCK) {
             willStart = (tplRun == null);
-            run = new TplRun(++tplTaskIdSeq, t, quit, System.currentTimeMillis());
-            run.state = TplRun.QUEUED;
-            run.bg = startInBackground;
-            run.text = willStart ? "准备中…" : "排队中…";
-            tplTasks.add(run);
+            if (already != null) {
+                /* 3.5.133：复用同模板旧的失败/停止/完成条目重新排队，不向列表里重复入队 */
+                run = already;
+                run.quit[0] = false;
+                run.pct = 0;
+                run.state = TplRun.QUEUED;
+                run.bg = startInBackground;
+                run.error = "";
+                run.text = willStart ? "准备中…" : "排队中…";
+                run.updatedAt = System.currentTimeMillis();
+            } else {
+                run = new TplRun(++tplTaskIdSeq, t, quit, System.currentTimeMillis());
+                run.state = TplRun.QUEUED;
+                run.bg = startInBackground;
+                run.text = willStart ? "准备中…" : "排队中…";
+                tplTasks.add(run);
+            }
         }
         run.uiStatus = status;
         run.uiBar = bar;
@@ -18399,6 +18492,7 @@ public class MainActivity extends Activity {
                 /* 0.83.0：先把「网到底通不通」问清楚（最多 2 秒），再动 apt 和下载。
                    以前断网装模板：apt 先干等一轮、下载再干等 3 个地址 × 8 秒，用户只看到进度条不动。 */
                 final java.util.List<String> liveMirrors;
+                boolean mirrorsAllUnreachable = false;
                 if (t.urls.length > 0) {
                     /* 3.4.11：本机已经有一份完整的（放大镜都没换过版本时最常见：重装一遍只想修配置），
                        就根本不该为了「看网通不通」卡住。真机现场：GitHub 那几个镜像同时抽风，2 秒探测
@@ -18415,6 +18509,7 @@ public class MainActivity extends Activity {
                         if (liveMirrors.isEmpty()) {
                             /* 3.4.11：原来这里直接判死。国内镜像经常「头 2 秒没应答、第 4 秒才回」，
                                一票否决等于把能装的情况也拦住。现在只是记一笔，交给下面的下载去重试。 */
+                            mirrorsAllUnreachable = true;
                             for (String u : t.urls) liveMirrors.add(u);
                             appendLog("5 秒内几个下载地址都没应答，还是试一把（下载里有 10 轮重试和断点续传）");
                         } else if (liveMirrors.size() < t.urls.length) {
@@ -18524,11 +18619,7 @@ public class MainActivity extends Activity {
                         aptLive.set(false);
                     }
                     if (!out.contains("[stage] apt rc=0")) {
-                        if (out.contains("rc=124")) {
-                            fail.append("apt 步骤超时被掐断（疑似卡死，已自动止损）：\n").append(tail(out, 6));
-                        } else {
-                            fail.append("apt 装不上：\n").append(tail(out, 6));
-                        }
+                        fail.append(aptFailureReason(out));
                     }
                 }
 
@@ -18580,8 +18671,15 @@ public class MainActivity extends Activity {
                         });
                     }, msg -> ui.post(() -> status.setText(msg)), t.key);
                     if (!ok) {
-                        fail.append("网一直没回来，自动重试了 " + DL_MAX_ROUNDS + " 次都没下动。已经下到的部分留着，"
-                                + "网络回来再点一次会接着下；先点概览的「测一下网」看看是哪一层不通。");
+                        if (mirrorsAllUnreachable) {
+                            fail.append("网络连接失败：所有下载地址都连不上，自动重试 " + DL_MAX_ROUNDS
+                                    + " 次仍未成功。已下到的部分保留，网络恢复后点「重试」可接着下；"
+                                    + "可先到概览点「测一下网」确认是 Wi-Fi 还是 DNS 不通。");
+                        } else {
+                            fail.append("下载中断：自动重试 " + DL_MAX_ROUNDS
+                                    + " 次仍未下完。已下到的部分保留，点「重试」可接着下；"
+                                    + "若反复失败请检查网络后再试。");
+                        }
                     }
                 }
 
@@ -18678,7 +18776,17 @@ public class MainActivity extends Activity {
                         out = runAfterToLog(afterCmd, afterLog);
                     }
                     if (!out.contains("__TPL_RC__=0")) {
-                        fail.append("解包后跑不起来：\n").append(tail(out, 8));
+                        String busyPort = "";
+                        for (String p : tplPorts(t)) {
+                            if (AutoStart.busy(Integer.parseInt(p))) { busyPort = p; break; }
+                        }
+                        if (!busyPort.isEmpty()) {
+                            fail.append("端口 ").append(busyPort)
+                                    .append(" 被其他进程占用，服务无法启动；请先在详情页停掉旧服务（或换端口）后重试。\n")
+                                    .append(tail(out, 8));
+                        } else {
+                            fail.append("解包后跑不起来：\n").append(tail(out, 8));
+                        }
                     }
                 }
 
@@ -18990,6 +19098,18 @@ public class MainActivity extends Activity {
         return null;
     }
 
+    /** 3.5.133：任意状态下的同模板条目（含失败/已停止/已完成），用于重试时复用、避免重复入队。 */
+    private TplRun existingTplTask(String key) {
+        if (key == null) return null;
+        loadTplTasksIfNeeded();
+        synchronized (TPL_QUEUE_LOCK) {
+            for (TplRun r : tplTasks) {
+                if (rayKey(r).equals(key)) return r;
+            }
+        }
+        return null;
+    }
+
     private static String rayKey(TplRun r) {
         return r == null || r.tpl == null || r.tpl.key == null ? "" : r.tpl.key;
     }
@@ -19249,6 +19369,22 @@ public class MainActivity extends Activity {
         StringBuilder sb = new StringBuilder();
         for (int i = from; i < all.length; i++) sb.append(all[i]).append('\n');
         return sb.toString().trim();
+    }
+
+    /** 3.5.133：把 apt 失败输出归成明确中文原因（网络不通 / 超时 / 软件包问题）。 */
+    private static String aptFailureReason(String out) {
+        String o = out == null ? "" : out;
+        String tail = tail(o, 8);
+        boolean net = o.contains("Could not resolve") || o.contains("Temporary failure in name resolution")
+                || o.contains("Could not connect") || o.contains("Connection failed")
+                || o.contains("Name or service not known") || o.contains(" Temporary failure ");
+        if (o.contains("rc=124")) {
+            return "apt 步骤超时被掐断（疑似卡死，已自动止损）：\n" + tail;
+        }
+        if (net) {
+            return "网络连接失败：apt 软件源地址连不上（DNS 解析或网络不通），请检查网络后重试：\n" + tail;
+        }
+        return "apt 软件包安装失败：\n" + tail;
     }
 
     private static String humanBytes(long b) {

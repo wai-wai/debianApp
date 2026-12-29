@@ -1192,23 +1192,40 @@ public class CastService extends Service {
         if (!active || device == null) return;
         final int g = gen;
         final DlnaSender.Device d = device;
+        final int localCur = volumeKnown ? volume : -1;
         try {
             exec.execute(() -> {
                 DlnaSender.Result gv = DlnaSender.getVolume(d);
                 if (!gv.ok) {
                     main.post(() -> {
                         if (!active || g != gen) return;
-                        lastError = "该设备不支持音量控制";
-                        notifyNotice("该设备不支持音量控制");
+                        lastError = "该设备不支持音量控制（未返回音量状态）";
+                        notifyNotice("该设备不支持音量控制（未返回音量状态）");
                     });
                     return;
                 }
-                int cur = 50;
-                try {
-                    cur = Integer.parseInt(DlnaSender.tag(gv.body, "CurrentVolume").trim());
-                } catch (Throwable ignored) {
+                int cur = parseCurrentVolume(gv.body);
+                if (cur < 0 && localCur >= 0) cur = localCur;
+                if (cur < 0) {
+                    final String why = "读取电视音量失败：设备未返回当前音量，无法加减";
+                    main.post(() -> {
+                        if (!active || g != gen) return;
+                        lastError = why;
+                        notifyNotice(why);
+                    });
+                    return;
                 }
+                /* 3.5.133：下限/上限兜底——到 0 不再往下减、到 100 不再往上加，避免越界与冗余请求 */
                 int target = Math.max(0, Math.min(100, cur + delta));
+                if (target == cur) {
+                    final String edge = delta < 0 ? "已是最低音量（0）" : "已是最高音量（100）";
+                    main.post(() -> {
+                        if (!active || g != gen) return;
+                        lastError = "";
+                        notifyNotice(edge);
+                    });
+                    return;
+                }
                 DlnaSender.Result sv = DlnaSender.setVolume(d, target);
                 final int tv = target;
                 main.post(() -> {
@@ -1217,6 +1234,8 @@ public class CastService extends Service {
                         lastError = "";
                         volume = tv;
                         volumeKnown = true;
+                        /* 音量被调高后接收端通常自动取消静音；本地静音状态一并对齐，避免状态错乱 */
+                        if (tv > 0 && muted) muted = false;
                         notifyState();
                         notifyNotice("电视音量 " + tv);
                     } else {
@@ -1360,6 +1379,7 @@ public class CastService extends Service {
                         int targetVol = -1;
                         DlnaSender.Result r;
                         String okMsg;
+                        final int localCur = volumeKnown ? volume : -1;
                         try {
                             if (volumeSet >= 0) {
                                 targetVol = Math.max(0, Math.min(100, volumeSet));
@@ -1372,13 +1392,21 @@ public class CastService extends Service {
                                     okMsg = "读取电视音量失败：" + safe(gv.error);
                                 } else {
                                     int cur = parseCurrentVolume(gv.body);
+                                    if (cur < 0 && localCur >= 0) cur = localCur;
                                     if (cur < 0) {
-                                        r = DlnaSender.Result.fail("读取电视音量失败");
-                                        okMsg = "读取电视音量失败";
+                                        r = DlnaSender.Result.fail("读取电视音量失败：设备未返回当前音量");
+                                        okMsg = "读取电视音量失败：设备未返回当前音量";
                                     } else if (volumeDelta != 0) {
                                         targetVol = Math.max(0, Math.min(100, cur + volumeDelta));
-                                        r = DlnaSender.setVolume(d, targetVol);
-                                        okMsg = "电视音量 " + targetVol;
+                                        if (targetVol == cur) {
+                                            /* 3.5.133：已到最低/最高边界，不再发冗余请求，避免越界与卡死 */
+                                            r = new DlnaSender.Result();
+                                            r.ok = true;
+                                            okMsg = volumeDelta < 0 ? "已是最低音量（0）" : "已是最高音量（100）";
+                                        } else {
+                                            r = DlnaSender.setVolume(d, targetVol);
+                                            okMsg = "电视音量 " + targetVol;
+                                        }
                                     } else {
                                         r = gv;
                                         targetVol = cur;
@@ -1397,7 +1425,12 @@ public class CastService extends Service {
                             try {
                                 if (!active || gen != g) { out.error = "投屏会话已结束"; return; }
                                 if (fr.ok) {
-                                    if (fv >= 0) { volume = fv; volumeKnown = true; }
+                                    if (fv >= 0) {
+                                        volume = fv;
+                                        volumeKnown = true;
+                                        /* 音量调高后接收端通常自动取消静音；本地静音状态一并对齐 */
+                                        if (fv > 0 && muted) muted = false;
+                                    }
                                     lastError = "";
                                     notifyState();
                                     out.ok = true;

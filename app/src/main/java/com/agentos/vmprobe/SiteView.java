@@ -1798,19 +1798,19 @@ public class SiteView extends Activity {
         }
         pendingMedia = info;
         deviceDialogSwitchMode = false;
-        // 3.5.115：DASH（.mpd）经手机代理重写 MPD 后投递，需 AgentOS 投屏 1.0.2+（DASH + 中文字幕/音轨优先）。
+        // 3.5.133：DASH（.mpd）经手机代理重写 MPD 后投递；DASH/字幕/GIF 需接收端 1.0.6+。
         if ("flv".equals(pickedKind) || "mkv".equals(pickedKind) || "dash".equals(pickedKind)) {
             final String fmt = "dash".equals(pickedKind) ? "DASH" : pickedKind.toUpperCase(Locale.US);
             final String receiverNote;
             final String fmtNote;
             if ("dash".equals(pickedKind)) {
-                receiverNote = "• 需 AgentOS 投屏 1.0.2+（1.0.2 已支持 DASH 与中文字幕/音轨优先；旧版 1.0.1 及以下不支持 DASH）\n";
+                receiverNote = "• DASH / 中文字幕 / GIF 动图需 AgentOS 投屏接收端 1.0.6+；旧版接收端可能无法播放 DASH、字幕不显示或 GIF 只显示首帧\n";
                 fmtNote = "• 通用电视/盒子对 DASH 支持不一；如无法播放请改用 HLS/MP4 片源或本地播放\n";
             } else if ("mkv".equals(pickedKind)) {
-                receiverNote = "• AgentOS 投屏 1.0.1 接收端已验证可播放（旧版 1.0.0 对部分非标准封装 MKV 可能解析失败，建议接收端升级到 1.0.1）\n";
+                receiverNote = "• MKV 建议 AgentOS 投屏接收端 1.0.6+；旧版对部分非标准封装 MKV 可能解析失败\n";
                 fmtNote = "• 通用电视/盒子可能不支持 MKV，如无法播放请改用 HLS/MP4 片源或本地播放\n";
             } else {
-                receiverNote = "• AgentOS 投屏 接收端已验证可播放\n";
+                receiverNote = "• FLV 建议 AgentOS 投屏接收端 1.0.6+；旧版兼容性可能不完整\n";
                 fmtNote = "• 通用电视/盒子可能不支持 FLV，如无法播放请改用 HLS/MP4 片源或本地播放\n";
             }
             new AlertDialog.Builder(this)
