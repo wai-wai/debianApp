@@ -1,5 +1,5 @@
 #!/bin/sh
-# AGENTOS-SITE-GUARD-CHECK 2026122901
+# AGENTOS-SITE-GUARD-CHECK 2026122902
 # 3.5.131 网站守卫体检：只读查询 mac_group / mac_type 授权，并实测会员入口路由响应码。
 # 输出由 MaccmsSiteGuard.inspectDeep() 解析：
 #   SITE-GUARD-CHECK-DB g1 g t len_type len_popedom

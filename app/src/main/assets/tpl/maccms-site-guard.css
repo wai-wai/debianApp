@@ -1,5 +1,11 @@
-/* AGENTOS-SITE-GUARD-CSS 2026122801
+/* AGENTOS-SITE-GUARD-CSS 2026122902
    本地影视站没有账号/会员/充值/邀请体系：隐藏所有会员入口与弹窗。 */
+.open-share,
+.play_share,
+.play-but-item--share,
+.playbtn.o_share,
+.am-share,
+.mac_vip_badge,
 .head_user .mac_user,
 .head_user .mac-notify-bell,
 .mac-notify-bell,

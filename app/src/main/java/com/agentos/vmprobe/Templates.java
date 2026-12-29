@@ -1235,7 +1235,22 @@ final class Templates {
         }
     }
 
+    private static volatile List<Tpl> ALL_CACHE;
+
+    /** 3.5.132：模板字段全是只读配置，构建一次后缓存复用；避免每次进商店/点模板都重现拼 77 条大字符串 */
     static List<Tpl> all() {
+        List<Tpl> c = ALL_CACHE;
+        if (c != null) return c;
+        synchronized (Templates.class) {
+            c = ALL_CACHE;
+            if (c != null) return c;
+            c = java.util.Collections.unmodifiableList(buildAll());
+            ALL_CACHE = c;
+            return c;
+        }
+    }
+
+    private static List<Tpl> buildAll() {
         List<Tpl> out = new ArrayList<>();
 
         out.add(new Tpl(

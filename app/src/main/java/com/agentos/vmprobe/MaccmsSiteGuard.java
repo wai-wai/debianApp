@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.json.JSONArray;
 
 /**
  * 3.5.121：maccms 本地站「去会员入口 / 会员页面」幂等自愈。
@@ -38,15 +39,30 @@ import java.util.regex.Pattern;
  *   - 前端守卫脚本 + CSS 作为最后一道保险，WebView 每次打开影视站清缓存并重新注入。
  */
 final class MaccmsSiteGuard {
-    static final String VERSION = "2026122802";
+    static final String VERSION = "2026122902";
     private static final String PREFS = "maccms_site_guard";
+    private static final int MAX_LOG_LINES = 60;
     private static final String LOG_REL = "rootfs/var/log/agentos-site-guard.log";
     private static final String MARK = "AGENTOS-SITE-GUARD";
     private static final String CSS_MARK = "AGENTOS-SITE-GUARD-CSS";
     private static final String SHARE_EMPTY = "<!-- agentos-site-guard: share/invite/vip panel removed -->\n";
+    private static final String COPY_EMPTY = "<!-- agentos-site-guard: share copy modal removed -->\n";
     private static final String BELL_EMPTY = "<!-- agentos-site-guard: notify bell removed -->\n";
     private static final String RECHARGE_EMPTY = "<!-- agentos-site-guard: recharge modal removed -->\n";
     private static final String GATE_EMPTY = "<!-- agentos-site-guard: popedom upgrade gate removed -->\n";
+    private static final Pattern VIP_RE = Pattern.compile("VIP|invite-vip-note|VIP限时特惠");
+    private static final Pattern SHARE_RE = Pattern.compile(
+            "open-share|am-share|play_share|btn_share|share-drop-wrap|invite-share-panel|data-share-mid");
+    private static final Pattern P_SHARE_LI = Pattern.compile(
+            "<li[^>]*play-but-item--share[^>]*>[\\s\\S]*?</li>\\s*");
+    private static final Pattern P_SHARE_BTN_DIV = Pattern.compile(
+            "<div class=\"playbtn o_share[^\"]*\">[\\s\\S]*?</div>\\s*");
+    private static final Pattern P_PLAY_SHARE = Pattern.compile(
+            "<div class=\"play_share\"[^>]*>[\\s\\S]*?</div>\\s*");
+    private static final Pattern P_OPEN_SHARE_A = Pattern.compile(
+            "<a\\b[^>]*class=\"[^\"]*open-share[^\"]*\"[^>]*>[\\s\\S]*?</a>\\s*");
+    private static final Pattern P_INVITE_JS = Pattern.compile(
+            "<script[^>]*auth-invite-collapsible\\.js[^>]*>\\s*</script>\\s*");
 
     private MaccmsSiteGuard() {
     }
@@ -80,6 +96,8 @@ final class MaccmsSiteGuard {
         long lastCheckTime;
         int lastChanges;
         String lastLog = "";
+        /** 3.5.132：持久化的最近 60 条修复/自愈日志原文（重启后仍可查看/复制/导出） */
+        String fullLog = "";
         final List<Check> checks = new ArrayList<>();
         int okCount;
         int failCount;
@@ -263,6 +281,79 @@ final class MaccmsSiteGuard {
         return n;
     }
 
+    /** 3.5.132：清理前台模板残留的 VIP 文案与分享/邀请推广锚点（不改动播放列表、选集、投屏脚本） */
+    static String cleanVipShareHtml(String s) {
+        if (s == null || s.isEmpty()) return s;
+        if (!s.contains("VIP") && !s.contains("open-share") && !s.contains("am-share")
+                && !s.contains("play_share") && !s.contains("btn_share") && !s.contains("data-share-mid")
+                && !s.contains("auth-invite-collapsible")) return s;
+        String out = s;
+        out = P_INVITE_JS.matcher(out).replaceAll("");
+        out = P_SHARE_LI.matcher(out).replaceAll("");
+        out = P_SHARE_BTN_DIV.matcher(out).replaceAll("");
+        out = P_PLAY_SHARE.matcher(out).replaceAll("");
+        out = P_OPEN_SHARE_A.matcher(out).replaceAll("");
+        out = out.replace("<span class=\"mac_vip_badge\">VIP</span>", "");
+        out = out.replace("在线播放,在线播放,开通VIP体验更畅快。", "在线播放");
+        out = out.replace("提示：购买VIP会员组，享受超级权限，谢谢支持", "观看完整内容");
+        out = out.replace("VIP限时特惠，畅看全场", "");
+        /* 前台模板里残留的大写 VIP 只可能是可见文案/角标；用户中心页面已被 nginx 302 且不在清理范围 */
+        out = out.replace("VIP", "");
+        return out;
+    }
+
+    private static boolean isBackupName(String name) {
+        return name == null || name.contains(".bak") || name.endsWith(".orig")
+                || name.endsWith(".agentos-tmp") || name.endsWith(".md");
+    }
+
+    private static int patchVipShareTree(File dir, File htmlRoot, boolean userDir) {
+        if (dir == null || !dir.isDirectory()) return 0;
+        int n = 0;
+        File[] cs = dir.listFiles();
+        if (cs == null) return 0;
+        for (File f : cs) {
+            if (f.isDirectory()) {
+                n += patchVipShareTree(f, htmlRoot, userDir || "user".equals(f.getName()));
+                continue;
+            }
+            if (userDir || isBackupName(f.getName()) || !f.getName().endsWith(".html")) continue;
+            try {
+                String old = readText(f);
+                String cleaned = cleanVipShareHtml(old);
+                if (!cleaned.equals(old) && writeIfChanged(f, cleaned, true)) n++;
+            } catch (Throwable ignored) {
+            }
+        }
+        return n;
+    }
+
+    private static void collectResidual(File dir, File htmlRoot, Pattern pat, boolean userDir,
+                                        List<String> hits, int limit) {
+        if (dir == null || !dir.isDirectory() || hits.size() >= limit) return;
+        File[] cs = dir.listFiles();
+        if (cs == null) return;
+        for (File f : cs) {
+            if (hits.size() >= limit) return;
+            if (f.isDirectory()) {
+                collectResidual(f, htmlRoot, pat, userDir || "user".equals(f.getName()), hits, limit);
+                continue;
+            }
+            if (userDir || isBackupName(f.getName()) || !f.getName().endsWith(".html")) continue;
+            String s = readText(f);
+            if (s.isEmpty()) continue;
+            Matcher m = pat.matcher(s);
+            int cnt = 0;
+            while (m.find() && cnt < 99) cnt++;
+            if (cnt > 0) {
+                String rel = f.getAbsolutePath();
+                String rootPath = htmlRoot.getAbsolutePath() + File.separator;
+                if (rel.startsWith(rootPath)) rel = rel.substring(rootPath.length());
+                hits.add(rel.replace('\\', '/') + "（" + cnt + " 处）");
+            }
+        }
+    }
+
     private static String removeNotifyBellBlock(String s) {
         try {
             Pattern p = Pattern.compile("\\{if condition=\"\\$GLOBALS\\['config'\\]\\['user'\\]\\['status'\\] eq 1\"\\}\\s*"
@@ -333,6 +424,10 @@ final class MaccmsSiteGuard {
             if (gate.isFile() && writeIfChanged(gate, GATE_EMPTY, true)) n++;
             File bell = new File(html, "module/notify_bell.html");
             if (bell.isFile() && writeIfChanged(bell, BELL_EMPTY, true)) n++;
+            /* 3.5.132：分享复制弹窗整份换成空壳，并清理前台模板残留 VIP 文案/分享锚点 */
+            File copy = new File(html, "widget/copy.html");
+            if (copy.isFile() && writeIfChanged(copy, COPY_EMPTY, true)) n++;
+            n += patchVipShareTree(html, html, false);
             /* 3) 头部：消息中心 / 会员登录头像入口 */
             for (String rel : new String[]{
                     "widget/head_block_mobile_default.html",
@@ -453,7 +548,31 @@ final class MaccmsSiteGuard {
         return ret == null ? "" : ret.trim();
     }
 
+    private static final String KEY_REPAIR_LOG = "repair_log";
+
+    /** 3.5.132：日志/报告/导出里对 token、sid、口令等敏感参数脱敏，避免复制或导出时泄露 */
+    static String redactSensitive(String s) {
+        if (s == null) return "";
+        String r = s.replaceAll(
+                "(?i)((?:^|[?&\\s\"'<(]))(token|sid|access_token|password|passwd|pwd)=([^&\\s\"'<>)]*)",
+                "$1$2=***");
+        r = r.replaceAll("(?i)(Authorization\\s*[:=]\\s*(?:Bearer|Basic)\\s+)[A-Za-z0-9._~+/=-]+", "$1***");
+        return r;
+    }
+
+    private static String readRepairLog(Context c) {
+        String s = "";
+        try {
+            s = prefs(c).getString(KEY_REPAIR_LOG, "");
+        } catch (Throwable ignored) {
+        }
+        if (s == null) s = "";
+        if (s.trim().isEmpty()) s = readTailText(logFile(c), 8192).trim();
+        return redactSensitive(s);
+    }
+
     private static void appendLog(Context c, String line) {
+        line = redactSensitive(line);
         try {
             File lf = logFile(c);
             File parent = lf.getParentFile();
@@ -464,6 +583,83 @@ final class MaccmsSiteGuard {
             }
         } catch (Throwable ignored) {
         }
+        try {
+            /* 3.5.132：最近 60 条修复/自愈日志落 SharedPreferences，重启后不会被 startup-retry 挤出 */
+            String old = prefs(c).getString(KEY_REPAIR_LOG, "");
+            String all = (old == null || old.isEmpty()) ? line : old + "\n" + line;
+            String[] arr = all.replace("\r", "").split("\n");
+            if (arr.length > MAX_LOG_LINES) {
+                StringBuilder sb = new StringBuilder();
+                for (int i = arr.length - MAX_LOG_LINES; i < arr.length; i++) {
+                    if (sb.length() > 0) sb.append('\n');
+                    sb.append(arr[i]);
+                }
+                all = sb.toString();
+            }
+            prefs(c).edit().putString(KEY_REPAIR_LOG, all).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static String tailLines(String s, int lines) {
+        if (s == null) return "";
+        String[] a = s.replace("\r", "").split("\n");
+        StringBuilder sb = new StringBuilder();
+        int start = Math.max(0, a.length - Math.max(1, lines));
+        for (int i = start; i < a.length; i++) {
+            if (a[i].trim().isEmpty()) continue;
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(a[i].trim());
+        }
+        return sb.toString();
+    }
+
+    /** 3.5.132：把最近一次完整体检报告保存下来（重启后导出/查看仍包含完整报告） */
+    private static void saveReportSnapshot(SharedPreferences sp, Status st) {
+        try {
+            JSONArray arr = new JSONArray();
+            for (Check ck : st.checks) {
+                JSONArray row = new JSONArray();
+                row.put(ck.skip ? "skip" : (ck.ok ? "ok" : "fail"));
+                row.put(ck.name);
+                row.put(redactSensitive(ck.detail));
+                arr.put(row);
+            }
+            sp.edit().putString("last_report_state", st.state)
+                    .putString("last_report_summary", st.summary)
+                    .putString("last_report_checks", arr.toString())
+                    .putLong("last_report_time", st.lastCheckTime)
+                    .apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 卡片「查看完整日志/复制/导出」用：最近体检报告 + 最近修复记录 + 最近 60 条日志原文 */
+    static String exportReport(Context c, Status st) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("网站守卫体检报告\n");
+        if (st == null) {
+            sb.append("（无体检数据）\n");
+            return sb.toString();
+        }
+        sb.append("状态：").append(st.state).append("（").append(st.summary).append("）\n");
+        sb.append("最近检查：").append(fmtTime(st.lastCheckTime)).append('\n');
+        sb.append("最近修复：").append(fmtTime(st.lastTime))
+                .append(" · 修复项数 ").append(Math.max(0, st.lastChanges)).append('\n');
+        if (!st.lastResult.isEmpty()) sb.append("最近修复记录：").append(st.lastResult).append('\n');
+        for (Check ck : st.checks) {
+            sb.append(ck.skip ? "○ " : (ck.ok ? "✓ " : "✗ "))
+                    .append(ck.name).append("：").append(ck.detail).append('\n');
+        }
+        String log = st.fullLog == null || st.fullLog.isEmpty() ? readRepairLog(c) : st.fullLog;
+        sb.append("\n最近修复日志（最多 ").append(MAX_LOG_LINES).append(" 条）：\n");
+        sb.append(log == null || log.trim().isEmpty() ? "暂无记录" : log.trim()).append('\n');
+        return redactSensitive(sb.toString());
+    }
+
+    private static String fmtTime(long t) {
+        if (t <= 0) return "尚未记录";
+        return new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date(t));
     }
 
     private static String tail(String s, int lines) {
@@ -551,8 +747,15 @@ final class MaccmsSiteGuard {
         st.lastResult = sp.getString("last_result", "");
         st.lastTime = sp.getLong("last_time", 0L);
         st.lastChanges = sp.getInt("last_changes", 0);
+        /* 3.5.132：手动修复记录单独持久化，启动自愈不会把它覆盖或从最近日志里挤出 */
+        if (sp.getLong("manual_time", 0L) > 0L) {
+            st.lastResult = sp.getString("manual_result", st.lastResult);
+            st.lastTime = sp.getLong("manual_time", st.lastTime);
+            st.lastChanges = sp.getInt("manual_changes", st.lastChanges);
+        }
         st.lastCheckTime = sp.getLong("last_check_time", 0L);
-        st.lastLog = tail(readTailText(logFile(c), 4096), 3);
+        st.fullLog = readRepairLog(c);
+        st.lastLog = tailLines(st.fullLog, 6);
         if (!dir.isDirectory()) {
             st.installed = false;
             addCheck(st, false, false, "站点档案", "未安装苹果CMS影视站（/opt/maccms10 不存在）");
@@ -681,6 +884,23 @@ final class MaccmsSiteGuard {
             addCheck(st, false, false, "会员入口清理", "仍残留：" + joinNames(bad));
         }
 
+        /* 5.1) 3.5.132：前台模板残留 VIP 文案与分享/邀请推广锚点检查（user/* 已被 nginx 302 且不参与前台展示） */
+        File htmlRoot = new File(theme, "html");
+        List<String> vipHits = new ArrayList<>();
+        collectResidual(htmlRoot, htmlRoot, VIP_RE, false, vipHits, 4);
+        if (vipHits.isEmpty()) {
+            addCheck(st, true, false, "VIP 文案清理", "前台模板未发现 VIP 文案/角标残留");
+        } else {
+            addCheck(st, false, false, "VIP 文案清理", "仍残留 " + joinNames(vipHits) + "（一键修复会清理）");
+        }
+        List<String> shareHits = new ArrayList<>();
+        collectResidual(htmlRoot, htmlRoot, SHARE_RE, false, shareHits, 4);
+        if (shareHits.isEmpty()) {
+            addCheck(st, true, false, "分享锚点清理", "前台模板未发现分享锚点/复制弹窗残留");
+        } else {
+            addCheck(st, false, false, "分享锚点清理", "仍残留 " + joinNames(shareHits) + "（一键修复会清理）");
+        }
+
         /* 6) 会员路由 302：nginx 配置规则 */
         StringBuilder nginxAll = new StringBuilder();
         File nginx = new File(c.getFilesDir(), "rootfs/etc/nginx");
@@ -796,6 +1016,9 @@ final class MaccmsSiteGuard {
                 prefs(c).edit().putLong("last_check_time", now).apply();
             } catch (Throwable ignored) {
             }
+            finishStatus(st);
+            saveReportSnapshot(prefs(c), st);
+            return st;
         }
         finishStatus(st);
         return st;
@@ -885,9 +1108,15 @@ final class MaccmsSiteGuard {
         r.status = inspect(c);
         try {
             SharedPreferences.Editor ed = prefs(c).edit();
+            long now = System.currentTimeMillis();
             ed.putString("last_result", r.message);
-            ed.putLong("last_time", System.currentTimeMillis());
+            ed.putLong("last_time", now);
             ed.putInt("last_changes", changes);
+            if ("manual".equals(trigger)) {
+                ed.putString("manual_result", r.message);
+                ed.putLong("manual_time", now);
+                ed.putInt("manual_changes", changes);
+            }
             ed.apply();
             String ts = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date());
             appendLog(c, ts + " [" + trigger + "] changed=" + changes + " ok=" + r.ok

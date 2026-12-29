@@ -444,6 +444,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        PagePerf.bindFile(new java.io.File(getFilesDir(), "agentos-perf.log"));
         loadThemePref();
         applySystemBars();
         termFontSp = getSharedPreferences("term", MODE_PRIVATE).getFloat("fontSp", 12.5f);
@@ -669,8 +670,10 @@ public class MainActivity extends Activity {
         /* 3.5.108：回前台补读一次电量（后台时广播可能被 ROM 节流） */
         ui.post(this::handleBatteryUpdate);
         /* 回到前台时补一次，让「已跑多久」跟上真实时间 */
-        /* 0.86.0：装模板不在 Activity 上——从后台回来（甚至 Activity 被重建）先把那张进度卡贴回去 */
-        if (tplRun != null && tab == 6) refreshHomeServices();
+        /* 0.86.0/3.5.132：装模板不在 Activity 上——从后台回来先把持久化任务列表/进度贴回去 */
+        loadTplTasksIfNeeded();
+        if (hasActiveTplTask() && tab == 6) refreshHomeServices();
+        armTplUiTick();
         armHomeTick();
         /* 从后台回来也补一次自启：切到别的 App 久了，站点可能已被系统回收。
            一分钟内不重复跑，免得来回切页面就重启一遍服务 */
@@ -708,6 +711,7 @@ public class MainActivity extends Activity {
         uiVisible = false;
         ui.removeCallbacks(homeTick);
         ui.removeCallbacks(peerTick);
+        ui.removeCallbacks(tplUiTick);
     }
 
     /** 停在概览页时每 30 秒重探一次服务，状态和「已跑多久」不用退出重进才更新 */
@@ -9590,11 +9594,6 @@ public class MainActivity extends Activity {
         return Icons.PLUG;
     }
     private void refreshHomeServices() {
-        /* 3.4.72：装完 / 停下之后概览会刷一次，停在服务商店时也顺手把卡片状态刷一遍 */
-        if (tab == TAB_STORE && pageStore != null && pageStore.getVisibility() == View.VISIBLE) {
-            probeStore(true);
-            renderStore();
-        }
         if (homeSvcBox == null || homeSvcTitle == null) return;
         long perfStart = PagePerf.now();
         java.util.List<String[]> list = myServices();
@@ -9651,72 +9650,17 @@ public class MainActivity extends Activity {
         int keepHomeY = homeScroll == null ? 0 : homeScroll.getScrollY();
         homeSvcBox.removeAllViews();
         if (keepHomeY > 0) restoreScrollOnLayout(homeScroll, keepHomeY);
-        /* 0.84.0：「放后台」之后这儿得看得见——装的是哪个模板、到哪一步、点「停下」能停 */
-        final TplRun run = tplRun;
-        if (run != null) {
-            LinearLayout box = new LinearLayout(this);
-            box.setOrientation(LinearLayout.VERTICAL);
-            box.setBackground(round(PANEL, ACCENT, 10));
-            box.setPadding(dp(12), dp(9), dp(12), dp(10));
-            LinearLayout.LayoutParams lp0 = new LinearLayout.LayoutParams(
+        /* 3.5.132：概览顶部展示持久化安装任务列表（排队/安装中/完成/失败/已停止，各自取消/重试）。
+           进度只改任务行，不再每 1.5 秒整页重排。 */
+        homeTaskUpdaters.clear();
+        View homeTaskCard = buildTplTaskListCard(true, homeTaskUpdaters);
+        if (homeTaskCard != null) {
+            LinearLayout.LayoutParams taskLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp0.topMargin = dp(6);
-            LinearLayout head = new LinearLayout(this);
-            head.setOrientation(LinearLayout.HORIZONTAL);
-            head.setGravity(Gravity.CENTER_VERTICAL);
-            TextView t1 = new TextView(this);
-            t1.setText("正在安装 · " + run.tpl.name);
-            t1.setTextColor(TEXT);
-            t1.setTypeface(Typeface.DEFAULT_BOLD);
-            t1.setTextSize(13.5f);
-            t1.setSingleLine(true);
-            t1.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            head.addView(t1, weightLp(1));
-            TextView pctPill = new TextView(this);
-            pctPill.setText(run.pct + "%");
-            pctPill.setTextColor(ACCENT);
-            pctPill.setTextSize(11f);
-            pctPill.setTypeface(Typeface.DEFAULT_BOLD);
-            pctPill.setPadding(dp(9), dp(3), dp(9), dp(4));
-            pctPill.setBackground(round((0x26 << 24) | (ACCENT & 0xFFFFFF), 0, 999));
-            LinearLayout.LayoutParams pplp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            pplp.leftMargin = dp(8);
-            head.addView(pctPill, pplp);
-            TextView stop = new TextView(this);
-            stop.setText("停下");
-            stop.setTextColor(WARN);
-            stop.setTextSize(12f);
-            stop.setPadding(dp(10), dp(2), dp(2), dp(2));
-            stop.setOnClickListener(v -> new AlertDialog.Builder(this)
-                    .setTitle("停下这次安装？")
-                    .setMessage("装到一半的文件会留在 " + run.tpl.dir + "；下次再装会接着下。")
-                    .setPositiveButton("停下", (d, w) -> {
-                        run.quit[0] = true;
-                        killTplApt();
-                        toast("正在掐掉安装进程，几秒内收尾…");
-                    })
-                    .setNegativeButton("继续装", null)
-                    .show());
-            head.addView(stop);
-            box.addView(head);
-            TextView t2 = new TextView(this);
-            t2.setText(run.text);
-            t2.setTextColor(DIM);
-            t2.setTextSize(11f);
-            t2.setPadding(0, dp(3), 0, 0);
-            box.addView(t2);
-            ProgressBar pb = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-            pb.setMax(100);
-            pb.setProgress(run.pct);
-            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(4));
-            plp.topMargin = dp(8);
-            box.addView(pb, plp);
-            homeSvcBox.addView(box, lp0);
+            taskLp.topMargin = dp(6);
+            homeSvcBox.addView(homeTaskCard, taskLp);
         } else {
-            /* 0.85.0：没有活的安装、盘上却留着一条「没装完」——上次 App 被划掉/被系统收回去了。
-               这儿得交代清楚停在哪儿，并给一条「接着装」，别让人对着一堆半成品猜。 */
+            /* 兼容旧版单槽遗留：只在没有任何新任务列表时提示上次中断 */
             final String[] prev = interruptedTpl();
             if (prev != null) {
                 LinearLayout box = new LinearLayout(this);
@@ -9751,17 +9695,17 @@ public class MainActivity extends Activity {
                 row.addView(svcBtn("接着装", ACCENT, () -> {
                     for (Templates.Tpl t : Templates.all()) {
                         if (t.key.equals(prev[0])) {
-                            clearTplRun();
+                            clearLegacyTplRun();
                             installTemplate(t);
                             return;
                         }
                     }
-                    clearTplRun();
+                    clearLegacyTplRun();
                     toast("这个模板这版没了，先点「＋ 添加」重新选一个");
                     refreshHomeServices();
                 }), weightLp(1));
                 row.addView(svcBtn("算了", DIM, () -> {
-                    clearTplRun();
+                    clearLegacyTplRun();
                     refreshHomeServices();
                     toast("清掉了，半截文件还在 /opt 下，下次自己装也能接上");
                 }), weightLp(1));
@@ -10624,7 +10568,7 @@ public class MainActivity extends Activity {
             if (n != null && n.local) { localNode = n; break; }
         }
         /* 3.5.20：本机也可以作为备用节点；正在安装其他服务时暂不重复占用本机 */
-        plan.localBusy = tplRun != null || peerLocalInstalling;
+        plan.localBusy = tplQueueBusy() || peerLocalInstalling;
         PeerPerfTarget localT = null;
         if (!plan.localBusy) {
             localT = peerLocalPerfTarget();
@@ -11352,7 +11296,7 @@ public class MainActivity extends Activity {
             pt.existing = peerDeployableInstalledCount(p);
             targets.add(pt);
         }
-        final boolean localBusy = tplRun != null || peerLocalInstalling;
+        final boolean localBusy = tplQueueBusy() || peerLocalInstalling;
         if (targets.isEmpty() || (localBusy && targets.size() == 1)) {
             toast("当前没有可用设备，点「刷新状态」后再试");
             return;
@@ -11712,7 +11656,7 @@ public class MainActivity extends Activity {
                 done.done(false, "Debian 环境未就绪");
                 return;
             }
-            if (tplRun != null) {
+            if (tplQueueBusy()) {
                 done.done(false, "本机正在安装其他服务，请稍后再分发");
                 return;
             }
@@ -13756,8 +13700,7 @@ public class MainActivity extends Activity {
     private static final int ST_NONE = 0, ST_RUN = 1, ST_STOP = 2, ST_INST = 3;
 
     private int storeStateOf(Templates.Tpl t, java.util.Map<String, String[]> byPort) {
-        TplRun r = tplRun;
-        if (r != null && r.tpl != null && t.key.equals(r.tpl.key)) return ST_INST;
+        if (activeTplTask(t.key) != null) return ST_INST;
         if (!byPort.containsKey(t.port)) return ST_NONE;
         if (storeUp.contains(t.port)) return ST_RUN;
         /* 已登记但还没探过：先按已停止画，探完自己会刷 */
@@ -13811,7 +13754,8 @@ public class MainActivity extends Activity {
                新 ScrollView 的 scrollY 自然是 0。现在只有状态指纹真变了才重画，重画也会把滚动位置接回去。 */
             if (!storeSig().equals(storeLastSig)) renderStore();
             probeStore(false);
-            ui.postDelayed(this, tplRun != null ? 1300 : 6000);
+            /* 3.5.132：不再 1.3s 整页重绘（进度由任务行自己刷新，只在状态真正变化时整页一次） */
+            ui.postDelayed(this, 6000);
         }
     };
 
@@ -13826,12 +13770,17 @@ public class MainActivity extends Activity {
         storeLastSig = "";
         renderStore(false);
         armStoreTick();
+        armTplUiTick();
     }
 
     /** 商店当前状态指纹：查询词/筛选/选中模板 + 每个模板的状态与登记端口；没变就不用重画 */
     private String storeSig() {
         java.util.Map<String, String[]> byPort = new java.util.HashMap<>();
         for (String[] s : myServices()) byPort.put(s[1], s);
+        return storeSig(byPort);
+    }
+
+    private String storeSig(java.util.Map<String, String[]> byPort) {
         StringBuilder sb = new StringBuilder();
         sb.append(storeQuery).append('|').append(storeFilter).append('|').append(storeCat).append('|')
                 .append(storeSel == null ? "" : storeSel.key).append('|');
@@ -13849,6 +13798,7 @@ public class MainActivity extends Activity {
     /** 整页重画：手机单列 / 平板竖屏（单列 + 底部抽屉）/ 平板横屏（双列 + 右侧详情面板） */
     private void renderStore(boolean keepScroll) {
         if (storeBody == null) return;
+        long perfT0 = PagePerf.now();
         int keepPos = 0, keepTop = 0;
         boolean hadList = false;
         if (keepScroll && storeListLv != null && storeListLv.getChildCount() > 0) {
@@ -13942,6 +13892,19 @@ public class MainActivity extends Activity {
         catScroll.addView(catBar);
         storeBody.addView(catScroll);
 
+        /* 3.5.132：安装任务列表放筛选条下面；进度只改行内文字，不重建整页 */
+        storeTaskUpdaters.clear();
+        View storeTaskCard = buildTplTaskListCard(true, storeTaskUpdaters);
+        if (storeTaskCard != null) {
+            LinearLayout.LayoutParams taskLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            taskLp.leftMargin = dp(14);
+            taskLp.rightMargin = dp(14);
+            taskLp.topMargin = dp(2);
+            taskLp.bottomMargin = dp(3);
+            storeBody.addView(storeTaskCard, taskLp);
+        }
+
         if (storeWide()) {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
@@ -13958,7 +13921,10 @@ public class MainActivity extends Activity {
             storeBody.addView(buildStoreList(all, byPort, false),
                     new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         }
-        storeLastSig = storeSig();
+        storeLastSig = storeSig(byPort);
+        long renderMs = PagePerf.now() - perfT0;
+        PagePerf.log("store_render ms=" + renderMs + " match=" + nMatch
+                + " wide=" + storeWide() + " tablet=" + storeTablet());
         if (hadList && storeListLv != null) {
             final int pos = keepPos, top = keepTop;
             final android.widget.ListView lv = storeListLv;
@@ -14135,10 +14101,16 @@ public class MainActivity extends Activity {
             p.setTextColor(WARN);
             p.setBackground(round(0x1FF0B429, 0x52F0B429, 999));
         } else if (st == ST_INST) {
-            TplRun r = tplRun;
-            p.setText("安装中 " + (r == null ? 0 : r.pct) + "%");
-            p.setTextColor(ACCENT);
-            p.setBackground(round(0x214C8DFF, 0x614C8DFF, 999));
+            TplRun r = activeTplTask(t.key);
+            if (r != null && TplRun.QUEUED.equals(r.state)) {
+                p.setText("排队中");
+                p.setTextColor(WARN);
+                p.setBackground(round(0x1FF0B429, 0x52F0B429, 999));
+            } else {
+                p.setText("安装中 " + (r == null ? 0 : r.pct) + "%");
+                p.setTextColor(ACCENT);
+                p.setBackground(round(0x214C8DFF, 0x614C8DFF, 999));
+            }
         } else {
             p.setText("未安装");
             p.setTextColor(DIM);
@@ -14247,7 +14219,7 @@ public class MainActivity extends Activity {
         card.addView(ds, dlp);
 
         if (st == ST_INST) {
-            TplRun r = tplRun;
+            TplRun r = activeTplTask(t.key);
             int pct = r == null ? 0 : r.pct;
             ProgressBar pb = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
             pb.setMax(100);
@@ -14258,9 +14230,12 @@ public class MainActivity extends Activity {
             plp.topMargin = dp(8);
             card.addView(pb, plp);
             TextView pt = new TextView(this);
-            String tx = r == null || r.text == null ? "" : r.text;
-            if (tx.length() > 20) tx = tx.substring(0, 20) + "…";
-            pt.setText(tx + "  " + pct + "%");
+            String tx = r == null ? "" : tplTaskStateLabel(r);
+            if (r != null && !TplRun.QUEUED.equals(r.state) && r.text != null && !r.text.isEmpty()) {
+                tx = tx + " · " + r.text;
+            }
+            if (tx.length() > 28) tx = tx.substring(0, 28) + "…";
+            pt.setText(tx);
             pt.setTextColor(WARN);
             pt.setTextSize(9.5f);
             pt.setSingleLine(true);
@@ -14274,7 +14249,7 @@ public class MainActivity extends Activity {
         if (st == ST_INST) {
             storeCardBtns(card,
                     storeBtn("停下", WARN, 0x21F0B429, 0x6BF0B429, () -> storeStopInstall(t)),
-                    storeBtn("放后台", DIM, PANEL_HI, LINE, () -> storeBgInstall()));
+                    storeBtn("放后台", DIM, PANEL_HI, LINE, () -> storeBgInstall(t)));
         } else if (st == ST_RUN) {
             storeCardBtns(card,
                     storeBtn("打开", ACCENT, 0x294C8DFF, 0x804C8DFF, () -> openLocalUrl(t.port)),
@@ -14297,20 +14272,27 @@ public class MainActivity extends Activity {
 
     /** 点卡片本身：宽屏/平板选中进面板或抽屉；手机直接做那件最可能想做的事 */
     private void storeTap(Templates.Tpl t, java.util.Map<String, String[]> byPort, int st, String[] svcRow) {
+        long tapT0 = PagePerf.now();
         if (storeWide() || storeTablet()) {
             storeSel = t;
             renderStore();
+            PagePerf.log("template_detail key=" + t.key + " view="
+                    + (storeWide() ? "wide" : "tablet") + " ms=" + (PagePerf.now() - tapT0));
             return;
         }
         if (st == ST_RUN || st == ST_STOP) {
             if (svcRow != null) openService(svcRow);
         } else if (st == ST_INST) {
-            toast("正在装 " + t.name + " · " + (tplRun == null ? 0 : tplRun.pct) + "%");
+            TplRun ar = activeTplTask(t.key);
+            if (ar != null) toast("「" + t.name + "」" + tplTaskStateLabel(ar) + (ar.text == null || ar.text.isEmpty() ? "" : " · " + ar.text));
+            else toast("「" + t.name + "」正在安装队列中");
         } else if (t.ready()) {
             confirmTemplate(t);
         } else {
             showStoreNote(t);
         }
+        PagePerf.log("template_detail key=" + t.key + " view=phone ms="
+                + (PagePerf.now() - tapT0));
     }
 
     private void showStoreNote(Templates.Tpl t) {
@@ -14327,26 +14309,31 @@ public class MainActivity extends Activity {
     }
 
     private void storeStopInstall(Templates.Tpl t) {
-        final TplRun r = tplRun;
-        if (r == null) return;
-        new AlertDialog.Builder(this)
-                .setTitle("停下这次安装？")
-                .setMessage("装到一半的文件会留在 " + t.dir + "；下次再装会接着下。")
-                .setPositiveButton("停下", (d, w) -> {
-                    r.quit[0] = true;
-                    killTplApt();
-                    toast("正在掐掉安装进程，几秒内收尾…");
-                })
-                .setNegativeButton("继续装", null)
-                .show();
+        TplRun r = activeTplTask(t.key);
+        if (r == null) {
+            toast("这个模板现在没有进行中的安装任务");
+            return;
+        }
+        askCancelTplTask(r);
     }
 
-    private void storeBgInstall() {
-        TplRun r = tplRun;
-        if (r == null) return;
+    private void storeBgInstall(Templates.Tpl t) {
+        TplRun r = activeTplTask(t.key);
+        if (r == null) {
+            toast("这个模板现在没有进行中的安装任务");
+            return;
+        }
         r.bg = true;
-        toast("在后台接着装，装完会通知你；概览里也能看到进度");
-        refreshHomeServices();
+        try {
+            if (r.uiDlg != null) safeDismiss(r.uiDlg);
+        } catch (Throwable ignored) { }
+        if (TplRun.QUEUED.equals(r.state)) {
+            toast("「" + t.name + "」留在后台排队：" + tplTaskStateLabel(r));
+        } else {
+            toast("「" + t.name + "」在后台接着装，装完会通知你；概览/服务商店里也能看到进度");
+        }
+        onTplQueueChanged();
+        armTplUiTick();
     }
 
     private void storeStart(Templates.Tpl t, String[] svcRow) {
@@ -14576,10 +14563,11 @@ public class MainActivity extends Activity {
         box.addView(sec2);
 
         if (st == ST_INST) {
-            TplRun r = tplRun;
+            TplRun r = activeTplTask(t.key);
             TextView pg = new TextView(this);
-            String tx = r == null || r.text == null ? "准备中…" : r.text;
-            pg.setText("正在装 " + (r == null ? 0 : r.pct) + "% · " + tx);
+            String tx = r == null ? "准备中…" : tplTaskStateLabel(r)
+                    + (r.text == null || r.text.isEmpty() ? "" : " · " + r.text);
+            pg.setText((r != null && TplRun.QUEUED.equals(r.state) ? "排队中 · " : "正在装 · ") + tx);
             pg.setTextColor(WARN);
             pg.setTextSize(11f);
             pg.setPadding(dp(2), dp(10), dp(2), 0);
@@ -14618,7 +14606,7 @@ public class MainActivity extends Activity {
                     : storeBtn("启动", ACCENT, 0x294C8DFF, 0x804C8DFF, () -> storeStart(t, svcRow));
         } else if (st == ST_INST) {
             restart = storeBtn("停下", WARN, 0x21F0B429, 0x6BF0B429, () -> storeStopInstall(t));
-            primary = storeBtn("放后台", ACCENT, 0x294C8DFF, 0x804C8DFF, () -> storeBgInstall());
+            primary = storeBtn("放后台", ACCENT, 0x294C8DFF, 0x804C8DFF, () -> storeBgInstall(t));
         } else if (t.ready()) {
             primary = storeBtn("安装", ACCENT, 0x294C8DFF, 0x804C8DFF, () -> confirmTemplate(t));
         } else {
@@ -17910,6 +17898,356 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 3.5.132：串行队列只启动队首；旧任务 finally 只清理自己，不再把新任务/持久化记录清掉 */
+    private void startNextTplTask() {
+        android.content.Context app = getApplicationContext();
+        loadTplTasksIfNeeded();
+        if (tplRun != null) return;
+        TplRun next = null;
+        synchronized (TPL_QUEUE_LOCK) {
+            while (next == null) {
+                for (TplRun r : tplTasks) {
+                    if (TplRun.QUEUED.equals(r.state)) { next = r; break; }
+                }
+                if (next == null) return;
+                if (next.worker == null) {
+                    next.state = TplRun.FAILED;
+                    next.error = "任务来自上次进程，无法自动恢复执行；点「重试」重新加入队列。";
+                    next.text = "已中断（点重试继续）";
+                    next.updatedAt = System.currentTimeMillis();
+                    next = null;
+                    saveTplTasks();
+                    continue;
+                }
+                if (!Env.ready(app.getFilesDir())) {
+                    next.state = TplRun.FAILED;
+                    next.error = "Debian 环境还没装好，先到「我的」页装一次再重试。";
+                    next.text = "环境未就绪";
+                    next.updatedAt = System.currentTimeMillis();
+                    next = null;
+                    saveTplTasks();
+                    continue;
+                }
+                next.state = TplRun.RUNNING;
+                next.pct = 0;
+                next.text = "准备中…";
+                next.error = "";
+                next.updatedAt = System.currentTimeMillis();
+            }
+        }
+        tplRun = next;
+        final TplRun cur = next;
+        try {
+            if (cur.uiDlg != null) cur.uiDlg.setTitle("正在装 " + cur.tpl.name);
+        } catch (Throwable ignored) { }
+        try {
+            if (cur.uiStatus != null) cur.uiStatus.setText("准备中…");
+            if (cur.uiBar != null) cur.uiBar.setProgress(0);
+        } catch (Throwable ignored) { }
+        saveTplTasks();
+        KeepAliveService.start(app, "正在装 " + cur.tpl.name);
+        onTplQueueChanged();
+        armTplUiTick();
+        new Thread(cur.worker, "tpl-install-" + rayKey(cur)).start();
+    }
+
+    private String tplTaskStateLabel(TplRun r) {
+        if (r == null) return "";
+        switch (r.state) {
+            case TplRun.RUNNING: return "安装中 " + Math.max(0, r.pct) + "%";
+            case TplRun.QUEUED: {
+                int ahead = queuedAhead(r);
+                return ahead > 0 ? ("排队中（前面 " + ahead + " 项）") : "排队中";
+            }
+            case TplRun.DONE: return "已完成";
+            case TplRun.STOPPED: return "已停止";
+            case TplRun.FAILED:
+            default: return "失败";
+        }
+    }
+
+    private int tplTaskColor(TplRun r) {
+        if (r == null) return DIM;
+        switch (r.state) {
+            case TplRun.RUNNING: return ACCENT;
+            case TplRun.QUEUED: return WARN;
+            case TplRun.DONE: return OK;
+            case TplRun.FAILED: return ERR;
+            case TplRun.STOPPED:
+            default: return DIM;
+        }
+    }
+
+    private String tplTaskDetail(TplRun r) {
+        if (r == null) return "";
+        if (TplRun.FAILED.equals(r.state)) {
+            String e = r.error == null ? "" : r.error.trim();
+            if (e.isEmpty()) e = "安装失败（原因未记录），点「重试」再试一次。";
+            return e;
+        }
+        if (TplRun.STOPPED.equals(r.state)) {
+            String e = r.error == null ? "" : r.error.trim();
+            return e.isEmpty() ? "已停止（已下载的文件保留，可重试）" : e;
+        }
+        String t = r.text == null ? "" : r.text.trim();
+        return t;
+    }
+
+    private void askCancelTplTask(final TplRun task) {
+        if (task == null) return;
+        boolean queued = TplRun.QUEUED.equals(task.state);
+        new AlertDialog.Builder(this)
+                .setTitle(queued ? "取消排队？" : "停下这次安装？")
+                .setMessage(queued ? ("「" + task.tpl.name + "」还没开始装，取消后会从队列里移除。")
+                        : ("装到一半的文件会留在 " + task.tpl.dir + "；下次重试会接着下。"))
+                .setPositiveButton(queued ? "取消排队" : "停下", (d, w) -> cancelTplTask(task))
+                .setNegativeButton("继续", null)
+                .show();
+    }
+
+    private void cancelTplTask(TplRun task) {
+        if (task == null) return;
+        if (TplRun.QUEUED.equals(task.state)) {
+            synchronized (TPL_QUEUE_LOCK) {
+                if (TplRun.QUEUED.equals(task.state)) {
+                    task.state = TplRun.STOPPED;
+                    task.text = "已从排队中取消";
+                    task.error = "已停止：等待队列时被取消（可点「重试」重新排队）";
+                    task.quit[0] = true;
+                    task.updatedAt = System.currentTimeMillis();
+                }
+            }
+            saveTplTasks();
+            try { if (task.uiDlg != null) safeDismiss(task.uiDlg); } catch (Throwable ignored) { }
+            onTplQueueChanged();
+            toast("已取消排队：" + task.tpl.name);
+            return;
+        }
+        if (TplRun.RUNNING.equals(task.state)) {
+            task.quit[0] = true;
+            task.text = "正在停止…（最多几秒）";
+            task.updatedAt = System.currentTimeMillis();
+            saveTplTasks();
+            updateTplTaskRows();
+            killTplApt();
+            toast("正在掐掉安装进程，几秒内收尾…");
+        }
+    }
+
+    private void handleTplTaskAction(TplRun task) {
+        if (task == null) return;
+        if (isActiveState(task.state)) askCancelTplTask(task);
+        else if (TplRun.FAILED.equals(task.state) || TplRun.STOPPED.equals(task.state)) retryTplTask(task);
+    }
+
+    private boolean serviceRegisteredFor(Templates.Tpl t) {
+        if (t == null) return false;
+        for (String[] s : myServices()) if (t.port.equals(s[1])) return true;
+        return false;
+    }
+
+    private void retryTplTask(TplRun task) {
+        if (task == null || task.tpl == null) return;
+        loadTplTasksIfNeeded();
+        Templates.Tpl t = task.tpl;
+        TplRun active = activeTplTask(t.key);
+        if (active != null) {
+            toast("「" + t.name + "」已经在队列里了：" + tplTaskStateLabel(active));
+            return;
+        }
+        if (serviceRegisteredFor(t)) {
+            toast("「" + t.name + "」已经装好登记了，不用重复安装");
+            return;
+        }
+        boolean reusable;
+        synchronized (TPL_QUEUE_LOCK) {
+            reusable = task.worker != null;
+            if (reusable) {
+                task.quit[0] = false;
+                task.state = TplRun.QUEUED;
+                task.pct = 0;
+                task.text = "排队中…";
+                task.error = "";
+                task.bg = true;
+                task.updatedAt = System.currentTimeMillis();
+            } else {
+                tplTasks.remove(task);
+            }
+        }
+        saveTplTasks();
+        if (reusable) {
+            onTplQueueChanged();
+            startNextTplTask();
+            toast("已重新加入安装队列：" + t.name);
+        } else {
+            onTplQueueChanged();
+            installTemplateGo(t, true);
+        }
+    }
+
+    private void clearFinishedTplTasks() {
+        synchronized (TPL_QUEUE_LOCK) {
+            java.util.Iterator<TplRun> it = tplTasks.iterator();
+            while (it.hasNext()) {
+                TplRun r = it.next();
+                if (!isActiveState(r.state)) it.remove();
+            }
+        }
+        saveTplTasks();
+        onTplQueueChanged();
+        toast("已清除已结束的安装任务");
+    }
+
+    /**
+     * 3.5.132：概览/商店共用的安装任务列表卡片。
+     * 每个任务一行，带状态、进度、中文原因和独立「取消/重试」；进度只更新这些行，不整页重绘。
+     */
+    private View buildTplTaskListCard(final boolean compact, final java.util.List<Runnable> sink) {
+        java.util.List<TplRun> all = tplTasksSnapshot();
+        if (all.isEmpty()) return null;
+        final java.util.List<TplRun> visible = new java.util.ArrayList<>();
+        int nRun = 0, nQueued = 0, nDone = 0, nFailed = 0, nStopped = 0;
+        for (TplRun r : all) {
+            if (TplRun.RUNNING.equals(r.state)) nRun++;
+            else if (TplRun.QUEUED.equals(r.state)) nQueued++;
+            else if (TplRun.DONE.equals(r.state)) nDone++;
+            else if (TplRun.STOPPED.equals(r.state)) nStopped++;
+            else nFailed++;
+        }
+        int terminalShown = 0;
+        int terminalMax = compact ? 3 : 5;
+        for (TplRun r : all) {
+            if (isActiveState(r.state)) {
+                visible.add(r);
+            } else if (terminalShown < terminalMax) {
+                visible.add(r);
+                terminalShown++;
+            }
+        }
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(round(PANEL, LINE, 10));
+        card.setPadding(dp(11), dp(9), dp(11), dp(9));
+
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = new TextView(this);
+        title.setText("安装任务 · " + all.size() + " 项");
+        title.setTextColor(TEXT);
+        title.setTextSize(12.5f);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        head.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        if (nDone + nFailed + nStopped > 0) {
+            TextView clear = new TextView(this);
+            clear.setText("清除已结束");
+            clear.setTextColor(DIM);
+            clear.setTextSize(10.5f);
+            clear.setPadding(dp(8), dp(2), dp(2), dp(2));
+            clear.setOnClickListener(v -> clearFinishedTplTasks());
+            head.addView(clear);
+        }
+        card.addView(head);
+        TextView sum = new TextView(this);
+        StringBuilder ssb = new StringBuilder("同一时刻只装 1 个（避免 apt/dpkg 互踩）");
+        if (nRun > 0) ssb.append(" · 安装中 ").append(nRun);
+        if (nQueued > 0) ssb.append(" · 排队 ").append(nQueued);
+        if (nDone > 0) ssb.append(" · 已完成 ").append(nDone);
+        if (nFailed > 0) ssb.append(" · 失败 ").append(nFailed);
+        if (nStopped > 0) ssb.append(" · 已停止 ").append(nStopped);
+        sum.setText(ssb.toString());
+        sum.setTextColor(DIM);
+        sum.setTextSize(10f);
+        sum.setPadding(0, dp(2), 0, dp(4));
+        card.addView(sum);
+
+        for (final TplRun task : visible) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.setBackground(round(PANEL_HI, 0, 8));
+            row.setPadding(dp(9), dp(6), dp(9), dp(6));
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.topMargin = dp(5);
+            card.addView(row, rlp);
+
+            LinearLayout h = new LinearLayout(this);
+            h.setOrientation(LinearLayout.HORIZONTAL);
+            h.setGravity(Gravity.CENTER_VERTICAL);
+            TextView nm = new TextView(this);
+            nm.setText(task.tpl.name);
+            nm.setTextColor(TEXT);
+            nm.setTextSize(12f);
+            nm.setTypeface(Typeface.DEFAULT_BOLD);
+            nm.setSingleLine(true);
+            nm.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            h.addView(nm, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            final TextView pill = new TextView(this);
+            pill.setTextSize(10.5f);
+            pill.setPadding(dp(7), dp(2), dp(7), dp(3));
+            h.addView(pill);
+            final TextView act = new TextView(this);
+            act.setTextSize(11f);
+            act.setPadding(dp(9), dp(3), dp(2), dp(3));
+            act.setOnClickListener(v -> handleTplTaskAction(task));
+            h.addView(act);
+            row.addView(h);
+
+            final TextView detail = new TextView(this);
+            detail.setTextSize(10.5f);
+            detail.setLineSpacing(dp(2), 1f);
+            detail.setMaxLines(compact ? 3 : 4);
+            detail.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            detail.setPadding(0, dp(3), 0, 0);
+            row.addView(detail);
+
+            final ProgressBar pb = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+            pb.setMax(100);
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(3));
+            plp.topMargin = dp(5);
+            row.addView(pb, plp);
+
+            Runnable upd = () -> {
+                String st = tplTaskStateLabel(task);
+                pill.setText(st);
+                int col = tplTaskColor(task);
+                pill.setTextColor(col);
+                pill.setBackground(round(PANEL, col, 999));
+                detail.setText(tplTaskDetail(task));
+                detail.setTextColor(TplRun.FAILED.equals(task.state) ? ERR : (TplRun.DONE.equals(task.state) ? OK : DIM));
+                if (isActiveState(task.state)) {
+                    pb.setVisibility(View.VISIBLE);
+                    pb.setProgress(Math.max(0, Math.min(100, task.pct)));
+                } else {
+                    pb.setVisibility(View.GONE);
+                }
+                if (isActiveState(task.state)) {
+                    act.setVisibility(View.VISIBLE);
+                    act.setText("取消");
+                    act.setTextColor(WARN);
+                } else if (TplRun.FAILED.equals(task.state) || TplRun.STOPPED.equals(task.state)) {
+                    act.setVisibility(View.VISIBLE);
+                    act.setText("重试");
+                    act.setTextColor(ACCENT);
+                } else {
+                    act.setVisibility(View.GONE);
+                }
+            };
+            if (sink != null) sink.add(upd);
+            upd.run();
+        }
+        if (all.size() > visible.size()) {
+            TextView more = new TextView(this);
+            more.setText("另有 " + (all.size() - visible.size()) + " 项已结束任务已折叠");
+            more.setTextColor(DIM);
+            more.setTextSize(10f);
+            more.setPadding(0, dp(4), 0, 0);
+            card.addView(more);
+        }
+        return card;
+    }
+
     private void installTemplate(final Templates.Tpl t) {
         if (!Env.ready(getFilesDir())) {
             toast("Debian 环境还没装好，先在「我的」页装一次");
@@ -17949,6 +18287,14 @@ public class MainActivity extends Activity {
 
     /** frp 表单确认后的真正安装入口；其它模板由 installTemplate 直接进这里。 */
     private void installTemplateGo(final Templates.Tpl t) {
+        installTemplateGo(t, false);
+    }
+
+    /**
+     * 3.5.132：模板安装改为「持久化任务列表 + 单 rootfs 槽串行队列」。
+     * 每次点装只入队；同一时刻只有队首一个 worker 跑 apt/dpkg/解包；其余排队等它收尾再启动。
+     */
+    private void installTemplateGo(final Templates.Tpl t, final boolean startInBackground) {
         if (!Env.ready(getFilesDir())) {
             toast("Debian 环境还没装好，先在「我的」页装一次");
             return;
@@ -17970,6 +18316,16 @@ public class MainActivity extends Activity {
                 return;
             }
         }
+        loadTplTasksIfNeeded();
+        TplRun already = activeTplTask(t.key);
+        if (already != null) {
+            toast("「" + t.name + "」已在安装队列中：" + tplTaskStateLabel(already));
+            return;
+        }
+        if (serviceRegisteredFor(t)) {
+            toast("「" + t.name + "」已经装好登记了，不用重复安装；要重装先到详情页停下/卸载");
+            return;
+        }
 
         final LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -17989,20 +18345,28 @@ public class MainActivity extends Activity {
         box.addView(bar);
 
         final boolean[] quit = {false};
-        /* 0.84.0：给「放后台」用的把手——关掉对话框之后，概览靠它显示「正在装 xx · 37%」，
-           装完靠它发一条通知。整段安装仍然在同一个线程里跑，语义没变。 */
-        final TplRun run = new TplRun(t, quit);
-        tplRun = run;
-        /* 0.85.0：一开始就落盘。放在这里而不是线程里，是因为「刚点下就被划掉」也得留个交代 */
-        saveTplRun(t.key, t.name, 0, "准备中…");
-        /* 0.86.0：装的过程把进程钉住（前台服务）。用户把 App 从最近任务划掉、或切去别处待很久，
-           系统才不会顺手把进程回收——那样安装线程一死就真断了。文字固定，靠 KeepAliveService 去重。 */
-        KeepAliveService.start(this, "正在装 " + t.name);
+        boolean willStart;
+        final TplRun run;
+        synchronized (TPL_QUEUE_LOCK) {
+            willStart = (tplRun == null);
+            run = new TplRun(++tplTaskIdSeq, t, quit, System.currentTimeMillis());
+            run.state = TplRun.QUEUED;
+            run.bg = startInBackground;
+            run.text = willStart ? "准备中…" : "排队中…";
+            tplTasks.add(run);
+        }
+        run.uiStatus = status;
+        run.uiBar = bar;
+        saveTplTasks();
+        if (!willStart) {
+            status.setText("排队中（前面还有 " + Math.max(1, queuedAhead(run) + (tplRun != null ? 1 : 0))
+                    + " 项），轮到会自动开始…");
+        }
         final AlertDialog dlg = new AlertDialog.Builder(this)
-                .setTitle("正在装 " + t.name)
+                .setTitle((willStart ? "正在装 " : "已加入安装队列 · ") + t.name)
                 .setView(box)
                 .setNeutralButton("放后台", null)
-                .setNegativeButton("停下", (d, w) -> { quit[0] = true; killTplApt(); })
+                .setNegativeButton("停下", (d, w) -> cancelTplTask(run))
                 .setCancelable(false)
                 .create();
         dlg.setOnShowListener(x -> {
@@ -18010,20 +18374,23 @@ public class MainActivity extends Activity {
             if (nb != null) nb.setOnClickListener(v -> {
                 run.bg = true;
                 safeDismiss(dlg);
-                /* 0.84.0：通知被用户关掉时别许愿——真机（vivo）默认把这条 App 的通知设成 NONE，
-                   许了「装完通知你」结果一条都收不到，比不许还气人 */
-                if (notificationsEnabled()) {
-                    toast("在后台接着装，装完会通知你；概览里也能看到进度");
+                if (TplRun.QUEUED.equals(run.state)) {
+                    toast("已加入后台安装队列：" + t.name + "（" + tplTaskStateLabel(run) + "）");
+                } else if (notificationsEnabled()) {
+                    toast("在后台接着装，装完会通知你；概览/服务商店里也能看到进度");
                 } else {
                     toast("在后台接着装；通知被关着，装完回概览看结果");
                 }
-                refreshHomeServices();
+                onTplQueueChanged();
+                armTplUiTick();
             });
         });
-        dlg.show();
+        run.uiDlg = dlg;
+        if (!startInBackground) dlg.show();
+        armTplUiTick();
 
         final String tplLog = "/tmp/agentos-tpl-" + t.key + ".log";
-        new Thread(() -> {
+        final Runnable worker = () -> {
             final StringBuilder fail = new StringBuilder();
             final boolean[] stopped = {false};
             /* 0.76.0：整个装的过程都别让守夜插手——连下载那十几分钟算在内，端口上就一个进程都不该有 */
@@ -18075,7 +18442,7 @@ public class MainActivity extends Activity {
                        各套一层 timeout（coreutils 自带），万一真死等也能在半小时后自己退出报错，
                        而不是把安装线程永久钉死在 12%。全程阶段输出落盘 /tmp/agentos-tpl-apt.log，
                        卡住时从 adb 就能看出卡在哪一行。 */
-                    final String aptLog = "/var/log/agentos-tpl-apt.log";
+                    final String aptLog = "/var/log/agentos-tpl-" + t.key + "-apt.log";
                     /* 3.4.55：ucf（conffile 注册工具）在 stdin 是常开管道时会当成可交互终端死等输入，
                        真机一号机复现：php8.2-opcache 的 postinst 在 ucf 处卡死 40 分钟零输出。
                        所以 stdin 一律关死（</dev/null），再配 UCF_FORCE_CONFFNEW=1 让 conffile
@@ -18100,7 +18467,7 @@ public class MainActivity extends Activity {
                                    apt 的进度行带 \r 刷新，按 \r\n 都切一下取最后一段。 */
                                 String last = "";
                                 try {
-                                    File lo = new File(getFilesDir(), "rootfs/var/log/agentos-tpl-apt.log");
+                                    File lo = new File(getFilesDir(), "rootfs" + aptLog);
                                     if (lo.isFile()) {
                                         String body = readTextFile(lo);
                                         if (!body.isEmpty()) {
@@ -18300,7 +18667,7 @@ public class MainActivity extends Activity {
                        App 就这么卡在 90% 一直不动（真机复现：install.lock 已落盘、80 张表都在，界面就是不返回）。
                        改成整段写进 guest 里的日志文件，只把「退出码 + 尾巴」带回来：管道只归外层这条
                        shell 所有，常驻进程拿着的是文件句柄，谁都不会再把读的人拖住。 */
-                    String afterLog = "/tmp/agentos-tpl-after.log";
+                    String afterLog = "/tmp/agentos-tpl-" + t.key + "-after.log";
                     String out = runAfterToLog(afterCmd, afterLog);
                     /* 收完端口仍可能撞上「Text file busy」（老进程正在退出、文件还没释放）：等一下就再来 */
                     for (int retry = 0; retry < 3 && !out.contains("__TPL_RC__=0")
@@ -18399,6 +18766,15 @@ public class MainActivity extends Activity {
                                 : (upF
                                 ? ("已安装并启动" + (extraDownF.isEmpty() ? "" : "（额外端口 " + extraDownF + " 未就绪）"))
                                 : ("已安装，但端口 " + t.port + " 没起来")));
+                        /* 3.5.132：后台任务即使 Activity 已被回收也要发完成通知；不能卡在下面的 destroyed 判断之后 */
+                        if (run.bg) {
+                            Notifier.done(getApplicationContext(), t.name + " 装好了",
+                                    deferStartF ? "代理默认不开启：详情页配好订阅后点「开启代理」"
+                                            : (upF ? (extraDownF.isEmpty()
+                                            ? "端口 " + t.port + " 已经通了，点开看详情"
+                                            : "端口 " + t.port + " 通了，但 " + extraDownF + " 没起来（多半被占了）")
+                                        : "服务没起来，详情页里有日志"), !deferStartF && !upF);
+                        }
                         if (isFinishing() || isDestroyed()) return;
                         safeDismiss(dlg);
                         refreshHomeServices();
@@ -18407,15 +18783,7 @@ public class MainActivity extends Activity {
                         ui.postDelayed(this::maybeHardenServiceAuth, 2500);
                         ui.postDelayed(this::maybeSyncCaddyHttpsProxy, 9000);
                         /* 0.84.0：放了后台就别抢屏幕——一条通知告诉结果，用户自己决定什么时候点回来 */
-                        if (run.bg) {
-                            Notifier.done(this, t.name + " 装好了",
-                                    deferStartF ? "代理默认不开启：详情页配好订阅后点「开启代理」"
-                                            : (upF ? (extraDownF.isEmpty()
-                                            ? "端口 " + t.port + " 已经通了，点开看详情"
-                                            : "端口 " + t.port + " 通了，但 " + extraDownF + " 没起来（多半被占了）")
-                                        : "服务没起来，详情页里有日志"), !deferStartF && !upF);
-                            return;
-                        }
+                        if (run.bg) return;
                         toast(deferStartF
                                 ? t.name + " 装好了：代理默认不开启，详情页配好订阅后点「开启代理」"
                                 : (upF
@@ -18429,6 +18797,18 @@ public class MainActivity extends Activity {
                            省得详情页第一眼写着「已停止」 */
                         ui.postDelayed(() -> probeSvcStatus(t.port), 8000);
                     });
+                    synchronized (TPL_QUEUE_LOCK) {
+                        run.state = TplRun.DONE;
+                        run.pct = 100;
+                        run.error = "";
+                        run.text = deferStartF
+                                ? "已完成（代理默认不开启，详情页配好订阅后手动开启）"
+                                : (upF
+                                ? (extraDownF.isEmpty() ? "已完成，服务已启动" : "已完成，但额外端口 " + extraDownF + " 未就绪")
+                                : "已完成，但端口 " + t.port + " 没起来");
+                        run.updatedAt = System.currentTimeMillis();
+                    }
+                    saveTplTasks();
                     return;
                 }
             } catch (Throwable e) {
@@ -18437,22 +18817,50 @@ public class MainActivity extends Activity {
             } finally {
                 /* 不管装成没装成、点没点停下，守夜都恢复；否则这条服务以后就不自动拉起来了 */
                 for (String p : tplPorts(t)) WATCH_PAUSED.remove(p);
-                /* 0.84.0：概览那行「正在装」到这里就该消失，别让它挂在页面上当僵尸 */
-                tplRun = null;
-                /* 0.85.0：装完了（成或败）盘上那条也清掉，别下次打开还写着「停在 90%」 */
-                clearTplRun();
+                /* 3.5.132：只收尾「自己的」任务槽；旧线程绝不能把新任务和持久化列表清掉（任务丢失根因）。
+                   成功路径已提前置 DONE；这里只把仍在 RUNNING 的标成 已停止/失败，并保留中文原因。 */
+                boolean becameTerminal = false;
+                synchronized (TPL_QUEUE_LOCK) {
+                    if (TplRun.RUNNING.equals(run.state)) {
+                        if (stopped[0] || quit[0]) {
+                            run.state = TplRun.STOPPED;
+                            run.error = "已停止：装到一半的文件保留在 " + t.dir + "，点「重试」可接着装。";
+                            run.text = "已停止";
+                        } else {
+                            String em = fail.toString().trim();
+                            if (em.isEmpty()) em = "安装未完成（没有拿到详细报错，点「重试」再试一次）";
+                            run.state = TplRun.FAILED;
+                            run.error = em;
+                            run.text = "安装失败";
+                        }
+                        run.updatedAt = System.currentTimeMillis();
+                        becameTerminal = true;
+                    }
+                    if (tplRun == run) tplRun = null;
+                }
+                if (becameTerminal) saveTplTasks();
                 /* 0.86.0：装完了把前台服务交还给「还有没有别的活在跑」——没活就该撤掉常驻通知 */
                 ui.post(() -> {
                     try {
                         updateKeepAlive();
                     } catch (Throwable ignored) {
                     }
+                    try {
+                        updateTplTaskRows();
+                        onTplQueueChanged();
+                    } catch (Throwable ignored) {
+                    }
+                    startNextTplTask();
                 });
             }
             final String msg = fail.toString();
             ui.post(() -> {
                 /* 3.5.2：远程部署失败/取消也立刻回报，别让主控端等到超时 */
                 peerDeployDone(t.key, false, stopped[0] ? "对方已取消安装" : msg);
+                /* 3.5.132：后台失败/停止同样保留在任务列表并发通知，不依赖原 Activity 还活着 */
+                if (run.bg && !stopped[0]) {
+                    Notifier.done(getApplicationContext(), t.name + " 没装上", msg, true);
+                }
                 /* 0.73.0：装到一半被「停下」或用户切走时，Activity 可能已经不在了，
                    再往上贴对话框会 BadTokenException 直接把 App 崩掉（真机复现：点停下，
                    FATAL EXCEPTION: main / WindowManager$BadTokenException）。 */
@@ -18464,101 +18872,314 @@ public class MainActivity extends Activity {
                     return;
                 }
                 /* 0.84.0：放到后台的失败只用通知交代，别在人干别的事时弹框 */
-                if (run.bg) {
-                    Notifier.done(this, t.name + " 没装上", msg, true);
-                    return;
-                }
+                if (run.bg) return;
                 new AlertDialog.Builder(this)
                         .setTitle("没装上")
                         .setMessage(msg + "\n\n目录 / 端口都还在，修好网络可以直接重试；"
                                 + "已经下到的那部分留着，再点一次会接着下。")
                         /* 0.84.0：以前只有「知道了」，用户得自己重走「+ 添加 → 从模板装一个 → 选模板 →
                            装并启动」四步。装失败九成是网，网回来最想做的就是一键再来一次。 */
-                        .setPositiveButton("再试一次", (d, w) -> installTemplate(t))
+                        .setPositiveButton("再试一次", (d, w) -> retryTplTask(run))
                         .setNegativeButton("先算了", null)
                         .show();
             });
-        }, "tpl-install").start();
+        };
+        run.worker = worker;
+        startNextTplTask();
     }
 
-    /** 0.84.0：一次「装模板」的运行态。对话框可以关掉，这段状态留在 Activity 上，概览照它画进度行。 */
+    /** 3.5.132：一次「装模板」任务。多任务进持久化列表，只有 tplRun 指向正在执行的那一个。 */
     static final class TplRun {
+        static final String QUEUED = "queued", RUNNING = "running", DONE = "done",
+                FAILED = "failed", STOPPED = "stopped";
+        final long id;
         final Templates.Tpl tpl;
-        /** 和 installTemplate 里那个 quit[0] 是同一个数组，概览的「停下」改的就是它 */
+        /** 和 installTemplate 里那个 quit[0] 是同一个数组，概览/任务列表的「停下」改的就是它 */
         final boolean[] quit;
         volatile int pct = 0;
-        volatile String text = "准备中…";
-        /** 用户点了「放后台」——之后进度靠概览 + 收尾靠通知 */
+        volatile String text = "排队中…";
+        volatile String state = QUEUED;
+        volatile String error = "";
         volatile boolean bg = false;
+        final long createdAt;
+        volatile long updatedAt;
+        /** 仅当前进程有效：恢复出来的旧任务没有 worker，点重试会重建 */
+        transient Runnable worker;
+        transient TextView uiStatus;
+        transient ProgressBar uiBar;
+        transient AlertDialog uiDlg;
 
-        TplRun(Templates.Tpl t, boolean[] q) {
+        TplRun(long id, Templates.Tpl t, boolean[] q, long at) {
+            this.id = id;
             tpl = t;
             quit = q;
+            createdAt = at;
+            updatedAt = at;
         }
     }
 
     /**
      * 0.86.0：这份运行态故意做成 static——装模板的线程只认它，不认某个 Activity。
      * 这样划掉后台把 Activity 收了，进程还在（前台服务钉着）、线程还在，重开只需要重新贴上这张卡。
+     * 3.5.132：tplRun 只表示「正在跑」的那个；排队/结束的任务都留在 tplTasks 里并持久化。
      */
     private static volatile TplRun tplRun;
     private long tplTickAt = 0;
     /** 0.85.0：进度落盘的限流时刻（每 2 秒最多写一次，别把 SharedPreferences 刷爆） */
     private long tplSaveAt = 0;
 
-    /**
-     * 0.85.0：装模板的运行态还要能穿过「App 被划掉」。
-     * 盘上这份带着写它的进程标记（启动时刻）；下次打开时标记对不上，就说明上次进程没了、安装跟着断了。
-     */
-    private static final String TPLRUN_PREF = "tplrun";
+    private static final Object TPL_QUEUE_LOCK = new Object();
+    private static long tplTaskIdSeq = System.currentTimeMillis();
+    private static final java.util.List<TplRun> tplTasks = new java.util.ArrayList<>();
+    private static boolean tplTasksLoaded = false;
+    private static final String TPLTASKS_PREF = "tpltasks_v1";
+    private static final int TPL_TASK_KEEP = 30;
+    private static final String TPL_LEGACY_PREF = "tplrun";
     private static final long PROC_STAMP = System.currentTimeMillis();
+    /** 当前界面上的任务行刷新器（只改行内文本/进度，不整页重绘） */
+    private final java.util.List<Runnable> storeTaskUpdaters = new java.util.ArrayList<>();
+    private final java.util.List<Runnable> homeTaskUpdaters = new java.util.ArrayList<>();
+    private String tplTaskUiSig = "";
+    private final Runnable tplUiTick = new Runnable() {
+        @Override
+        public void run() {
+            if (!hasActiveTplTask()) return;
+            updateTplTaskRows();
+            String sig = tplTaskSig();
+            if (!sig.equals(tplTaskUiSig)) {
+                tplTaskUiSig = sig;
+                onTplQueueChanged();
+            }
+            ui.postDelayed(this, 1200);
+        }
+    };
 
-    /**
-     * 落盘用 commit 而不是 apply：apply 是异步写，进程被系统（或用户从最近任务划掉）直接 SIGKILL 时
-     * 队列里那次写就丢了——0.85.0 真机上就撞见过：划掉后重开，盘上是空的，一句交代都没有。
-     * 这里只在安装线程/节流后调用，一次一两百字节，同步写不影响手感。
-     */
-    private void saveTplRun(String key, String name, int pct, String text) {
+    private void armTplUiTick() {
+        ui.removeCallbacks(tplUiTick);
+        if (hasActiveTplTask()) ui.postDelayed(tplUiTick, 1200);
+    }
+
+    private static boolean isActiveState(String s) {
+        return TplRun.QUEUED.equals(s) || TplRun.RUNNING.equals(s);
+    }
+
+    private boolean hasActiveTplTask() {
+        loadTplTasksIfNeeded();
+        synchronized (TPL_QUEUE_LOCK) {
+            for (TplRun r : tplTasks) if (isActiveState(r.state)) return true;
+        }
+        return false;
+    }
+
+    private boolean tplQueueBusy() {
+        loadTplTasksIfNeeded();
+        synchronized (TPL_QUEUE_LOCK) {
+            for (TplRun r : tplTasks) if (isActiveState(r.state)) return true;
+        }
+        return false;
+    }
+
+    private TplRun activeTplTask(String key) {
+        if (key == null) return null;
+        loadTplTasksIfNeeded();
+        synchronized (TPL_QUEUE_LOCK) {
+            for (TplRun r : tplTasks) {
+                if (rayKey(r).equals(key) && isActiveState(r.state)) return r;
+            }
+        }
+        return null;
+    }
+
+    private static String rayKey(TplRun r) {
+        return r == null || r.tpl == null || r.tpl.key == null ? "" : r.tpl.key;
+    }
+
+    private TplRun firstActiveTplTask() {
+        loadTplTasksIfNeeded();
+        synchronized (TPL_QUEUE_LOCK) {
+            for (TplRun r : tplTasks) if (isActiveState(r.state)) return r;
+        }
+        return null;
+    }
+
+    private int queuedAhead(TplRun task) {
+        loadTplTasksIfNeeded();
+        int n = 0;
+        synchronized (TPL_QUEUE_LOCK) {
+            for (TplRun r : tplTasks) {
+                if (r == task) break;
+                if (TplRun.QUEUED.equals(r.state)) n++;
+            }
+        }
+        return n;
+    }
+
+    private java.util.List<TplRun> tplTasksSnapshot() {
+        loadTplTasksIfNeeded();
+        synchronized (TPL_QUEUE_LOCK) {
+            java.util.List<TplRun> out = new java.util.ArrayList<>(tplTasks);
+            /* 活跃的排最前，其余按创建时间倒序 */
+            out.sort((a, b) -> {
+                int aa = isActiveState(a.state) ? 0 : 1;
+                int bb = isActiveState(b.state) ? 0 : 1;
+                if (aa != bb) return aa - bb;
+                return Long.compare(b.createdAt, a.createdAt);
+            });
+            return out;
+        }
+    }
+
+    private String tplTaskSig() {
+        StringBuilder sb = new StringBuilder();
+        synchronized (TPL_QUEUE_LOCK) {
+            for (TplRun r : tplTasks) {
+                sb.append(r.id).append(':').append(rayKey(r)).append(':').append(r.state).append(',');
+            }
+        }
+        return sb.toString();
+    }
+
+    /** 3.5.132：从盘上恢复任务列表；旧进程的 running/queued 如实标成失败并保留中文原因与重试入口 */
+    private void loadTplTasksIfNeeded() {
+        synchronized (TPL_QUEUE_LOCK) {
+            if (tplTasksLoaded) return;
+            tplTasksLoaded = true;
+            try {
+                android.content.SharedPreferences sp = getSharedPreferences(TPLTASKS_PREF, MODE_PRIVATE);
+                String raw = sp.getString("tasks", "");
+                if (raw != null && !raw.isEmpty()) {
+                    org.json.JSONArray arr = new org.json.JSONArray(raw);
+                    for (int i = 0; i < arr.length(); i++) {
+                        org.json.JSONObject o = arr.optJSONObject(i);
+                        if (o == null) continue;
+                        String key = o.optString("key", "");
+                        Templates.Tpl t = Templates.byKey(key);
+                        if (t == null) continue;
+                        long id = o.optLong("id", System.currentTimeMillis() + i);
+                        boolean[] q = {false};
+                        TplRun r = new TplRun(id, t, q, o.optLong("createdAt", System.currentTimeMillis()));
+                        r.pct = o.optInt("pct", 0);
+                        r.text = o.optString("text", "排队中…");
+                        r.error = o.optString("error", "");
+                        r.state = o.optString("state", TplRun.FAILED);
+                        r.bg = true;
+                        r.updatedAt = o.optLong("updatedAt", r.createdAt);
+                        if (TplRun.RUNNING.equals(r.state) || TplRun.QUEUED.equals(r.state)) {
+                            r.state = TplRun.FAILED;
+                            r.error = "上次 App 被关闭/进程中断，任务没跑完；已下载的文件保留，点「重试」可接着装。";
+                            r.text = "已中断（点重试继续）";
+                            r.updatedAt = System.currentTimeMillis();
+                        }
+                        tplTasks.add(r);
+                    }
+                }
+                /* 兼容 3.5.131 的单槽 tplrun 记录：迁移成一条失败任务，别丢交代 */
+                if (tplTasks.isEmpty()) {
+                    String[] prev = interruptedTpl();
+                    if (prev != null) {
+                        Templates.Tpl t = Templates.byKey(prev[0]);
+                        if (t != null) {
+                            TplRun r = new TplRun(System.currentTimeMillis(), t, new boolean[]{false},
+                                    System.currentTimeMillis());
+                            r.pct = parseIntSafe(prev[2]);
+                            r.text = prev[3] == null || prev[3].isEmpty() ? "准备中…" : prev[3];
+                            r.state = TplRun.FAILED;
+                            r.error = (prev[4] == null ? "上次安装中断" : prev[4]) + "，点「重试」可继续。";
+                            r.bg = true;
+                            tplTasks.add(r);
+                            clearLegacyTplRun();
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static int parseIntSafe(String s) {
         try {
-            getSharedPreferences(TPLRUN_PREF, MODE_PRIVATE).edit()
-                    .putString("key", key)
-                    .putString("name", name)
-                    .putInt("pct", pct)
-                    .putString("text", text == null ? "" : text)
-                    .putLong("proc", PROC_STAMP)
-                    .putLong("at", System.currentTimeMillis())
-                    .commit();
-        } catch (Throwable ignored) {
-            // 落不下盘不影响装，最多是下次打开没交代
+            return Integer.parseInt(s == null ? "0" : s.trim());
+        } catch (Throwable e) {
+            return 0;
+        }
+    }
+
+    private void trimTplTasksLocked() {
+        if (tplTasks.size() <= TPL_TASK_KEEP) return;
+        java.util.Iterator<TplRun> it = tplTasks.iterator();
+        while (it.hasNext() && tplTasks.size() > TPL_TASK_KEEP) {
+            TplRun r = it.next();
+            if (!isActiveState(r.state)) it.remove();
+        }
+    }
+
+    /** 持久化全部任务列表（同步 commit：被划掉/杀进程时也不丢） */
+    private void saveTplTasks() {
+        synchronized (TPL_QUEUE_LOCK) {
+            trimTplTasksLocked();
+            try {
+                org.json.JSONArray arr = new org.json.JSONArray();
+                for (TplRun r : tplTasks) {
+                    org.json.JSONObject o = new org.json.JSONObject();
+                    o.put("id", r.id);
+                    o.put("key", rayKey(r));
+                    o.put("state", r.state);
+                    o.put("pct", r.pct);
+                    o.put("text", r.text == null ? "" : r.text);
+                    o.put("error", r.error == null ? "" : r.error);
+                    o.put("bg", r.bg);
+                    o.put("createdAt", r.createdAt);
+                    o.put("updatedAt", r.updatedAt);
+                    arr.put(o);
+                }
+                getSharedPreferences(TPLTASKS_PREF, MODE_PRIVATE).edit()
+                        .putString("tasks", arr.toString())
+                        .putLong("proc", PROC_STAMP)
+                        .commit();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /** 兼容旧方法名：单槽落盘已废弃，现在统一写任务列表 */
+    private void saveTplRun(String key, String name, int pct, String text) {
+        TplRun r = activeTplTask(key);
+        if (r != null) {
+            r.pct = pct;
+            r.text = text == null ? "" : text;
+            r.updatedAt = System.currentTimeMillis();
+            saveTplTasks();
         }
     }
 
     private void noteTplRun(TplRun r) {
+        if (r == null) return;
         long now = System.currentTimeMillis();
-        if (now - tplSaveAt < 2000) return;
+        r.updatedAt = now;
+        if (now - tplSaveAt < 1500) return;
         tplSaveAt = now;
-        saveTplRun(r.tpl.key, r.tpl.name, r.pct, r.text);
+        saveTplTasks();
     }
 
-    private void clearTplRun() {
+    private void clearLegacyTplRun() {
         try {
-            getSharedPreferences(TPLRUN_PREF, MODE_PRIVATE).edit().clear().apply();
+            getSharedPreferences(TPL_LEGACY_PREF, MODE_PRIVATE).edit().clear().apply();
         } catch (Throwable ignored) {
         }
     }
 
     /**
-     * 盘上那条「没装完」的记录：{key, name, pct, 步骤, 原因}。没有就返回 null。
-     * 同一个进程里还活着的那次不算——那种情况概览画的是活的进度卡。
+     * 旧版单槽记录：{key, name, pct, 步骤, 原因}。新版本首次启动时迁移成失败任务；
+     * 不再让 finally 清记录，避免旧线程把新任务一起清掉。
      */
     private String[] interruptedTpl() {
         try {
-            android.content.SharedPreferences p = getSharedPreferences(TPLRUN_PREF, MODE_PRIVATE);
+            android.content.SharedPreferences p = getSharedPreferences(TPL_LEGACY_PREF, MODE_PRIVATE);
             String key = p.getString("key", "");
             if (key == null || key.isEmpty()) return null;
             Templates.Tpl tpl = null;
             for (Templates.Tpl t : Templates.all()) if (t.key.equals(key)) { tpl = t; break; }
-            if (tpl == null) { clearTplRun(); return null; }
+            if (tpl == null) return null;
             String why = p.getLong("proc", 0) == PROC_STAMP
                     ? "这次没装完就断了"
                     : "App 被关掉了（划掉后台或被系统回收）";
@@ -18571,26 +19192,48 @@ public class MainActivity extends Activity {
 
     private void step(Templates.Tpl t, TextView status, ProgressBar bar, String text, int pct) {
         TplRun r = tplRun;
-        if (r != null && r.tpl == t) {
+        if (r != null && r.tpl == t && TplRun.RUNNING.equals(r.state)) {
             r.text = text;
             if (pct > r.pct) r.pct = pct;
             noteTplRun(r);
             tickTpl();
         }
         ui.post(() -> {
-            status.setText(text);
-            if (pct > bar.getProgress()) bar.setProgress(pct);
+            if (status != null) status.setText(text);
+            if (bar != null && pct > bar.getProgress()) bar.setProgress(pct);
         });
     }
 
-    /** 0.84.0：装到后台时，让概览那行进度最多 1.5 秒刷一次——刷太勤整页一直在重排，滚都滚不动 */
+    /** 3.5.132：进度只刷新任务行自己（不整页重绘商店，避免 1.3s 闪烁）；原生不依赖 Activity 存活 */
     private void tickTpl() {
         TplRun r = tplRun;
         if (r == null || !r.bg) return;
         long now = System.currentTimeMillis();
-        if (now - tplTickAt < 1500) return;
+        if (now - tplTickAt < 800) return;
         tplTickAt = now;
-        ui.post(this::refreshHomeServices);
+        ui.post(this::updateTplTaskRows);
+    }
+
+    private void updateTplTaskRows() {
+        for (Runnable u : new java.util.ArrayList<>(storeTaskUpdaters)) {
+            try { u.run(); } catch (Throwable ignored) { }
+        }
+        for (Runnable u : new java.util.ArrayList<>(homeTaskUpdaters)) {
+            try { u.run(); } catch (Throwable ignored) { }
+        }
+    }
+
+    /** 任务状态变化（不是进度变化）时调用：更新任务行，并按指纹决定是否重画商店/概览 */
+    private void onTplQueueChanged() {
+        if (isFinishing() || isDestroyed()) return;
+        updateTplTaskRows();
+        updateKeepAlive();
+        if (tab == TAB_STORE && pageStore != null && pageStore.getVisibility() == View.VISIBLE) {
+            String sig = storeSig();
+            if (!sig.equals(storeLastSig)) renderStore();
+        } else if (tab == 6 && pageHome != null && pageHome.getVisibility() == View.VISIBLE) {
+            refreshHomeServices();
+        }
     }
 
     private static void safeDismiss(AlertDialog d) {
@@ -22382,7 +23025,7 @@ public class MainActivity extends Activity {
 
     /** 启动/回前台自动跑一遍：已经加固过的跳过，没加固的按服务逐个迁移；frp 不在这里动 */
     private void maybeHardenServiceAuth() {
-        if (tplRun != null || isFinishing() || isDestroyed()) return;
+        if (tplQueueBusy() || isFinishing() || isDestroyed()) return;
         /* 3.5.108：低电保护中暂停自动安全加固（真机实测它会 ensureSvcRunning 把 Gatus 等重新拉起） */
         if (lowBattBusy || PowerGuard.active(this)) {
             noteLowBattBlocked("自动安全加固");
@@ -22407,7 +23050,7 @@ public class MainActivity extends Activity {
         if (authBusy) return -1;
         authBusy = true;
         try {
-            if (tplRun != null) return -1;
+            if (tplQueueBusy()) return -1;
             List<String[]> svcs = myServices();
             int pending = 0;
             boolean anyAction = false;
@@ -23767,8 +24410,11 @@ public class MainActivity extends Activity {
         return new SimpleDateFormat("MM-dd HH:mm:ss", Locale.ROOT).format(new Date(t));
     }
 
+    private MaccmsSiteGuard.Status maccmsGuardLatest;
+
     private void bindMaccmsGuardReport(LinearLayout itemsBox, TextView statusTv, TextView metaTv,
                                        TextView logTv, MaccmsSiteGuard.Status st) {
+        maccmsGuardLatest = st;
         statusTv.setText("状态：" + st.state + " · " + st.summary);
         statusTv.setTextColor(st.failCount > 0 ? ERR : (st.skipCount > 0 ? WARN : OK));
         itemsBox.removeAllViews();
@@ -23792,9 +24438,41 @@ public class MainActivity extends Activity {
             logTv.setText("最近日志：暂无（执行重新体检或一键修复后记录）");
             logTv.setTextColor(DIM);
         } else {
-            logTv.setText("最近日志：" + st.lastLog);
+            int lines = st.lastLog.split("\n").length;
+            logTv.setText("最近日志（持久化 " + Math.max(lines, 1) + "+ 条，显示最近 " + lines + " 条）：\n" + st.lastLog);
             logTv.setTextColor(DIM);
         }
+    }
+
+    private void showMaccmsGuardFullLog() {
+        MaccmsSiteGuard.Status st = maccmsGuardLatest;
+        if (st == null) {
+            toast("先等体检完成");
+            return;
+        }
+        final String body = MaccmsSiteGuard.exportReport(this, st);
+        new AlertDialog.Builder(this)
+                .setTitle("网站守卫完整记录")
+                .setMessage(body)
+                .setPositiveButton("关闭", null)
+                .setNeutralButton("复制", (d, w) -> copyText("网站守卫日志", body))
+                .setNegativeButton("导出", (d, w) -> exportMaccmsGuardLog(body))
+                .show();
+    }
+
+    private void exportMaccmsGuardLog(String body) {
+        if (body == null || body.trim().isEmpty()) {
+            toast("暂无网站守卫日志可导出");
+            return;
+        }
+        final String data = body;
+        new Thread(() -> {
+            final String name = "agentos-site-guard-"
+                    + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date()) + ".txt";
+            final String saved = DiagBundle.saveDownloads(MainActivity.this, name, "text/plain",
+                    data.getBytes(StandardCharsets.UTF_8));
+            ui.post(() -> toast(saved != null ? ("已导出到 " + saved) : "导出失败：没有可用的下载目录"));
+        }, "site-guard-export").start();
     }
 
     private View maccmsSiteGuardCard() {
@@ -23839,6 +24517,41 @@ public class MainActivity extends Activity {
         logTv.setPadding(0, dp(4), 0, 0);
         box.addView(logTv);
 
+        LinearLayout logRow = new LinearLayout(this);
+        logRow.setOrientation(LinearLayout.HORIZONTAL);
+        logRow.setPadding(0, dp(4), 0, 0);
+        final TextView fullLogBtn = new TextView(this);
+        fullLogBtn.setText("查看完整日志 ›");
+        fullLogBtn.setTextColor(ACCENT);
+        fullLogBtn.setTextSize(12f);
+        final TextView copyLogBtn = new TextView(this);
+        copyLogBtn.setText("复制日志");
+        copyLogBtn.setTextColor(ACCENT);
+        copyLogBtn.setTextSize(12f);
+        final TextView exportLogBtn = new TextView(this);
+        exportLogBtn.setText("导出日志");
+        exportLogBtn.setTextColor(ACCENT);
+        exportLogBtn.setTextSize(12f);
+        logRow.addView(fullLogBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f));
+        logRow.addView(copyLogBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        logRow.addView(exportLogBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        box.addView(logRow);
+        fullLogBtn.setOnClickListener(v -> showMaccmsGuardFullLog());
+        copyLogBtn.setOnClickListener(v -> {
+            if (maccmsGuardLatest == null) {
+                toast("先等体检完成");
+                return;
+            }
+            copyText("网站守卫日志", MaccmsSiteGuard.exportReport(this, maccmsGuardLatest));
+        });
+        exportLogBtn.setOnClickListener(v -> {
+            if (maccmsGuardLatest == null) {
+                toast("先等体检完成");
+                return;
+            }
+            exportMaccmsGuardLog(MaccmsSiteGuard.exportReport(this, maccmsGuardLatest));
+        });
+
         LinearLayout btnRow = new LinearLayout(this);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
         btnRow.setPadding(0, dp(6), 0, 0);
@@ -23864,6 +24577,8 @@ public class MainActivity extends Activity {
             busy[0] = true;
             checkBtn.setEnabled(false);
             healBtn.setEnabled(false);
+            checkBtn.setAlpha(0.45f);
+            healBtn.setAlpha(0.45f);
             checkBtn.setText("正在体检…");
             final int my = ++seq[0];
             new Thread(() -> {
@@ -23875,6 +24590,8 @@ public class MainActivity extends Activity {
                     busy[0] = false;
                     checkBtn.setEnabled(true);
                     healBtn.setEnabled(true);
+                    checkBtn.setAlpha(1f);
+                    healBtn.setAlpha(1f);
                     checkBtn.setText("重新体检 ›");
                     healBtn.setText("一键修复网站 ›");
                 });
@@ -23886,6 +24603,10 @@ public class MainActivity extends Activity {
             busy[0] = true;
             checkBtn.setEnabled(false);
             healBtn.setEnabled(false);
+            checkBtn.setAlpha(0.45f);
+            healBtn.setAlpha(0.45f);
+            statusTv.setText("正在修复网站并等待服务生效…");
+            statusTv.setTextColor(WARN);
             healBtn.setText("正在修复网站…");
             final int my = ++seq[0];
             new Thread(() -> {
@@ -23899,6 +24620,8 @@ public class MainActivity extends Activity {
                     busy[0] = false;
                     checkBtn.setEnabled(true);
                     healBtn.setEnabled(true);
+                    checkBtn.setAlpha(1f);
+                    healBtn.setAlpha(1f);
                     checkBtn.setText("重新体检 ›");
                     healBtn.setText("一键修复网站 ›");
                     toast(r.message);
@@ -24195,7 +24918,7 @@ public class MainActivity extends Activity {
      * 服务列表没变、上次已成功则跳过。
      */
     private void maybeSyncCaddyHttpsProxy() {
-        if (caddyProxySyncing || tplRun != null || isFinishing() || isDestroyed()) return;
+        if (caddyProxySyncing || tplQueueBusy() || isFinishing() || isDestroyed()) return;
         if (lowBattBusy || PowerGuard.active(this)) {
             noteLowBattBlocked("HTTPS 反代自动同步");
             return;

@@ -1,5 +1,5 @@
 #!/bin/sh
-# AGENTOS-SITE-GUARD-SH 2026122802
+# AGENTOS-SITE-GUARD-SH 2026122902
 # 由 App 的 MaccmsSiteGuard 写入 rootfs 后执行：恢复 mac_group/分类授权 + reload nginx 路由。
 OUT=/tmp/agentos-site-guard.log
 : > "$OUT"
