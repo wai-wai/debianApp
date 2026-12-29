@@ -3,7 +3,7 @@
 - 日期：2026-12-29
 - 版本：`versionCode 422 / versionName 3.5.131`
 - 平台：Android 8+ / arm64（主线）
-- 真机状态：**本轮真机测试留晚上，未触碰在线 X500**；软件闭环基于 AVD 3.5.131（Android 15 x86_64）模拟 rootfs 完成体检/修复/重检/重启持久化验证（`guard_check_131.py` 40/40）；未改接收端。
+- 真机状态：**2026-12-29 夜五台在线（2020ba9a / 平板 HEY2-W09 / d803a8e7 / 192.168.0.141:5555 V2055A / emulator-5554）已完成安装校验与真机回归**，详细逐机结果见 `tools/night-regression-3.5.131.md` 第 6 节；未触碰 X500。软件闭环基于 AVD 3.5.131（Android 15 x86_64）模拟 rootfs 完成体检/修复/重检/重启持久化验证（`guard_check_131.py` 40/40）；未改接收端。
 
 ## 本版重点
 - **网站守卫体检模型（10 项）**：`MaccmsSiteGuard.Status` 扩展 `Check`（`ok/skip/name/detail`）与 `checks/okCount/failCount/skipCount/lastCheckTime/lastChanges/lastLog`，新增 `inspect`（文件级）与 `inspectDeep`（运行态）；体检项：站点档案（`/opt/maccms10`、`install.lock`、`database.php`）、守卫脚本（JS/CSS/SQL/SH 标记）、CSS/JS 版本戳（include/foot_nav）、bottom-nav 导航（是否残留会员 tab）、会员入口清理（share/recharge/gate/bell/head）、会员路由 302（nginx `agentos-no-member` + `return 302`）、模板缓存（`runtime/temp`+`runtime/cache` 计数）、`mac_group` 用户组、分类授权、PHP-FPM 与 nginx 运行态；状态汇总「未安装 / 待修复 / 部分待验 / 已通过」。
@@ -51,5 +51,12 @@
 - 附件 13 个（`apk-manifest.json` + `apk.part0`~`apk.part11`，附件 id `4432088/4432090/4432091/4432092/4432094/4432095/4432096/4432098/4432102/4432105/4432108/4432111/4432112`）；匿名逐卷下载与整包重组校验 `total 192111548 full_sha_ok True all_ok True`（日志 `artifacts/3.5.131-test/release-verify.log`）。
 - 旧版清理：已清理 `v3.5.130` 的 13 个旧 APK 分卷附件（日志 `artifacts/_del_35130_attachments.log`，编辑页附件数 13 → 0，Release 说明/tag/本地备份保留）；受 Gitee 1GB 附件配额限制，先清理旧附件再上传并校验通过。
 
-## 真机待补（晚上统一执行）
-- 见 `tools/night-regression-3.5.131.md`：真实 maccms 站点运行态体检/一键修复/重新体检/重启持久化、`mac_group`/分类授权/302 实测、站点首页与后台可访问性；同时累积 3.5.130（性能/ANR）、3.5.129、3.5.128、接收端 1.0.5 夜间清单。
+## 真机回归回填（2026-12-29 夜，五台在线）
+
+- **安装/版本/哈希**：四台物理机 `2020ba9a`（vivo V1921A Android10）、`A3FEUN4104H03842`（荣耀 HEY2-W09 Android14 平板）、`d803a8e7`（vivo X21A Android9）、`192.168.0.141:5555`（V2055A Android14 无线 ADB）均 UI 模拟安装 3.5.131 vc422 并安装接收端 1.0.5 vc6；主 APK SHA-256 `39f902a8…69a59e0c`、接收端 `5e51ff61…27cfe` 全匹配（`artifacts/3.5.131-real/<serial>/install-verify.txt`，V2055A 目录 `V2055A`）。`emulator-5554` AVD 3.5.131(422)+1.0.5(6) 热启 2217ms、无 ANR。`KBUSQGGE998HH6R4` 离线未安装/未测，未触碰 X500。
+- **2020ba9a maccms/守卫（27 项：22 PASS / 5 PARTIAL / 0 FAIL）**：8091 详情「网站守卫体检报告」可达；初始「待修复·通过10项·待修复1项（模板缓存 22 残留）」，一键修复后 **11 项全绿**；重新体检时间刷新、重启后 startup-retry 回显；8091/9000/3306 LISTEN，`/`、`/index.php`、`/admin.php` 200，`/admin8.php` 302 后台，会员路由 `/index.php/user/index`、`/user/login/index.html` 302→首页；`mac_group` 3 组/游客1、`mac_type` 24 类 64/1120 授权；无新 ANR/FATAL。3.5.127 五个 `/page127` 测试页真机 SiteView 逐页验证：fallback-ep1/parser-wrap 投 PC-Mock-DMR 播放成功、parser-only/no-media 中文提示、SPA 点击后重新捕获；3.5.129 历史 `source=maccms`/「影视站」/字段可见、SiteView 最近投屏弹窗刷新/清空可用。5 项 PARTIAL：按钮 disabled 禁用态未观测、重启 manual 环形日志挤出未跨重启、日志本体未导出、播放页残留 1 行 VIP 文案/2 分享锚点（观察）、带 token/sid 页面脱敏仅源码核对。
+- **平板（60 项：50 PASS / 10 SKIP / 0 FAIL）**：冷启动 4178/4222/4220ms、PSS 147.1/147.8/132.3MB、热态 Janky 1.89%（p99 29ms）、无慢渲染；7 页面各 3 轮 3/3、无 ANR/崩溃；LanPortal 8086 首页/文件/日志/预览 200、无鉴权 401；接收端 1.0.5 SSDP 已绑定/诊断导出 PASS；1.2s 商店开屏 SKIP（uiautomator dump 2.5s 限制）、横屏侧栏/服务详情/接收端 FIT 实机/同机基线 SKIP。
+- **X21A（接收端 1.0.5 44/56、LanPortal API 23/24、3.5.128 24/24、3.5.129 UI 8/8、3.5.120 UI 10/10）**：接收端图片/全景/GIF 动画/首帧保护/坏图/音视频/Stop/方言/GENA/诊断导出/FIT 切换功能全 PASS（12 项日志断言因 vivo logcat 无 app 日志不可读，非功能失败）；设备手动添加/别名/改端口/排序/lastUsed/控制/删除通过（唯一 FAIL 为当时 V2055A 未入 SSDP 列表）；跨目录轮播/音频队列 24/24；历史再投/删除/清空 8/8；视频列表顺序/列表循环/单曲/控制面板 10/10。
+- **V2055A（5/5 PASS）**：冷启动 3014/3126/3037ms（均值 3059ms）、PSS 95.4/99.6/96.4MB、无 ANR/慢渲染；多机发现 4 台（HEY2/iqoo z1/V1921A/X21A）；全页面两轮正常；LanPortal 8086/8446 401/200、上传 3 文件入 `/root/share/v131-test`；商店 77 模板/6 类/已装3在跑3；商店点开 3584/3526ms 未达 1.2s（与平板同量级轮询测量限制，记录观察项）；接收端 1.0.5 已装但 49152 从 PC 不可达/未被 SSDP 列举，未做投到 V2055A 的跨机验证。
+- **跨设备互投（真机，`artifacts/3.5.131-real/cross/`）**：X21A→平板（图片+视频 ep1 6s，平板截图显示发送端 192.168.0.19）；平板→X21A（pic1.jpg，OSD 192.168.0.142）；V2055A→X21A（8000×8000 大图）；2020ba9a→X21A（8000×8000 大图，OSD 192.168.0.144）。四台物理机均参与真实跨机投屏；图片会话中再起视频返回「已有投屏会话进行中，请先停止当前投屏」，stop 后正常。
+- **未完成/限制**：Android 8/API<28 接收端 GIF 降级无真机（仅导出日志自检，SKIP）；平板横屏/1.2s 商店埋点；2020ba9a 上述 5 PARTIAL 与 3.5.127 非标准/DASH 播完自动跳 ep2 端到端未观察；V2055A 接收端互投未验；KBUS 离线未测；3.5.111~118 其余旧累积项未全部重跑。**无 FAIL、无需修复的代码缺陷，未改源码、未发布 3.5.132。** 完整逐机明细见 `tools/night-regression-3.5.131.md` 第 6 节。
