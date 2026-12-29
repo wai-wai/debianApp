@@ -59,9 +59,9 @@
 | apk.part11 | 7,528,581 | `12ab41d9e08135074e43be190dfa679651364ca4bbefa19b13bccfdd0a86be51` |
 
 ## 发版
-- Gitee Release `v3.5.127`（id 待回填）：待上传后回填。
-- 旧版清理：待清理 `v3.5.126` 的 13 个旧 APK 分卷附件（保留说明/tag/本地备份）。
-- 匿名校验：待回填。
+- Gitee Release `v3.5.127`（id `1535665`）：https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.127
+- 附件 13 个（`apk-manifest.json` + `apk.part0`~`apk.part11`，附件 id `4422881/4422892/4422893/4422898/4422900/4422901/4422904/4422908/4422913/4422912/4422915/4422916/4422917`）；匿名逐卷下载与整包重组校验 `total 192077957 full_sha_ok True all_ok True`（日志 `artifacts/3.5.127-real/release-verify.log`）。
+- 旧版清理：已清理 `v3.5.126` 的 13 个旧 APK 分卷附件（编辑页附件数 13 → 0），Release 说明/tag/本地备份保留；受 Gitee 1GB 附件配额限制，先清理旧附件再上传并校验通过。
 
 ## 真机待补（晚上统一执行）
 - 见 `tools/night-regression-3.5.127.md`：四机/平板安装 3.5.127（vc418）；maccms 真实播放页（dplayer/解析源/非标准播放器/DASH）自动下一集兜底、无法捕获提示、常见解析源兼容、既有投屏控制/轮播/连播不回归。
