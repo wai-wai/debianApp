@@ -25101,6 +25101,21 @@ public class MainActivity extends Activity {
                                                            int volumeSet, int volumeDelta, int muteTarget) {
                 return LanCastBridge.control(MainActivity.this, action, hasPos, posMs, volumeSet, volumeDelta, muteTarget);
             }
+
+            @Override
+            public String castHistoryJson(int limit) {
+                return CastHistoryStore.json(MainActivity.this, limit, lanPortalShareDir());
+            }
+
+            @Override
+            public boolean castHistoryDelete(String id) {
+                return CastHistoryStore.delete(MainActivity.this, id);
+            }
+
+            @Override
+            public boolean castHistoryClear() {
+                return CastHistoryStore.clear(MainActivity.this);
+            }
         };
         int actual = LanPortal.start(this, host, prefer);
         if (actual > 0) lanPortalPrefs().edit().putInt("port", actual).apply();

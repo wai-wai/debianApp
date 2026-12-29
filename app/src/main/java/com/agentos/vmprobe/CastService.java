@@ -70,6 +70,10 @@ public class CastService extends Service {
     /** 3.5.118：LanPortal 共享文件直连 URL 模式（TV 直拉 token 端点，不套 CastMediaProxy） */
     private static final String EXTRA_DIRECT = "direct";
     private static final String EXTRA_MIME = "mime";
+    /** 3.5.129：投屏历史来源/共享相对路径/会话 ID（由 LanCastBridge 或 SiteView 传入） */
+    private static final String EXTRA_HIST_SOURCE = "hist_source";
+    private static final String EXTRA_HIST_PATH = "hist_path";
+    private static final String EXTRA_HIST_ID = "hist_id";
 
     private static final Object LISTENER_LOCK = new Object();
     private static final List<Listener> listeners = new CopyOnWriteArrayList<>();
@@ -245,6 +249,17 @@ public class CastService extends Service {
     private String lastTitle = "";
     private String lastSessionId = "";
     private String lastEndReason = "";
+    // 3.5.129：当前会话的投屏历史元数据（只在内存中，结束时统一异步落盘一次）
+    private String histSource = "";
+    private String histPath = "";
+    private String histId = "";
+    private String histTitle = "";
+    private String histPageUrl = "";
+    private String histDeviceName = "";
+    private String histDeviceIp = "";
+    private String histUdn = "";
+    private long histStartAt;
+    private boolean historyRecorded;
 
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
@@ -257,18 +272,37 @@ public class CastService extends Service {
 
     static boolean startCast(Context ctx, DlnaSender.MediaInfo info, DlnaSender.Device dev,
                              String ua, String page, String pageTitle) {
-        return startCastInternal(ctx, info, dev, ua, page, pageTitle, false, "");
+        return startCast(ctx, info, dev, ua, page, pageTitle,
+                CastHistoryStore.sourceFromPage(page), "", CastHistoryStore.newId("mm"));
+    }
+
+    /** 3.5.129：带投屏历史元数据的站点投屏启动。 */
+    static boolean startCast(Context ctx, DlnaSender.MediaInfo info, DlnaSender.Device dev,
+                             String ua, String page, String pageTitle,
+                             String histSource, String histPath, String histId) {
+        return startCastInternal(ctx, info, dev, ua, page, pageTitle, false, "",
+                histSource, histPath, histId);
     }
 
     /** 3.5.118：LanPortal 共享文件直连 URL 模式启动（不套 CastMediaProxy，TV 直拉 token 端点）。 */
     static boolean startCastDirect(Context ctx, DlnaSender.MediaInfo info, DlnaSender.Device dev,
                                    String mime, String page, String pageTitle) {
-        return startCastInternal(ctx, info, dev, "", page, pageTitle, true, mime);
+        return startCastDirect(ctx, info, dev, mime, page, pageTitle,
+                "lanportal", "", CastHistoryStore.newId("lp"));
+    }
+
+    /** 3.5.129：带投屏历史元数据的共享文件直连启动。 */
+    static boolean startCastDirect(Context ctx, DlnaSender.MediaInfo info, DlnaSender.Device dev,
+                                   String mime, String page, String pageTitle,
+                                   String histSource, String histPath, String histId) {
+        return startCastInternal(ctx, info, dev, "", page, pageTitle, true, mime,
+                histSource, histPath, histId);
     }
 
     private static boolean startCastInternal(Context ctx, DlnaSender.MediaInfo info, DlnaSender.Device dev,
                                              String ua, String page, String pageTitle,
-                                             boolean direct, String mime) {
+                                             boolean direct, String mime,
+                                             String histSource, String histPath, String histId) {
         if (ctx == null || info == null || dev == null || info.url == null || info.url.isEmpty()) {
             return false;
         }
@@ -281,6 +315,9 @@ public class CastService extends Service {
         i.putExtra(EXTRA_URL, info.url);
         i.putExtra(EXTRA_DIRECT, direct);
         i.putExtra(EXTRA_MIME, mime == null ? "" : mime);
+        i.putExtra(EXTRA_HIST_SOURCE, histSource == null ? "" : histSource);
+        i.putExtra(EXTRA_HIST_PATH, histPath == null ? "" : histPath);
+        i.putExtra(EXTRA_HIST_ID, histId == null ? "" : histId);
         i.putExtra(EXTRA_KIND, info.kind == null ? "" : info.kind);
         String t = info.title;
         if (t == null || t.trim().isEmpty()) t = pageTitle == null ? "" : pageTitle;
@@ -488,11 +525,6 @@ public class CastService extends Service {
         // Promote to foreground before any validation/diagnostics so Android O+
         // never sees a startForegroundService() that skipped startForeground().
         promoteForeground(buildNotification());
-        if (PowerGuard.castBlockedByPower(this)) {
-            Log.i(TAG, "start blocked: low battery protection");
-            failStart("低电保护中，已禁止新建投屏，请先充电或等电量恢复后再试");
-            return;
-        }
         DlnaSender.Device dev = deviceFromIntent(intent);
         String url = safe(intent.getStringExtra(EXTRA_URL));
         String kind = safe(intent.getStringExtra(EXTRA_KIND));
@@ -501,6 +533,31 @@ public class CastService extends Service {
         String ua = safe(intent.getStringExtra(EXTRA_UA));
         boolean wantDirect = intent.getBooleanExtra(EXTRA_DIRECT, false);
         String wantMime = safe(intent.getStringExtra(EXTRA_MIME));
+        String hSource = safe(intent.getStringExtra(EXTRA_HIST_SOURCE));
+        String hPath = safe(intent.getStringExtra(EXTRA_HIST_PATH));
+        String hId = safe(intent.getStringExtra(EXTRA_HIST_ID));
+        if (hSource.isEmpty()) hSource = wantDirect ? "lanportal" : CastHistoryStore.sourceFromPage(pg);
+        if (hId.isEmpty()) hId = CastHistoryStore.newId("lanportal".equals(hSource) ? "lp" : "mm");
+        histSource = hSource;
+        histPath = hPath;
+        histId = hId;
+        histTitle = t;
+        histPageUrl = pg;
+        histDeviceName = dev == null ? "" : dev.displayName();
+        histDeviceIp = dev == null ? "" : safe(dev.ip);
+        histUdn = dev == null ? "" : safe(dev.udn);
+        histStartAt = System.currentTimeMillis();
+        historyRecorded = false;
+        if (PowerGuard.castBlockedByPower(this)) {
+            Log.i(TAG, "start blocked: low battery protection");
+            historyRecorded = true; // 低电禁止新建：直接记录 low_battery，避免 failStart 重复写入
+            CastHistoryStore.recordAsync(this, CastHistoryStore.makeEntry(histId, histSource, histTitle,
+                    histPath, pg, histDeviceName, histDeviceIp, histUdn, histStartAt,
+                    System.currentTimeMillis(), "low_battery",
+                    "低电保护中，已禁止新建投屏，请先充电或等电量恢复后再试", 0, 0));
+            failStart("低电保护中，已禁止新建投屏，请先充电或等电量恢复后再试");
+            return;
+        }
         if (wantDirect && (wantMime.isEmpty() || !wantDirect)) {
             // keep empty mime rejected below; direct mode requires a known content type
         }
@@ -517,8 +574,9 @@ public class CastService extends Service {
             return;
         }
         if (active) {
-            // A fresh start while an old session is still alive: tear the old
-            // one down locally without triggering the UI end notice.
+            // A fresh start while an old session is still alive: record the old
+            // session once as stopped, then tear it down without a UI end notice.
+            recordHistoryOnce("stopped", "被新的投屏会话替换");
             final DlnaSender.Device oldDev = device;
             cancelPolling();
             stopEvents();
@@ -532,6 +590,7 @@ public class CastService extends Service {
                 try { exec.execute(() -> { try { DlnaSender.stop(oldDev); } catch (Throwable ignored) {} }); }
                 catch (Throwable ignored) {}
             }
+            historyRecorded = false;
         }
         // Set enough state to render the correct notification before any network I/O.
         device = dev;
@@ -735,6 +794,9 @@ public class CastService extends Service {
 
     private void failStart(String reason) {
         String r = safe(reason);
+        boolean lowPower = false;
+        try { lowPower = PowerGuard.castBlockedByPower(this); } catch (Throwable ignored) {}
+        recordHistoryOnce(lowPower ? "low_battery" : "failed", r);
         lastError = r;
         lastEndReason = "投屏失败：" + r;
         lastDeviceName = device != null ? device.displayName() : lastDeviceName;
@@ -785,6 +847,8 @@ public class CastService extends Service {
         final String devName = dev != null ? dev.displayName() : lastDeviceName;
         final String devIp = dev != null ? dev.ip : lastDeviceIp;
         final String r = safe(reason);
+        // 3.5.129：结束/失败/低电/中断统一写入投屏历史（每个会话只写一次，后台落盘）
+        recordHistoryOnce(CastHistoryStore.resultFromKind(kind), r);
 
         lastDeviceName = devName;
         lastDeviceIp = devIp;
@@ -846,6 +910,30 @@ public class CastService extends Service {
                 t.start();
             } catch (Throwable ignored) {
             }
+        }
+    }
+
+    /** 3.5.129：每个会话最多写一条历史；内存组装后交给后台单线程 commit，不阻塞主线程。 */
+    private void recordHistoryOnce(String result, String reason) {
+        if (historyRecorded) return;
+        historyRecorded = true;
+        try {
+            long now = System.currentTimeMillis();
+            long st = histStartAt > 0 ? histStartAt : now;
+            DlnaSender.Device d = device;
+            String dn = d != null ? d.displayName() : histDeviceName;
+            String dip = d != null && d.ip != null && !d.ip.isEmpty() ? d.ip : histDeviceIp;
+            String dudn = d != null && d.udn != null && !d.udn.isEmpty() ? d.udn : histUdn;
+            String t = histTitle.isEmpty() ? title : histTitle;
+            String src = histSource == null || histSource.isEmpty()
+                    ? CastHistoryStore.sourceFromPage(histPageUrl) : histSource;
+            String pg = histPageUrl == null || histPageUrl.isEmpty() ? pageUrl : histPageUrl;
+            String pth = "lanportal".equals(src) ? histPath : "";
+            CastHistoryStore.Entry e = CastHistoryStore.makeEntry(histId, src, t, pth, pg,
+                    dn, dip, dudn, st, now, result, safe(reason), posMs, durMs);
+            CastHistoryStore.recordAsync(this, e);
+        } catch (Throwable e) {
+            Log.w(TAG, "record cast history failed: " + e.getClass().getSimpleName());
         }
     }
 

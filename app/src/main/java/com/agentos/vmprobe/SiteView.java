@@ -2072,11 +2072,17 @@ public class SiteView extends Activity {
         probeBtn.setAllCaps(false);
         probeBtn.setTextSize(12);
         probeBtn.setOnClickListener(v -> refreshDiscovery(true));
+        Button historyBtn = new Button(this);
+        historyBtn.setText("最近投屏");
+        historyBtn.setAllCaps(false);
+        historyBtn.setTextSize(12);
+        historyBtn.setOnClickListener(v -> showCastHistoryDialog());
         row1.addView(addManualBtn, blp);
         row1.addView(renameBtn, blp);
         row1.addView(editManualBtn, blp);
         row2.addView(delManualBtn, blp);
         row2.addView(probeBtn, blp);
+        row2.addView(historyBtn, blp);
         manualActions.addView(row1);
         manualActions.addView(row2);
         box.addView(manualActions);
@@ -2573,29 +2579,43 @@ public class SiteView extends Activity {
 
 private void startCasting(DlnaSender.Device d) {
         if (d == null || casting || CastService.isCasting()) return;
-        // 3.5.117：低电保护期间禁止新建投屏；充电/电量恢复后不自动恢复，允许用户手动重新投
-        if (PowerGuard.castBlockedByPower(this)) {
-            Log.i("SiteView", "cast blocked: low battery protection");
-            toast("低电保护中，已禁止新建投屏");
-            showCastDialog("低电保护中", "当前电量低于保护阈值且未充电，已禁止新建投屏。\n请先充电或等电量恢复后再手动投屏。");
-            return;
-        }
         DlnaSender.MediaInfo info = pendingMedia;
         pendingMedia = null;
         if (info == null || info.url == null || info.url.isEmpty()) return;
+        String page = web != null ? web.getUrl() : "";
+        String histPageTitle;
+        try {
+            histPageTitle = title != null ? String.valueOf(title.getText()) : "AgentOS 投屏";
+        } catch (Throwable ignored) {
+            histPageTitle = "AgentOS 投屏";
+        }
+        String histTitle = info.title != null && !info.title.trim().isEmpty() ? info.title : histPageTitle;
+        String histSource = CastHistoryStore.sourceFromPage(page);
+        String histId = CastHistoryStore.newId("mm");
+        long histStartAt = System.currentTimeMillis();
+        // 3.5.117：低电保护期间禁止新建投屏；充电/电量恢复后不自动恢复，允许用户手动重新投
+        if (PowerGuard.castBlockedByPower(this)) {
+            Log.i("SiteView", "cast blocked: low battery protection");
+            String lowMsg = "低电保护中，已禁止新建投屏";
+            CastHistoryStore.recordAsync(this, CastHistoryStore.makeEntry(histId, histSource, histTitle, "",
+                    page, d.displayName(), d.ip == null ? "" : d.ip, d.udn == null ? "" : d.udn,
+                    histStartAt, System.currentTimeMillis(), "low_battery", lowMsg, 0,
+                    Math.max(0, info.durationMs)));
+            toast(lowMsg);
+            showCastDialog("低电保护中", "当前电量低于保护阈值且未充电，已禁止新建投屏。\n请先充电或等电量恢复后再手动投屏。");
+            return;
+        }
         String lanIp = DlnaSender.pickLanIp();
         if (lanIp == null || lanIp.isEmpty()) {
+            CastHistoryStore.recordAsync(this, CastHistoryStore.makeEntry(histId, histSource, histTitle, "",
+                    page, d.displayName(), d.ip == null ? "" : d.ip, d.udn == null ? "" : d.udn,
+                    histStartAt, System.currentTimeMillis(), "failed",
+                    "未找到手机局域网地址，请先连接 Wi-Fi。", 0, Math.max(0, info.durationMs)));
             showCastDialog("投屏失败", "未找到手机局域网地址，请先连接 Wi-Fi。\n本地播放不受影响。");
             return;
         }
         String ua = web != null ? web.getSettings().getUserAgentString() : "";
-        String page = web != null ? web.getUrl() : "";
-        String pageTitle;
-        try {
-            pageTitle = title != null ? String.valueOf(title.getText()) : "AgentOS 投屏";
-        } catch (Throwable ignored) {
-            pageTitle = "AgentOS 投屏";
-        }
+        String pageTitle = histPageTitle;
         // 先把 UI 镜像切到「连接中」，真实代理/远端状态由 CastService 回调刷新。
         casting = true;
         castDeviceName = d.displayName();
@@ -2625,11 +2645,18 @@ private void startCasting(DlnaSender.Device d) {
         pauseLocalMedia();
         ensureCastNotificationPermission();
         final long resumePos = castPosMs;
-        boolean started = CastService.startCast(this, info, d, ua, castPageUrl, pageTitle);
+        boolean started = CastService.startCast(this, info, d, ua, castPageUrl, pageTitle,
+                histSource, "", histId);
         if (!started) {
+            boolean lowNow = PowerGuard.castBlockedByPower(this);
+            String failMsg = lowNow ? "低电保护中，已禁止新建投屏" : "无法启动投屏前台服务。";
+            CastHistoryStore.recordAsync(this, CastHistoryStore.makeEntry(histId, histSource, castTitle, "",
+                    castPageUrl, d.displayName(), d.ip == null ? "" : d.ip, d.udn == null ? "" : d.udn,
+                    histStartAt, System.currentTimeMillis(), lowNow ? "low_battery" : "failed",
+                    failMsg, castPosMs, castDurMs));
             clearCastLocalUi();
             resumeLocalAt(resumePos);
-            if (PowerGuard.castBlockedByPower(this)) {
+            if (lowNow) {
                 toast("低电保护中，已禁止新建投屏");
                 showCastDialog("低电保护中", "当前电量低于保护阈值且未充电，已禁止新建投屏。\n本地播放不受影响，请先充电或等电量恢复后再手动投屏。");
             } else {
@@ -2779,6 +2806,51 @@ private void startCasting(DlnaSender.Device d) {
                 })
                 .setNegativeButton("关闭", null)
                 .show();
+    }
+
+    /** 3.5.129：主 App「最近投屏」入口——读取与 LanPortal 同源的持久化历史，支持查看/刷新/清空。 */
+    private void showCastHistoryDialog() {
+        toast("正在读取投屏历史…");
+        CastHistoryStore.listAsync(this, 15, list -> {
+            if (isFinishing() || isDestroyed()) return;
+            StringBuilder sb = new StringBuilder();
+            if (list == null || list.isEmpty()) {
+                sb.append("暂无投屏记录。\n完成一次投屏后，最近 30 条记录会保存在这里（影视站与共享文件投屏同源）。");
+            } else {
+                int n = Math.min(list.size(), 15);
+                java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault());
+                for (int i = 0; i < n; i++) {
+                    CastHistoryStore.Entry e = list.get(i);
+                    String titleText = e.title == null || e.title.trim().isEmpty()
+                            ? (e.path == null || e.path.trim().isEmpty() ? "未命名内容" : e.path) : e.title;
+                    sb.append(i + 1).append(". ").append(titleText).append("\n");
+                    sb.append("   ").append(CastHistoryStore.sourceLabel(e.source)).append(" · ")
+                            .append(e.deviceName == null || e.deviceName.isEmpty() ? "未知设备" : e.deviceName)
+                            .append(" · ").append(CastHistoryStore.resultLabel(e.result)).append("\n");
+                    String timeText = e.startAt > 0 ? fmt.format(new java.util.Date(e.startAt)) : "时间未知";
+                    sb.append("   ").append(timeText).append(" · 时长 ")
+                            .append(fmtTime(Math.max(0, e.durationMs))).append("\n");
+                    if (e.reason != null && !e.reason.trim().isEmpty()
+                            && !"stopped".equals(e.result) && !"completed".equals(e.result)) {
+                        sb.append("   原因：").append(e.reason.trim()).append("\n");
+                    }
+                    if (e.pageUrl != null && !e.pageUrl.isEmpty()) {
+                        sb.append("   页面：").append(e.pageUrl).append("\n");
+                    }
+                }
+                if (list.size() > n) sb.append("…仅显示最近 ").append(n).append(" 条\n");
+            }
+            AlertDialog.Builder b = new AlertDialog.Builder(this)
+                    .setTitle("最近投屏（最多保留 30 条）")
+                    .setMessage(sb.toString())
+                    .setNegativeButton("关闭", null)
+                    .setPositiveButton("刷新", (d, w) -> showCastHistoryDialog());
+            if (list != null && !list.isEmpty()) {
+                b.setNeutralButton("清空历史", (d, w) -> CastHistoryStore.clearAsync(this, ok ->
+                        toast(ok ? "已清空投屏历史" : "清空投屏历史失败")));
+            }
+            b.show();
+        });
     }
 
     private void stopCastForNavigation() {

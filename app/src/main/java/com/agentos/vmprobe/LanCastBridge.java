@@ -498,6 +498,8 @@ public final class LanCastBridge {
         r.imageHint = "image".equals(r.kind);
         r.path = rel == null ? "" : rel;
         r.playlistIndex = playlistIndex < 0 ? -1 : playlistIndex;
+        final String histId = CastHistoryStore.newId("lp");
+        final long histStartAt = System.currentTimeMillis();
         if (ctx == null || file == null || !file.isFile() || mime == null || mime.isEmpty()
                 || kind == null || kind.isEmpty() || udn == null || udn.isEmpty()) {
             r.httpStatus = 400;
@@ -507,12 +509,14 @@ public final class LanCastBridge {
         if (PowerGuard.castBlockedByPower(ctx)) {
             r.httpStatus = 409;
             r.error = "低电保护中，已禁止新建投屏，请先充电或等电量恢复后再试";
+            recordLanFail(ctx, histId, r, "", "", udn, histStartAt, "low_battery", r.error);
             return r;
         }
         CastService.Snapshot cur = CastService.currentSnapshot();
         if (cur != null && cur.active) {
             r.httpStatus = 409;
             r.error = "已有投屏会话进行中，请先停止当前投屏";
+            recordLanFail(ctx, histId, r, "", "", udn, histStartAt, "failed", r.error);
             return r;
         }
         String ip = lanIp == null ? "" : lanIp.trim();
@@ -520,6 +524,7 @@ public final class LanCastBridge {
         if (ip == null || ip.isEmpty() || portalPort <= 0) {
             r.httpStatus = 503;
             r.error = "未找到手机局域网地址或内网服务台未启动";
+            recordLanFail(ctx, histId, r, "", "", udn, histStartAt, "failed", r.error);
             return r;
         }
         DlnaSender.Device dev;
@@ -545,6 +550,7 @@ public final class LanCastBridge {
         if (dev == null) {
             r.httpStatus = 404;
             r.error = "投屏设备不在当前搜索列表中，请重新搜索后再试";
+            recordLanFail(ctx, histId, r, "", "", udn, histStartAt, "failed", r.error);
             return r;
         }
         String token = randomHex(16);
@@ -563,16 +569,21 @@ public final class LanCastBridge {
         info.pageUrl = PAGE_URL;
         info.currentMs = r.startMs;
         info.durationMs = 0;
-        boolean started = CastService.startCastDirect(ctx, info, dev, r.mime, PAGE_URL, r.filename);
+        boolean started = CastService.startCastDirect(ctx, info, dev, r.mime, PAGE_URL, r.filename,
+                "lanportal", r.path, histId);
         if (!started) {
+            String err = PowerGuard.castBlockedByPower(ctx)
+                    ? "低电保护中，已禁止新建投屏，请先充电或等电量恢复后再试"
+                    : "启动投屏失败，请稍后重试";
             synchronized (LOCK) {
                 active = null;
                 lastEnd = new LastEnd("failed", System.currentTimeMillis(), r.filename, r.path);
             }
             r.httpStatus = 409;
-            r.error = PowerGuard.castBlockedByPower(ctx)
-                    ? "低电保护中，已禁止新建投屏，请先充电或等电量恢复后再试"
-                    : "启动投屏失败，请稍后重试";
+            r.error = err;
+            recordLanFail(ctx, histId, r, CastManualStore.viewName(ctx, dev),
+                    dev.ip == null ? "" : dev.ip, udn, histStartAt,
+                    PowerGuard.castBlockedByPower(ctx) ? "low_battery" : "failed", err);
             return r;
         }
         r.ok = true;
@@ -591,6 +602,20 @@ public final class LanCastBridge {
         Log.i(TAG, "lan cast start rel=" + rel + " file=" + r.filename + " kind=" + r.kind
                 + " mime=" + r.mime + " udn=" + udn + " startMs=" + r.startMs);
         return r;
+    }
+
+    /** 3.5.129：LanPortal 投屏未进入 CastService 就失败（低电/设备离线/已有会话等）时记录一条历史。 */
+    private static void recordLanFail(Context ctx, String id, StartResult r, String deviceName,
+                                      String deviceIp, String udn, long startAt,
+                                      String result, String reason) {
+        try {
+            if (ctx == null || r == null) return;
+            long now = System.currentTimeMillis();
+            CastHistoryStore.Entry e = CastHistoryStore.makeEntry(id, "lanportal", r.filename, r.path,
+                    "", deviceName, deviceIp, udn, startAt, now, result, reason, 0, 0);
+            CastHistoryStore.recordAsync(ctx, e);
+        } catch (Throwable ignored) {
+        }
     }
 
     private static boolean deviceMatchesKey(DlnaSender.Device d, String key) {
