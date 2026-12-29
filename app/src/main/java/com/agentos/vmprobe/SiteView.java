@@ -1691,12 +1691,20 @@ public class SiteView extends Activity {
 
     private boolean hasLastDevicePref() {
         android.content.SharedPreferences sp = castPrefs();
-        return !sp.getString("lastUdn", "").isEmpty()
+        return !CastManualStore.lastKey(this).isEmpty()
+                || !sp.getString("lastUdn", "").isEmpty()
                 || !sp.getString("lastIp", "").isEmpty()
                 || !sp.getString("lastName", "").isEmpty();
     }
 
     private String lastDeviceLabel() {
+        DlnaSender.Device ld = CastManualStore.lastDevice(this);
+        if (ld != null) {
+            String label = CastManualStore.viewLabel(this, ld);
+            String addr = CastManualStore.deviceAddressText(ld);
+            if (!addr.isEmpty()) return label + "（" + addr + "）";
+            if (!label.isEmpty()) return label;
+        }
         android.content.SharedPreferences sp = castPrefs();
         String name = sp.getString("lastName", "");
         String ip = sp.getString("lastIp", "");
@@ -1713,19 +1721,28 @@ public class SiteView extends Activity {
                     .putString("lastName", d.displayName())
                     .putLong("lastAt", System.currentTimeMillis())
                     .apply();
+            CastManualStore.rememberLastDevice(this, d);
         } catch (Throwable ignored) {
         }
     }
 
     private DlnaSender.Device matchLastDevice(List<DlnaSender.Device> devices) {
         if (devices == null || devices.isEmpty()) return null;
+        // 3.5.126：优先使用 CastManualStore 中记录的 lastUsed 标记
+        for (DlnaSender.Device d : devices) {
+            if (d != null && d.lastUsed) return d;
+        }
         android.content.SharedPreferences sp = castPrefs();
-        String udn = sp.getString("lastUdn", "");
+        String key = CastManualStore.lastKey(this);
+        if (key.isEmpty()) key = sp.getString("lastUdn", "");
         String ip = sp.getString("lastIp", "");
         String name = sp.getString("lastName", "");
-        if (!udn.isEmpty()) {
+        if (!key.isEmpty()) {
             for (DlnaSender.Device d : devices) {
-                if (d != null && udn.equalsIgnoreCase(d.udn)) return d;
+                if (d == null) continue;
+                if (key.equalsIgnoreCase(d.udn)
+                        || (d.location != null && key.equals(d.location))
+                        || (d.avControlUrl != null && key.equals(d.avControlUrl))) return d;
             }
         }
         if (!ip.isEmpty()) {
@@ -1756,8 +1773,13 @@ public class SiteView extends Activity {
             }
             pb.setVisibility(View.VISIBLE);
             if (lastSeenDevice != null) {
-                pb.setEnabled(true);
-                pb.setText(deviceDialogSwitchMode ? "切到上次设备" : "投上次设备");
+                boolean online = lastSeenDevice.online;
+                pb.setEnabled(online);
+                if (online) {
+                    pb.setText(deviceDialogSwitchMode ? "切到上次设备" : "投上次设备");
+                } else {
+                    pb.setText("上次设备离线");
+                }
             } else {
                 pb.setEnabled(false);
                 pb.setText(deviceDialogSearching ? "投上次设备" : "上次设备离线");
@@ -1793,6 +1815,10 @@ public class SiteView extends Activity {
         list.setOnItemClickListener((AdapterView<?> parent, View view, int position, long id) -> {
             if (position < deviceList.size()) {
                 DlnaSender.Device d = deviceList.get(position);
+                if (d != null && !d.online) {
+                    toast("该设备当前离线，请检查设备电源/网络后点「检测连通性」重试");
+                    return;
+                }
                 boolean switchMode = deviceDialogSwitchMode;
                 try {
                     if (deviceDialog != null) deviceDialog.dismiss();
@@ -1800,7 +1826,7 @@ public class SiteView extends Activity {
                 }
                 if (switchMode) switchCastingTo(d);
                 else startCasting(d);
-            } else {
+            } else if (!deviceDialogSearching) {
                 refreshDiscovery();
             }
         });
@@ -1808,22 +1834,48 @@ public class SiteView extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(300));
         box.addView(list, llp);
 
-        // 3.5.125：手动添加 / 删除按 IP 直连的设备
+        // 3.5.126：手动添加 / 设备别名 / 编辑手动设备 / 删除 / 连通性检测
         LinearLayout manualActions = new LinearLayout(this);
-        manualActions.setOrientation(LinearLayout.HORIZONTAL);
-        manualActions.setPadding(0, dp(8), 0, dp(4));
+        manualActions.setOrientation(LinearLayout.VERTICAL);
+        manualActions.setPadding(0, dp(6), 0, dp(2));
+        LinearLayout row1 = new LinearLayout(this);
+        row1.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout row2 = new LinearLayout(this);
+        row2.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         Button addManualBtn = new Button(this);
-        addManualBtn.setText("＋ 手动添加设备");
+        addManualBtn.setText("＋ 手动添加");
         addManualBtn.setAllCaps(false);
+        addManualBtn.setTextSize(12);
         addManualBtn.setOnClickListener(v -> showAddManualDialog());
+        Button renameBtn = new Button(this);
+        renameBtn.setText("设置别名");
+        renameBtn.setAllCaps(false);
+        renameBtn.setTextSize(12);
+        renameBtn.setOnClickListener(v -> showRenameDeviceDialog());
+        Button editManualBtn = new Button(this);
+        editManualBtn.setText("编辑手动设备");
+        editManualBtn.setAllCaps(false);
+        editManualBtn.setTextSize(12);
+        editManualBtn.setOnClickListener(v -> showEditManualDialog());
         Button delManualBtn = new Button(this);
         delManualBtn.setText("删除手动设备");
         delManualBtn.setAllCaps(false);
+        delManualBtn.setTextSize(12);
         delManualBtn.setOnClickListener(v -> showDeleteManualDialog());
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        manualActions.addView(addManualBtn, blp);
-        manualActions.addView(delManualBtn, blp);
+        Button probeBtn = new Button(this);
+        probeBtn.setText("检测连通性");
+        probeBtn.setAllCaps(false);
+        probeBtn.setTextSize(12);
+        probeBtn.setOnClickListener(v -> refreshDiscovery(true));
+        row1.addView(addManualBtn, blp);
+        row1.addView(renameBtn, blp);
+        row1.addView(editManualBtn, blp);
+        row2.addView(delManualBtn, blp);
+        row2.addView(probeBtn, blp);
+        manualActions.addView(row1);
+        manualActions.addView(row2);
         box.addView(manualActions);
 
         deviceDialog = new AlertDialog.Builder(this)
@@ -1842,6 +1894,10 @@ public class SiteView extends Activity {
                     pb.setOnClickListener(v -> {
                         DlnaSender.Device d = lastSeenDevice;
                         if (d == null) return;
+                        if (!d.online) {
+                            toast("上次设备当前离线，请检查设备或点「检测连通性」重试");
+                            return;
+                        }
                         boolean switchMode = deviceDialogSwitchMode;
                         try {
                             deviceDialog.dismiss();
@@ -1904,6 +1960,11 @@ public class SiteView extends Activity {
             return;
         }
         svc.switchDevice(newDev);
+        try {
+            saveLastDevice(newDev);
+            CastManualStore.markUsed(this, newDev);
+        } catch (Throwable ignored) {
+        }
     }
 
     private static boolean sameDeviceNameIp(String name, String ip, DlnaSender.Device d) {
@@ -1992,36 +2053,232 @@ public class SiteView extends Activity {
         String[] labels = new String[manuals.size()];
         for (int i = 0; i < manuals.size(); i++) {
             DlnaSender.Device d = manuals.get(i);
-            String ip = d.ip == null || d.ip.isEmpty() ? "" : "（" + d.ip + "）";
-            labels[i] = d.displayName() + ip;
+            String addr = CastManualStore.deviceAddressText(d);
+            labels[i] = CastManualStore.viewLabel(this, d) + (addr.isEmpty() ? "" : "（" + addr + "）");
         }
         new AlertDialog.Builder(this)
                 .setTitle("删除手动设备")
                 .setItems(labels, (dlg, which) -> {
                     if (which < 0 || which >= manuals.size()) return;
                     DlnaSender.Device d = manuals.get(which);
-                    boolean removed = LanCastBridge.removeManualDevice(SiteView.this, d.udn);
-                    toast(removed ? "已删除手动设备：" + d.displayName() : "删除失败，设备可能已不存在");
+                    boolean removed = LanCastBridge.removeManualDevice(SiteView.this, CastManualStore.keyOf(d));
+                    toast(removed ? "已删除手动设备：" + CastManualStore.viewLabel(SiteView.this, d) : "删除失败，设备可能已不存在");
                     if (deviceDialog != null && deviceDialog.isShowing()) refreshDiscovery();
                 })
                 .setNegativeButton("取消", null)
                 .show();
     }
 
+    // 3.5.126：设备别名（自动/手动设备均支持，留空保存=恢复原名）
+    private void showRenameDeviceDialog() {
+        if (isFinishing()) return;
+        if (deviceList.isEmpty()) {
+            toast("请先等待设备搜索完成，或点「检测连通性」");
+            return;
+        }
+        final List<DlnaSender.Device> candidates = new ArrayList<>(deviceList);
+        String[] labels = new String[candidates.size()];
+        for (int i = 0; i < candidates.size(); i++) {
+            DlnaSender.Device d = candidates.get(i);
+            String alias = d.alias != null && !d.alias.isEmpty()
+                    ? d.alias : CastManualStore.aliasOfDevice(this, d);
+            String orig = d.displayName();
+            String base = alias.isEmpty() || alias.equals(orig) ? orig : alias + "（原名：" + orig + "）";
+            String ip = d.ip == null || d.ip.isEmpty() ? "" : " · " + d.ip;
+            labels[i] = base + ip + (d.manual ? " · 手动" : "");
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("设置设备别名")
+                .setItems(labels, (dlg, which) -> {
+                    if (which < 0 || which >= candidates.size()) return;
+                    showAliasInputDialog(candidates.get(which));
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void showAliasInputDialog(final DlnaSender.Device d) {
+        if (d == null || isFinishing()) return;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(16);
+        box.setPadding(pad, dp(8), pad, 0);
+        TextView hint = new TextView(this);
+        hint.setTextColor(Color.parseColor("#B8C2CC"));
+        hint.setTextSize(12);
+        final String orig = d.displayName();
+        final String oldAlias = d.alias != null && !d.alias.isEmpty()
+                ? d.alias : CastManualStore.aliasOfDevice(this, d);
+        hint.setText("设备原名：" + orig + "\n输入别名（如 客厅电视），留空保存表示清除别名、恢复原名；最多 32 个字符。");
+        box.addView(hint);
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint("输入别名");
+        input.setText(oldAlias);
+        input.setSelection(input.getText() == null ? 0 : input.getText().length());
+        box.addView(input, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView errTv = new TextView(this);
+        errTv.setTextColor(Color.parseColor("#FF6B6B"));
+        errTv.setTextSize(12);
+        errTv.setPadding(0, dp(4), 0, 0);
+        box.addView(errTv);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("设置别名")
+                .setView(box)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("保存", null)
+                .create();
+        dialog.setOnShowListener(dlg -> {
+            Button ok = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            if (ok == null) return;
+            ok.setOnClickListener(v -> {
+                final String alias = input.getText() == null ? "" : input.getText().toString().trim();
+                errTv.setText("");
+                ok.setEnabled(false);
+                ok.setText("保存中…");
+                final String key = CastManualStore.keyOf(d);
+                new Thread(() -> {
+                    LanCastBridge.RenameResult r = LanCastBridge.renameDevice(SiteView.this, key, alias);
+                    runOnUiThread(() -> {
+                        if (isFinishing()) return;
+                        if (r != null && r.ok) {
+                            toast(r.message == null || r.message.isEmpty()
+                                    ? (alias.isEmpty() ? "已清除别名" : "已保存别名") : r.message);
+                            try {
+                                dialog.dismiss();
+                            } catch (Throwable ignored) {
+                            }
+                            if (deviceDialog != null && deviceDialog.isShowing()) refreshDiscovery();
+                        } else {
+                            ok.setEnabled(true);
+                            ok.setText("保存");
+                            errTv.setText(r == null || r.error == null || r.error.isEmpty()
+                                    ? "设置别名失败" : r.error);
+                            input.requestFocus();
+                        }
+                    });
+                }, "cast-alias").start();
+            });
+        });
+        dialog.show();
+    }
+
+    // 3.5.126：编辑手动设备 IP/端口（探测失败保留旧记录并显示中文错误）
+    private void showEditManualDialog() {
+        if (isFinishing()) return;
+        final List<DlnaSender.Device> manuals = CastManualStore.list(this);
+        if (manuals.isEmpty()) {
+            toast("没有手动添加的设备，可先点「＋ 手动添加」按 IP 直连");
+            return;
+        }
+        String[] labels = new String[manuals.size()];
+        for (int i = 0; i < manuals.size(); i++) {
+            DlnaSender.Device d = manuals.get(i);
+            labels[i] = CastManualStore.viewLabel(this, d)
+                    + "（" + CastManualStore.deviceAddressText(d) + "）";
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("编辑手动设备地址")
+                .setItems(labels, (dlg, which) -> {
+                    if (which < 0 || which >= manuals.size()) return;
+                    showEditManualInputDialog(manuals.get(which));
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void showEditManualInputDialog(final DlnaSender.Device d) {
+        if (d == null || isFinishing()) return;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(16);
+        box.setPadding(pad, dp(8), pad, 0);
+        TextView hint = new TextView(this);
+        hint.setTextColor(Color.parseColor("#B8C2CC"));
+        hint.setTextSize(12);
+        hint.setText("修改手动设备 IP 或 IP:端口；只有探测成功才会替换，失败会保留原地址。\n当前设备：" + CastManualStore.viewLabel(this, d));
+        box.addView(hint);
+        final EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint("例如 192.168.1.20:49155");
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        String currentAddr = CastManualStore.deviceAddressText(d);
+        input.setText(currentAddr);
+        input.setSelection(input.getText() == null ? 0 : input.getText().length());
+        box.addView(input, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView errTv = new TextView(this);
+        errTv.setTextColor(Color.parseColor("#FF6B6B"));
+        errTv.setTextSize(12);
+        errTv.setPadding(0, dp(4), 0, 0);
+        box.addView(errTv);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("编辑手动设备")
+                .setView(box)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("保存", null)
+                .create();
+        dialog.setOnShowListener(dlg -> {
+            Button ok = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            if (ok == null) return;
+            ok.setOnClickListener(v -> {
+                String addr = input.getText() == null ? "" : input.getText().toString().trim();
+                if (addr.isEmpty()) {
+                    errTv.setText("请输入设备 IP 或 IP:端口（如 192.168.1.20:49155）");
+                    input.requestFocus();
+                    return;
+                }
+                errTv.setText("");
+                ok.setEnabled(false);
+                ok.setText("正在探测…");
+                final String key = CastManualStore.keyOf(d);
+                new Thread(() -> {
+                    LanCastBridge.ManualResult r = LanCastBridge.updateManualDevice(SiteView.this, key, addr);
+                    runOnUiThread(() -> {
+                        if (isFinishing()) return;
+                        if (r != null && r.ok) {
+                            toast(r.message == null || r.message.isEmpty() ? "已更新设备地址" : r.message);
+                            try {
+                                dialog.dismiss();
+                            } catch (Throwable ignored) {
+                            }
+                            if (deviceDialog != null && deviceDialog.isShowing()) refreshDiscovery(true);
+                        } else {
+                            ok.setEnabled(true);
+                            ok.setText("保存");
+                            errTv.setText(r == null || r.error == null || r.error.isEmpty()
+                                    ? "更新设备地址失败，已保留原地址" : r.error);
+                            input.requestFocus();
+                        }
+                    });
+                }, "cast-manual-edit").start();
+            });
+        });
+        dialog.show();
+    }
+
     private void refreshDiscovery() {
+        refreshDiscovery(false);
+    }
+
+    private void refreshDiscovery(final boolean forceProbe) {
         if (deviceDialog == null) return;
         final int seq = ++discoverySeq;
         deviceDialogSearching = true;
         deviceList.clear();
         lastSeenDevice = null;
         if (deviceStatusTv != null) {
-            deviceStatusTv.setText(deviceDialogSwitchMode
+            String searching = deviceDialogSwitchMode
                     ? "正在重新搜索投屏设备…（选择新设备会停止旧会话并保留进度切换）"
-                    : "正在搜索局域网内的投屏设备（MediaRenderer）…");
+                    : "正在搜索局域网内的投屏设备（MediaRenderer）…";
+            if (forceProbe) searching = "正在检测投屏设备连通性与延迟…";
+            deviceStatusTv.setText(searching);
         }
         updateDeviceRows();
         updateDeviceActionButton();
-        LanCastBridge.discoverDevices(this, (devices, error) -> castUi.post(() -> {
+        LanCastBridge.discoverDevices(this, forceProbe, (devices, error) -> castUi.post(() -> {
             if (seq != discoverySeq || deviceDialog == null || !deviceDialog.isShowing()) return;
             deviceDialogSearching = false;
             deviceList.clear();
@@ -2029,13 +2286,11 @@ public class SiteView extends Activity {
             boolean hadLast = hasLastDevicePref();
             String oldIp = castPrefs().getString("lastIp", "");
             DlnaSender.Device found = matchLastDevice(devices);
+            if (found != null) lastSeenDevice = found;
             if (devices != null) {
-                if (found != null) {
-                    lastSeenDevice = found;
-                    deviceList.add(found);
-                }
+                // LanCastBridge 已按 上次使用→在线→延迟→名称 排序，这里保持其稳定顺序
                 for (DlnaSender.Device d : devices) {
-                    if (d != null && d != found) deviceList.add(d);
+                    if (d != null) deviceList.add(d);
                 }
             }
             if (deviceList.isEmpty()) {
@@ -2044,13 +2299,22 @@ public class SiteView extends Activity {
                             ? "未发现设备：请确认电视/盒子/接收端已开启，且与手机在同一局域网。"
                             : error;
                     if (hadLast) msg += "\n上次使用的设备「" + lastDeviceLabel() + "」当前离线或未发现";
-                    msg += "\n也可点「＋ 手动添加设备」输入 IP 或 IP:端口直连";
+                    msg += "\n也可点「＋ 手动添加」输入 IP 或 IP:端口直连";
                     deviceStatusTv.setText(msg);
                 }
             } else if (deviceStatusTv != null) {
-                String msg = "发现 " + deviceList.size() + " 台设备，点击选择";
+                int online = 0;
+                for (DlnaSender.Device d : deviceList) if (d != null && d.online) online++;
+                int offline = deviceList.size() - online;
+                String msg = "发现 " + deviceList.size() + " 台设备（在线 " + online
+                        + "，离线 " + offline + "），点击在线设备选择";
                 if (lastSeenDevice != null) {
-                    msg += "\n★ 上次使用的「" + lastSeenDevice.displayName() + "」已置顶并默认选中";
+                    String lastLabel = CastManualStore.viewLabel(this, lastSeenDevice);
+                    if (lastSeenDevice.online) {
+                        msg += "\n★ 上次使用的「" + lastLabel + "」已置顶（在线）";
+                    } else {
+                        msg += "\n★ 上次使用的「" + lastLabel + "」已置顶（离线），未自动起播";
+                    }
                     if (!oldIp.isEmpty() && !oldIp.equals(lastSeenDevice.ip)) {
                         msg += "（设备地址已变更 " + oldIp + " → " + lastSeenDevice.ip + "）";
                     }
@@ -2069,18 +2333,33 @@ public class SiteView extends Activity {
         if (deviceList.isEmpty()) {
             Map<String, String> row = new LinkedHashMap<>();
             row.put("name", deviceDialogSearching ? "正在搜索…" : "未发现设备");
-            row.put("ip", deviceDialogSearching ? "媒体渲染端会在 1-3 秒内出现" : "点「重新搜索」或「＋ 手动添加设备」按 IP 直连");
+            row.put("ip", deviceDialogSearching ? "媒体渲染端会在 1-3 秒内出现" : "点「重新搜索」或「＋ 手动添加」按 IP 直连");
             deviceRows.add(row);
         } else {
             for (DlnaSender.Device d : deviceList) {
                 Map<String, String> row = new LinkedHashMap<>();
-                boolean isLast = lastSeenDevice != null && sameDevice(d, lastSeenDevice);
-                row.put("name", (isLast ? "★ 上次使用 · " : "")
-                        + (d.manual ? "【手动】" : "") + d.displayName());
-                row.put("ip", d.ip + (d.hasRenderingControl()
-                        ? " · AVTransport / RenderingControl" : " · AVTransport")
-                        + (d.manual ? " · 手动直连" : "")
-                        + (isLast ? " · 已置顶" : ""));
+                boolean isLast = d.lastUsed || (lastSeenDevice != null && sameDevice(d, lastSeenDevice));
+                String orig = d.displayName();
+                String alias = d.alias != null && !d.alias.isEmpty()
+                        ? d.alias : CastManualStore.aliasOfDevice(this, d);
+                boolean hasAlias = !alias.isEmpty() && !alias.equals(orig);
+                String mainName = (isLast ? "★ 上次使用 · " : "")
+                        + (d.manual ? "【手动】" : "")
+                        + (hasAlias ? alias + "（" + orig + "）" : orig);
+                String addr = CastManualStore.deviceAddressText(d);
+                StringBuilder sub = new StringBuilder();
+                if (d.online) {
+                    sub.append("在线");
+                    if (d.latencyMs > 0) sub.append(" · ").append(d.latencyMs).append(" ms");
+                } else {
+                    sub.append("离线");
+                }
+                if (hasAlias) sub.append(" · 原名：").append(orig);
+                if (!addr.isEmpty()) sub.append(" · ").append(addr);
+                if (d.manual) sub.append(" · 手动直连");
+                sub.append(d.hasRenderingControl() ? " · AVTransport / RenderingControl" : " · AVTransport");
+                row.put("name", mainName);
+                row.put("ip", sub.toString());
                 deviceRows.add(row);
             }
         }
@@ -2154,6 +2433,12 @@ private void startCasting(DlnaSender.Device d) {
                 showCastDialog("投屏失败", "无法启动投屏前台服务。\n本地播放不受影响。");
             }
             return;
+        }
+        // 3.5.126：接通上次设备记忆（legacy cast_prefs + CastManualStore meta），下次打开置顶
+        try {
+            saveLastDevice(d);
+            CastManualStore.markUsed(this, d);
+        } catch (Throwable ignored) {
         }
         // 3.5.117：查询页面下一集可用性，用于通知栏「下一集」按钮显隐与面板按钮状态
         castUi.postDelayed(() -> maybeRefreshNextAvailability(true), 700);

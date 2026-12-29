@@ -88,6 +88,13 @@ final class DlnaSender {
         String rcEventUrl = "";
         /** 3.5.125：手动按 IP/端口添加并持久化的设备。 */
         boolean manual = false;
+        /** 3.5.126：设备别名（自动/手动设备均可设置）。 */
+        String alias = "";
+        /** 3.5.126：连通性检测与最近使用元数据。 */
+        boolean online = true;
+        int latencyMs = -1;
+        boolean lastUsed = false;
+        long lastUsedAt = 0L;
         /** 从 SCPD 解析出的动作表（best-effort；部分老设备 SCPD 拉取会失败，不阻断控制） */
         final Set<String> avActions = new LinkedHashSet<>();
         final Set<String> rcActions = new LinkedHashSet<>();

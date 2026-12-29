@@ -25054,8 +25054,8 @@ public class MainActivity extends Activity {
             }
 
             @Override
-            public java.util.List<LanCastBridge.DeviceInfo> castDevices(boolean refresh) {
-                return LanCastBridge.discover(MainActivity.this, refresh);
+            public java.util.List<LanCastBridge.DeviceInfo> castDevices(boolean refresh, boolean probe) {
+                return LanCastBridge.discover(MainActivity.this, refresh, probe);
             }
 
             @Override
@@ -25066,6 +25066,16 @@ public class MainActivity extends Activity {
             @Override
             public boolean castRemoveDevice(String udn) {
                 return LanCastBridge.removeManualDevice(MainActivity.this, udn);
+            }
+
+            @Override
+            public LanCastBridge.ManualResult castUpdateDevice(String udn, String addr) {
+                return LanCastBridge.updateManualDevice(MainActivity.this, udn, addr);
+            }
+
+            @Override
+            public LanCastBridge.RenameResult castRenameDevice(String udn, String alias) {
+                return LanCastBridge.renameDevice(MainActivity.this, udn, alias);
             }
 
             @Override

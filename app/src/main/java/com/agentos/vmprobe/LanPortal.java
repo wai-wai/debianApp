@@ -84,10 +84,13 @@ public final class LanPortal {
         /** 证书一句话摘要（到期 + 指纹前 6 字节） */
         String certSummary();
         /** 3.5.118：LanPortal 共享文件投屏（由 App 桥接 CastService / DlnaSender 实现） */
-        List<LanCastBridge.DeviceInfo> castDevices(boolean refresh);
+        List<LanCastBridge.DeviceInfo> castDevices(boolean refresh, boolean probe);
         /** 3.5.125：手动添加 / 删除按 IP 直连的投屏设备 */
         LanCastBridge.ManualResult castAddDevice(String addr);
         boolean castRemoveDevice(String udn);
+        /** 3.5.126：编辑手动设备地址 / 设置（清空）设备别名 */
+        LanCastBridge.ManualResult castUpdateDevice(String udn, String addr);
+        LanCastBridge.RenameResult castRenameDevice(String udn, String alias);
         LanCastBridge.StartResult castStart(File file, String rel, String mime, String kind,
                                             long startMs, String udn, String lanIp, int portalPort,
                                             int playlistIndex);
@@ -474,6 +477,15 @@ public final class LanPortal {
             }
             if ("POST".equals(method) && "/api/cast/devices/remove".equals(path)) {
                 handleCastDeviceRemove(in, out, h, hd);
+                return;
+            }
+            /* 3.5.126：设备别名设置/清空与手动设备地址编辑 */
+            if ("POST".equals(method) && "/api/cast/devices/rename".equals(path)) {
+                handleCastDeviceRename(in, out, h, hd);
+                return;
+            }
+            if ("POST".equals(method) && "/api/cast/devices/update".equals(path)) {
+                handleCastDeviceUpdate(in, out, h, hd);
                 return;
             }
             if ("POST".equals(method) && "/api/cast/start".equals(path)) {
@@ -2941,11 +2953,12 @@ public final class LanPortal {
     }
 
     private static void handleCastDevices(OutputStream out, Host h, String query) throws IOException {
-        boolean refresh = "1".equals(parseUrlEncoded(query).get("refresh"))
-                || "true".equalsIgnoreCase(parseUrlEncoded(query).get("refresh"));
+        Map<String, String> q = parseUrlEncoded(query);
+        boolean refresh = "1".equals(q.get("refresh")) || "true".equalsIgnoreCase(q.get("refresh"));
+        boolean probe = "1".equals(q.get("probe")) || "true".equalsIgnoreCase(q.get("probe"));
         List<LanCastBridge.DeviceInfo> list;
         try {
-            list = h.castDevices(refresh);
+            list = h.castDevices(refresh, probe);
         } catch (Throwable e) {
             sendJson(out, 500, "Internal Server Error", castErr(500, "搜索投屏设备失败，请稍后重试"));
             return;
@@ -2959,7 +2972,16 @@ public final class LanPortal {
                 + "\",\"ip\":\"" + jsStr(d.ip == null ? "" : d.ip)
                 + "\",\"udn\":\"" + jsStr(d.udn == null ? "" : d.udn)
                 + "\",\"model\":\"" + jsStr(d.model == null ? "" : d.model)
-                + "\",\"manual\":" + d.manual + "}";
+                + "\",\"manual\":" + d.manual
+                + ",\"originalName\":\"" + jsStr(d.originalName == null ? "" : d.originalName)
+                + "\",\"alias\":\"" + jsStr(d.alias == null ? "" : d.alias)
+                + "\",\"displayName\":\"" + jsStr(d.displayName == null ? "" : d.displayName)
+                + "\",\"addr\":\"" + jsStr(d.addr == null ? "" : d.addr)
+                + "\",\"location\":\"" + jsStr(d.location == null ? "" : d.location)
+                + "\",\"online\":" + d.online
+                + ",\"latencyMs\":" + d.latencyMs
+                + ",\"lastUsed\":" + d.lastUsed
+                + ",\"lastUsedAt\":" + d.lastUsedAt + "}";
     }
 
     /** 3.5.125：手动添加投屏设备（IP 或 IP:端口），探测 desc.xml 后持久化。 */
@@ -3028,6 +3050,101 @@ public final class LanPortal {
             return;
         }
         sendJson(out, 200, "OK", "{\"ok\":true,\"message\":\"已删除手动设备\"}");
+    }
+
+    /** 3.5.126：设置/清空投屏设备别名（form: udn, alias；空 alias=清除）。 */
+    private static void handleCastDeviceRename(InputStream in, OutputStream out, Host h, Map<String, String> hd) throws IOException {
+        Map<String, String> form = readForm(in, hd);
+        String udn = form.get("udn");
+        if (udn == null) udn = form.get("key");
+        udn = udn == null ? "" : udn.trim();
+        if (udn.isEmpty()) {
+            sendJson(out, 400, "Bad Request", castErr(400, "缺少要设置别名的设备标识（UDN）"));
+            return;
+        }
+        if (udn.length() > 600) {
+            sendJson(out, 400, "Bad Request", castErr(400, "设备标识不合法"));
+            return;
+        }
+        String alias = form.get("alias");
+        if (alias == null) alias = "";
+        if (alias.length() > 200) {
+            sendJson(out, 400, "Bad Request", castErr(400, "别名最多 32 个字符，请缩短后再试"));
+            return;
+        }
+        LanCastBridge.RenameResult r;
+        try {
+            r = h.castRenameDevice(udn, alias);
+        } catch (Throwable e) {
+            sendJson(out, 500, "Internal Server Error", castErr(500, "设置设备别名失败，请稍后重试"));
+            return;
+        }
+        if (r == null) {
+            sendJson(out, 500, "Internal Server Error", castErr(500, "设置设备别名失败，请稍后重试"));
+            return;
+        }
+        if (!r.ok) {
+            int code = (r.httpStatus >= 400 && r.httpStatus < 600) ? r.httpStatus : 400;
+            sendJson(out, code, castStatusText(code),
+                    castErr(code, r.error == null || r.error.isEmpty() ? "设置设备别名失败" : r.error));
+            return;
+        }
+        String body = "{\"ok\":true,\"key\":\"" + jsStr(r.key == null ? "" : r.key)
+                + "\",\"alias\":\"" + jsStr(r.alias == null ? "" : r.alias)
+                + "\",\"cleared\":" + r.cleared
+                + ",\"unchanged\":" + r.unchanged
+                + ",\"message\":\"" + jsStr(r.message == null ? "已保存别名" : r.message) + "\"}";
+        sendJson(out, 200, "OK", body);
+    }
+
+    /** 3.5.126：编辑手动设备 IP/端口（form: udn, addr），探测成功才替换。 */
+    private static void handleCastDeviceUpdate(InputStream in, OutputStream out, Host h, Map<String, String> hd) throws IOException {
+        Map<String, String> form = readForm(in, hd);
+        String udn = form.get("udn");
+        if (udn == null) udn = form.get("key");
+        udn = udn == null ? "" : udn.trim();
+        if (udn.isEmpty()) {
+            sendJson(out, 404, "Not Found", castErr(404, "未找到该手动设备，可能已被删除"));
+            return;
+        }
+        if (udn.length() > 600) {
+            sendJson(out, 400, "Bad Request", castErr(400, "设备标识不合法"));
+            return;
+        }
+        String addr = form.get("addr");
+        if (addr == null) addr = form.get("host");
+        if (addr == null) addr = form.get("ip");
+        if (addr == null) addr = form.get("input");
+        addr = addr == null ? "" : addr.trim();
+        if (addr.isEmpty()) {
+            sendJson(out, 400, "Bad Request", castErr(400, "请输入设备 IP 或 IP:端口（如 192.168.1.20:49155）"));
+            return;
+        }
+        if (addr.length() > 300) {
+            sendJson(out, 400, "Bad Request", castErr(400, "地址过长，请输入 IP 或 IP:端口"));
+            return;
+        }
+        LanCastBridge.ManualResult r;
+        try {
+            r = h.castUpdateDevice(udn, addr);
+        } catch (Throwable e) {
+            sendJson(out, 500, "Internal Server Error", castErr(500, "更新投屏设备地址失败，请稍后重试"));
+            return;
+        }
+        if (r == null) {
+            sendJson(out, 500, "Internal Server Error", castErr(500, "更新投屏设备地址失败，请稍后重试"));
+            return;
+        }
+        if (!r.ok) {
+            int code = (r.httpStatus >= 400 && r.httpStatus < 600) ? r.httpStatus : 400;
+            sendJson(out, code, castStatusText(code),
+                    castErr(code, r.error == null || r.error.isEmpty() ? "更新投屏设备地址失败" : r.error));
+            return;
+        }
+        String body = "{\"ok\":true,\"updated\":true,\"message\":\""
+                + jsStr(r.message == null ? "已更新设备地址" : r.message)
+                + "\",\"device\":" + castDeviceJson(r.device) + "}";
+        sendJson(out, 200, "OK", body);
     }
 
     private static void handleCastStart(InputStream in, OutputStream out, Host h, Map<String, String> hd) throws IOException {
@@ -5290,8 +5407,10 @@ public final class LanPortal {
                 .append("<div class=\"castrow\" id=\"castPickRow\"><button type=\"button\" id=\"castOpen\">投屏到电视</button>")
                 .append("<select id=\"castDev\" style=\"display:none\" aria-label=\"选择投屏设备\"></select>")
                 .append("<button type=\"button\" id=\"castStart\" style=\"display:none\">开始投屏</button></div>")
-                .append("<div class=\"castrow\" id=\"castManualRow\"><button type=\"button\" class=\"gray\" id=\"castAddManual\">＋ 手动添加设备</button><button type=\"button\" class=\"gray\" id=\"castDelManual\">删除手动设备</button><span class=\"castlbl\">找不到电视？可按 IP / IP:端口直连</span></div>")
+                .append("<div class=\"castrow\" id=\"castManualRow\"><button type=\"button\" class=\"gray\" id=\"castAddManual\">＋ 手动添加设备</button><button type=\"button\" class=\"gray\" id=\"castRenameBtn\">设置别名</button><button type=\"button\" class=\"gray\" id=\"castEditManualBtn\">编辑手动设备</button><button type=\"button\" class=\"gray\" id=\"castDelManual\">删除手动设备</button><button type=\"button\" class=\"gray\" id=\"castProbeBtn\">检测连通性</button><span class=\"castlbl\">找不到电视？可按 IP / IP:端口直连</span></div>")
                 .append("<div class=\"castrow\" id=\"castManualForm\" style=\"display:none\"><input type=\"text\" id=\"castManualAddr\" class=\"castinput\" placeholder=\"例如 192.168.1.20 或 192.168.1.20:49155\" aria-label=\"投屏设备 IP 或 IP:端口\"><button type=\"button\" id=\"castManualGo\">探测并添加</button><button type=\"button\" class=\"gray\" id=\"castManualCancel\">取消</button></div>")
+                .append("<div class=\"castrow\" id=\"castRenameRow\" style=\"display:none\"><span class=\"castlbl\">选择设备设置别名：</span><select id=\"castRenameSel\" aria-label=\"选择要设置别名的设备\"></select><input type=\"text\" id=\"castRenameInput\" class=\"castinput\" maxlength=\"32\" placeholder=\"输入别名（如 客厅电视），留空恢复原名\" aria-label=\"设备别名\"><button type=\"button\" id=\"castRenameGo\">保存别名</button><button type=\"button\" class=\"gray\" id=\"castRenameCancel\">取消</button></div>")
+                .append("<div class=\"castrow\" id=\"castEditRow\" style=\"display:none\"><span class=\"castlbl\">编辑手动设备地址：</span><select id=\"castEditSel\" aria-label=\"选择要编辑的手动设备\"></select><input type=\"text\" id=\"castEditAddr\" class=\"castinput\" placeholder=\"例如 192.168.1.20:49155\" aria-label=\"新的设备 IP 或 IP:端口\"><button type=\"button\" id=\"castEditGo\">保存地址</button><button type=\"button\" class=\"gray\" id=\"castEditCancel\">取消</button></div>")
                 .append("<div class=\"castrow\" id=\"castDelRow\" style=\"display:none\"><span class=\"castlbl\">选择要删除的手动设备：</span><select id=\"castDelSel\" aria-label=\"要删除的手动设备\"></select><button type=\"button\" id=\"castDelGo\">确认删除</button><button type=\"button\" class=\"gray\" id=\"castDelCancel\">取消</button></div>");
         if (image && slideRels != null && !slideRels.isEmpty()) {
             sb.append("<div class=\"castrow\" id=\"castSlideRow\"><span class=\"castlbl\">图片轮播</span><select id=\"castSlideSel\" multiple size=\"4\" aria-label=\"选择轮播图片\" style=\"min-width:190px\">");
@@ -5319,7 +5438,7 @@ public final class LanPortal {
                 .append("</div>");
         sb.append("<script>(function(){var card=document.getElementById('castCard');if(!card)return;")
                 .append("var rel=card.getAttribute('data-rel')||'',isImage=card.getAttribute('data-image')==='1';")
-                .append("var btnOpen=document.getElementById('castOpen'),devSel=document.getElementById('castDev'),btnStart=document.getElementById('castStart'),msg=document.getElementById('castMsg'),stateBox=document.getElementById('castState'),ctl=document.getElementById('castCtl'),imgTip=document.getElementById('castImgTip'),progRow=document.getElementById('castProgRow'),seek=document.getElementById('castSeek'),timeLabel=document.getElementById('castTime'),btnPause=document.getElementById('castPause'),btnStop=document.getElementById('castStop'),btnVolDown=document.getElementById('castVolDown'),btnMute=document.getElementById('castMute'),btnVolUp=document.getElementById('castVolUp'),volLabel=document.getElementById('castVol'),switchSel=document.getElementById('castSwitchDev'),switchGo=document.getElementById('castSwitchGo'),btnAddManual=document.getElementById('castAddManual'),btnDelManual=document.getElementById('castDelManual'),manualForm=document.getElementById('castManualForm'),manualAddr=document.getElementById('castManualAddr'),manualGo=document.getElementById('castManualGo'),manualCancel=document.getElementById('castManualCancel'),delRow=document.getElementById('castDelRow'),delSel=document.getElementById('castDelSel'),delGo=document.getElementById('castDelGo'),delCancel=document.getElementById('castDelCancel');")
+                .append("var btnOpen=document.getElementById('castOpen'),devSel=document.getElementById('castDev'),btnStart=document.getElementById('castStart'),msg=document.getElementById('castMsg'),stateBox=document.getElementById('castState'),ctl=document.getElementById('castCtl'),imgTip=document.getElementById('castImgTip'),progRow=document.getElementById('castProgRow'),seek=document.getElementById('castSeek'),timeLabel=document.getElementById('castTime'),btnPause=document.getElementById('castPause'),btnStop=document.getElementById('castStop'),btnVolDown=document.getElementById('castVolDown'),btnMute=document.getElementById('castMute'),btnVolUp=document.getElementById('castVolUp'),volLabel=document.getElementById('castVol'),switchSel=document.getElementById('castSwitchDev'),switchGo=document.getElementById('castSwitchGo'),btnAddManual=document.getElementById('castAddManual'),btnDelManual=document.getElementById('castDelManual'),manualForm=document.getElementById('castManualForm'),manualAddr=document.getElementById('castManualAddr'),manualGo=document.getElementById('castManualGo'),manualCancel=document.getElementById('castManualCancel'),delRow=document.getElementById('castDelRow'),delSel=document.getElementById('castDelSel'),delGo=document.getElementById('castDelGo'),delCancel=document.getElementById('castDelCancel'),renameBtn=document.getElementById('castRenameBtn'),editManualBtn=document.getElementById('castEditManualBtn'),probeBtn=document.getElementById('castProbeBtn'),renameRow=document.getElementById('castRenameRow'),renameSel=document.getElementById('castRenameSel'),renameInput=document.getElementById('castRenameInput'),renameGo=document.getElementById('castRenameGo'),renameCancel=document.getElementById('castRenameCancel'),editRow=document.getElementById('castEditRow'),editSel=document.getElementById('castEditSel'),editAddr=document.getElementById('castEditAddr'),editGo=document.getElementById('castEditGo'),editCancel=document.getElementById('castEditCancel');")
                 .append("if(isImage&&imgTip)imgTip.style.display='block';")
                 .append("var slideSel=document.getElementById('castSlideSel'),slideSecSel=document.getElementById('castSlideSec'),slideCtl=document.getElementById('castSlideCtl'),btnSlidePrev=document.getElementById('castSlidePrev'),btnSlidePause=document.getElementById('castSlidePause'),btnSlideNext=document.getElementById('castSlideNext'),slideInfo=document.getElementById('castSlideInfo');")
                 .append("var slidePaths=[],slideIdx=0,slideTimer=null,slideSec=5000,slidePaused=false,slideRunning=false,slideUdn='',slideBusy=false;")
@@ -5346,9 +5465,10 @@ public final class LanPortal {
                 .append("function castMode(){var m=document.getElementById('playMode');return m?m.value:'seq';}")
                 .append("function autoNextOn(){var c=document.getElementById('autoNext');return !c||c.checked;}")
                 .append("function castEndText(r){if(r==='completed')return '投屏播放结束';if(r==='low_battery')return '低电量已停止投屏';if(r==='interrupted')return '投屏中断';if(r==='failed')return '投屏失败';if(r==='stopped')return '已停止投屏';return '投屏已结束';}")
-                .append("function deviceLabel(d){return (d.name||'未知设备')+(d.ip?'（'+d.ip+'）':'')+(d.manual?' · 手动':'');}")
+                .append("function deviceLabel(d){var orig=d.originalName||d.name||'未知设备';var alias=(d.alias||'').trim();var base=alias?(alias===orig?alias:alias+'（'+orig+'）'):orig;var extra='';if(d.lastUsed)extra+=' · ★ 上次使用';extra+=' · '+(d.online?('在线 · '+(d.latencyMs>0?d.latencyMs+' ms':'已连接')):'离线');if(d.manual)extra+=' · 手动';if(d.ip)extra+=' · '+d.ip;return base+extra;}")
+                .append("function renderMainOptions(prefer){var want=prefer||devSel.value||lastUdn();devSel.innerHTML='';devices.forEach(function(d){var o=document.createElement('option');o.value=d.udn;o.textContent=deviceLabel(d);if(d.udn===want)o.selected=true;devSel.appendChild(o)});if(devices.length){devSel.style.display='inline-block';btnStart.style.display='inline-block';}else{devSel.style.display='none';btnStart.style.display='none';}}")
                 .append("function fillSwitch(){if(!switchSel)return;switchSel.innerHTML='';switchGo.disabled=true;if(!devices.length)return;var cur=currentUdn(),pref=lastUdn(),chosen='';devices.forEach(function(d){var o=document.createElement('option');o.value=d.udn;o.textContent=deviceLabel(d)+(sameDevice(lastStatus,d)?'（当前）':'');switchSel.appendChild(o);if(!chosen&&d.udn!==cur&&d.udn===pref)chosen=d.udn;});if(!chosen){for(var i=0;i<devices.length;i++){if(devices[i].udn!==cur){chosen=devices[i].udn;break;}}}if(chosen)switchSel.value=chosen;else if(devices.length)switchSel.value=devices[0].udn;switchGo.disabled=!switchSel.value||switchSel.value===cur;}")
-                .append("async function reloadDeviceList(preferUdn){try{var r=await api('/api/cast/devices?refresh=1');if(!r.ok)return null;devices=r.devices||[];var ds=devices,want=preferUdn||lastUdn();devSel.innerHTML='';ds.forEach(function(d){var o=document.createElement('option');o.value=d.udn;o.textContent=deviceLabel(d);if(d.udn===want)o.selected=true;devSel.appendChild(o);});if(ds.length){devSel.style.display='inline-block';btnStart.style.display='inline-block';}else{devSel.style.display='none';btnStart.style.display='none';}fillSwitch();return r;}catch(e){return null;}}")
+                .append("async function reloadDeviceList(preferUdn,forceProbe){try{var r=await api('/api/cast/devices?refresh=1'+(forceProbe?'&probe=1':''));if(!r.ok)return null;devices=r.devices||[];renderMainOptions(preferUdn);fillSwitch();return r;}catch(e){return null;}}")
                 .append("async function loadSwitchDevices(refresh){try{var j=await api('/api/cast/devices'+(refresh?'?refresh=1':''));if(!j.ok)return;devices=j.devices||[];fillSwitch();}catch(e){}}")
                 .append("function resetPanel(){activeOwned=false;lastStatus=null;endWaitSince=0;switching=false;switchLoaded=false;volBusy=false;seekHold=false;pendingSeek=null;seekBusy=false;if(seekTimer){clearTimeout(seekTimer);seekTimer=null}if(seekResetTimer){clearTimeout(seekResetTimer);seekResetTimer=null}if(poll){clearInterval(poll);poll=null}ctl.style.display='none';stateBox.style.display='none';stateBox.textContent='';progRow.style.display='none';btnPause.style.display='none';btnVolDown.style.display='none';btnMute.style.display='none';btnVolUp.style.display='none';volLabel.textContent='';btnPause.disabled=false;btnStop.disabled=false;switchGo.disabled=false;clearSlideTimer();slideRunning=false;slidePaused=false;slideBusy=false;updateSlideUI();}")
                 .append("function screenState(s){if(!s||!s.ok||switching)return;if(!s.owned){if(s.active){var was=activeOwned;activeOwned=false;lastStatus=s;ctl.style.display='none';stateBox.style.display='block';stateBox.textContent='当前有其他投屏会话进行中（'+(s.device||'')+' · '+(s.stateText||'')+'），请先在手机投屏面板或通知栏停止后再试';if(poll){clearInterval(poll);poll=null}switchLoaded=false;if(was)restoreLocal();return;}if(activeOwned&&!s.active&&!s.lastEnd){if(!endWaitSince)endWaitSince=Date.now();if(Date.now()-endWaitSince<5000)return;endWaitSince=0;}if(activeOwned&&s.lastEnd){if(s.lastEnd.path&&s.lastEnd.path!==rel)return;handleCastEnd(s);return;}var was2=activeOwned;resetPanel();if(was2)restoreLocal();return;}")
@@ -5363,9 +5483,22 @@ public final class LanPortal {
                 .append("function seekPreview(v){var dur=lastStatus?Number(lastStatus.durationMs||lastStatus.durMs||0):Number(seek.max||0);timeLabel.textContent=fmt(v)+' / '+fmt(dur);}")
                 .append("async function flushSeek(){if(seekBusy||pendingSeek==null)return;var v=pendingSeek;pendingSeek=null;seekBusy=true;await control('seek','posMs='+encodeURIComponent(String(v)),null);seekBusy=false;if(pendingSeek!=null)setTimeout(flushSeek,120);}")
                 .append("function queueSeek(v,immediate){pendingSeek=Math.max(0,Math.round(Number(v)||0));var mx=Math.max(0,Math.round(Number(seek.max)||0));if(mx>0&&pendingSeek>mx)pendingSeek=mx;if(seekTimer){clearTimeout(seekTimer);seekTimer=null}if(immediate){flushSeek()}else{seekTimer=setTimeout(function(){seekTimer=null;flushSeek()},300)}}")
-                .append("btnOpen.addEventListener('click',async function(){btnOpen.disabled=true;show('正在搜索局域网投屏设备…');try{var j=await api('/api/cast/devices?refresh=1');btnOpen.disabled=false;if(!j.ok){show(j.error||'搜索投屏设备失败',true);return}var ds=j.devices||[];devices=ds;if(!ds.length){devSel.style.display='none';btnStart.style.display='none';show('未发现投屏设备，请确认电视/盒子与手机在同一 Wi-Fi 并已开启投屏接收端；也可点「＋ 手动添加设备」输入 IP 直连',true);return}devSel.innerHTML='';var last=lastUdn();ds.forEach(function(d){var o=document.createElement('option');o.value=d.udn;o.textContent=deviceLabel(d);if(d.udn===last)o.selected=true;devSel.appendChild(o)});devSel.style.display='inline-block';btnStart.style.display='inline-block';show('已发现 '+ds.length+' 个设备，选择后点击「开始投屏」'+(isImage?'；图片投屏需 AgentOS 投屏 1.0.3+ 或支持图片的 DLNA 设备':''));}catch(e){btnOpen.disabled=false;show('无法连接内网服务台，请确认手机与电脑在同一局域网',true)}});")
+                .append("btnOpen.addEventListener('click',async function(){btnOpen.disabled=true;show('正在搜索局域网投屏设备…');try{var j=await api('/api/cast/devices?refresh=1');btnOpen.disabled=false;if(!j.ok){show(j.error||'搜索投屏设备失败',true);return}var ds=j.devices||[];devices=ds;fillRenameSel();fillEditSel();fillSwitch();if(!ds.length){devSel.style.display='none';btnStart.style.display='none';show('未发现投屏设备，请确认电视/盒子与手机在同一 Wi-Fi 并已开启投屏接收端；也可点「＋ 手动添加设备」输入 IP 直连',true);return}renderMainOptions('');show('已发现 '+ds.length+' 个设备，选择后点击「开始投屏」'+(isImage?'；图片投屏需 AgentOS 投屏 1.0.3+ 或支持图片的 DLNA 设备':''));}catch(e){btnOpen.disabled=false;show('无法连接内网服务台，请确认手机与电脑在同一局域网',true)}});")
                 .append("btnAddManual.addEventListener('click',function(){delRow.style.display='none';manualForm.style.display='flex';show('');manualAddr.focus();});")
                 .append("manualCancel.addEventListener('click',function(){manualForm.style.display='none';manualAddr.value='';});")
+                .append("function fillRenameSel(prefer){if(!renameSel)return;var want=prefer||renameSel.value||devSel.value||lastUdn();renameSel.innerHTML='';devices.forEach(function(d){var o=document.createElement('option');o.value=d.udn;o.textContent=(d.originalName||d.name||'未知设备')+(d.ip?' · '+d.ip:'')+(d.manual?' · 手动':'');if(d.udn===want)o.selected=true;renameSel.appendChild(o);});if(want){var ok=false;for(var i=0;i<devices.length;i++){if(devices[i].udn===want){ok=true;break}}if(ok)renameSel.value=want;}syncRenameInput();}")
+                .append("function syncRenameInput(){if(!renameSel||!renameInput)return;var udn=renameSel.value,d=null;for(var i=0;i<devices.length;i++){if(devices[i].udn===udn){d=devices[i];break}}renameInput.value=d?(d.alias||''):'';}")
+                .append("function fillEditSel(prefer){if(!editSel)return;var ms=devices.filter(function(d){return !!d.manual});var want=prefer||editSel.value;editSel.innerHTML='';ms.forEach(function(d){var o=document.createElement('option');o.value=d.udn;o.textContent=(d.originalName||d.name||'未知设备')+' · '+(d.addr||d.ip||'');if(d.udn===want)o.selected=true;editSel.appendChild(o);});if(want){for(var i=0;i<ms.length;i++){if(ms[i].udn===want){editSel.value=want;break;}}}syncEditAddr();return ms.length;}")
+                .append("function syncEditAddr(){if(!editSel||!editAddr)return;var udn=editSel.value,d=null;for(var i=0;i<devices.length;i++){if(devices[i].udn===udn){d=devices[i];break}}editAddr.value=d?(d.addr||d.ip||''):'';}")
+                .append("renameBtn.addEventListener('click',async function(){manualForm.style.display='none';delRow.style.display='none';editRow.style.display='none';show('');try{var j=await api('/api/cast/devices?refresh=1');if(!j.ok){show(j.error||'读取投屏设备失败',true);return}devices=j.devices||[];if(!devices.length){show('未发现投屏设备，可先点「＋ 手动添加设备」输入 IP 直连',true);return}fillRenameSel(devSel.value||lastUdn());renameRow.style.display='flex';renameInput.focus();}catch(e){show('无法连接内网服务台，读取设备失败',true)}});")
+                .append("renameSel.addEventListener('change',syncRenameInput);")
+                .append("renameCancel.addEventListener('click',function(){renameRow.style.display='none';});")
+                .append("renameGo.addEventListener('click',async function(){var udn=renameSel.value;if(!udn){show('请选择要设置别名的设备',true);return}var alias=(renameInput.value||'').trim();renameGo.disabled=true;show('正在保存设备别名…');try{var j=await api('/api/cast/devices/rename',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'udn='+encodeURIComponent(udn)+'&alias='+encodeURIComponent(alias)});renameGo.disabled=false;if(!j.ok){show(j.error||'设置设备别名失败',true);renameInput.focus();return}show(j.message||'已保存别名');renameRow.style.display='none';await reloadDeviceList(udn,true);}catch(e){renameGo.disabled=false;show('无法连接内网服务台，保存别名失败',true)}});")
+                .append("editManualBtn.addEventListener('click',async function(){manualForm.style.display='none';delRow.style.display='none';renameRow.style.display='none';show('');try{var j=await api('/api/cast/devices?refresh=1');if(!j.ok){show(j.error||'读取投屏设备失败',true);return}devices=j.devices||[];if(!fillEditSel(devSel.value)){editRow.style.display='none';show('没有手动添加的设备，请先点「＋ 手动添加设备」',true);return}editRow.style.display='flex';editAddr.focus();}catch(e){show('无法连接内网服务台，读取设备失败',true)}});")
+                .append("editSel.addEventListener('change',syncEditAddr);")
+                .append("editCancel.addEventListener('click',function(){editRow.style.display='none';});")
+                .append("editGo.addEventListener('click',async function(){var udn=editSel.value;if(!udn){show('请选择要编辑的手动设备',true);return}var addr=(editAddr.value||'').trim();if(!addr){show('请输入新的设备 IP 或 IP:端口（如 192.168.1.20:49155）',true);editAddr.focus();return}editGo.disabled=true;show('正在探测新地址并更新手动设备…');try{var j=await api('/api/cast/devices/update',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'udn='+encodeURIComponent(udn)+'&addr='+encodeURIComponent(addr)});editGo.disabled=false;if(!j.ok){show(j.error||'更新设备地址失败，已保留原地址',true);editAddr.focus();return}var target=(j.device&&j.device.udn)||udn;show(j.message||'已更新设备地址');editRow.style.display='none';await reloadDeviceList(target,true);}catch(e){editGo.disabled=false;show('无法连接内网服务台，更新设备地址失败',true)}});")
+                .append("probeBtn.addEventListener('click',async function(){probeBtn.disabled=true;show('正在检测投屏设备连通性…');try{var j=await api('/api/cast/devices?refresh=1&probe=1');probeBtn.disabled=false;if(!j.ok){show(j.error||'检测投屏设备失败',true);return}devices=j.devices||[];fillRenameSel();fillEditSel();renderMainOptions(devSel.value||lastUdn());fillSwitch();var on=0,off=0;devices.forEach(function(d){if(d.online)on++;else off++;});show(devices.length?('检测完成：'+on+' 个在线，'+off+' 个离线；列表已按上次使用/在线/延迟排序'):'未发现投屏设备',!devices.length);}catch(e){probeBtn.disabled=false;show('无法连接内网服务台，检测连通性失败',true)}});")
                 .append("manualGo.addEventListener('click',async function(){var addr=(manualAddr.value||'').trim();if(!addr){show('请输入设备 IP 或 IP:端口（如 192.168.1.20:49155）',true);manualAddr.focus();return}manualGo.disabled=true;btnAddManual.disabled=true;show('正在探测 '+addr+' 的 DLNA 设备描述…');try{var j=await api('/api/cast/devices/add',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'addr='+encodeURIComponent(addr)});manualGo.disabled=false;btnAddManual.disabled=false;if(!j.ok){show(j.error||'添加设备失败',true);manualAddr.focus();return}show(j.message||'已添加设备');manualForm.style.display='none';manualAddr.value='';var target=(j.device&&j.device.udn)||lastUdn();await reloadDeviceList(target);if(!activeOwned){devSel.style.display='inline-block';btnStart.style.display='inline-block';}}catch(e){manualGo.disabled=false;btnAddManual.disabled=false;show('无法连接内网服务台，添加设备失败',true)}});")
                 .append("btnDelManual.addEventListener('click',async function(){manualForm.style.display='none';show('');try{var j=await api('/api/cast/devices?refresh=1');if(!j.ok){show(j.error||'读取投屏设备失败',true);return}var ms=(j.devices||[]).filter(function(d){return !!d.manual});if(!ms.length){delRow.style.display='none';show('没有手动添加的设备',true);return}devices=j.devices||[];delSel.innerHTML='';ms.forEach(function(d){var o=document.createElement('option');o.value=d.udn;o.textContent=deviceLabel(d);delSel.appendChild(o)});delRow.style.display='flex';}catch(e){show('无法连接内网服务台，读取设备失败',true)}});")
                 .append("delCancel.addEventListener('click',function(){delRow.style.display='none';});")

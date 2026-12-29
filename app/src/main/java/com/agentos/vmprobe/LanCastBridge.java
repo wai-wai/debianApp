@@ -6,16 +6,22 @@ import android.os.Looper;
 import android.util.Log;
 
 import java.io.File;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.net.URL;
 import java.net.URLEncoder;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -36,15 +42,32 @@ public final class LanCastBridge {
     private static final long START_GRACE_MS = 20000L;
     /** 3.5.120：最近一次投屏结束记录的保留时长（便于页面区分自然播完/停止/失败/低电）。 */
     private static final long LAST_END_TTL_MS = 30000L;
+    /** 3.5.126：连通性探测短 TTL 缓存，避免每次 1.5s SSDP 刷新都重复探测。 */
+    private static final long PROBE_TTL_MS = 10000L;
+    private static final int PROBE_CONNECT_MS = 800;
     private static final SecureRandom RNG = new SecureRandom();
 
     private static final Object LOCK = new Object();
+    private static final Object PROBE_LOCK = new Object();
+    private static final Map<String, ProbeState> probeCache = new HashMap<>();
     private static List<DeviceInfo> cache = new ArrayList<>();
     private static Map<String, DlnaSender.Device> cacheDevices = new LinkedHashMap<>();
     private static long cacheAt;
     private static Active active;
     private static LastEnd lastEnd;
     private static boolean listenerRegistered;
+
+    private static final class ProbeState {
+        final boolean online;
+        final int latencyMs;
+        final long at;
+
+        ProbeState(boolean online, int latencyMs, long at) {
+            this.online = online;
+            this.latencyMs = latencyMs;
+            this.at = at;
+        }
+    }
 
     private LanCastBridge() {
     }
@@ -56,6 +79,17 @@ public final class LanCastBridge {
         public String model = "";
         /** 3.5.125：来自手动添加/持久化的设备。 */
         public boolean manual;
+        /** 3.5.126：别名、原名与展示名（只增字段，不改旧字段语义）。 */
+        public String originalName = "";
+        public String alias = "";
+        public String displayName = "";
+        public String addr = "";
+        public String location = "";
+        /** 3.5.126：连通性/延迟/最近使用元数据。 */
+        public boolean online;
+        public int latencyMs = -1;
+        public boolean lastUsed;
+        public long lastUsedAt;
     }
 
     public static final class StartResult {
@@ -129,9 +163,14 @@ public final class LanCastBridge {
     }
 
     static List<DeviceInfo> discover(Context ctx, boolean refresh) {
+        return discover(ctx, refresh, false);
+    }
+
+    /** 3.5.126：refresh 为 false 时可命中 15s 设备缓存；forceProbe 为 true 时忽略 10s 连通性缓存。 */
+    static List<DeviceInfo> discover(Context ctx, boolean refresh, boolean forceProbe) {
         long now = System.currentTimeMillis();
         synchronized (LOCK) {
-            if (!refresh && !cache.isEmpty() && now - cacheAt < DEVICE_CACHE_MS) {
+            if (!refresh && !forceProbe && !cache.isEmpty() && now - cacheAt < DEVICE_CACHE_MS) {
                 return new ArrayList<>(cache);
             }
         }
@@ -148,8 +187,8 @@ public final class LanCastBridge {
         }
         List<DlnaSender.Device> found = foundRef.get();
         if (found == null) found = new ArrayList<>();
-        // 3.5.125：SSDP 自动发现 + 手动添加/IP 直连设备统一合并、去重、可投屏
-        found = CastManualStore.merge(ctx, found);
+        // 3.5.125：SSDP + 手动直连合并去重；3.5.126：别名/上次设备/连通性检测与排序
+        found = prepareDevices(ctx, found, forceProbe);
         List<DeviceInfo> infos = new ArrayList<>();
         Map<String, DlnaSender.Device> map = new LinkedHashMap<>();
         for (DlnaSender.Device d : found) {
@@ -157,20 +196,11 @@ public final class LanCastBridge {
             String udn = d.udn == null ? "" : d.udn;
             if (udn.isEmpty()) udn = d.location == null ? "" : d.location;
             if (udn.isEmpty()) continue;
-            DeviceInfo info = new DeviceInfo();
-            info.name = d.displayName();
-            info.ip = d.ip == null ? "" : d.ip;
-            info.udn = udn;
-            info.model = d.modelName == null ? "" : d.modelName;
-            info.manual = d.manual || CastManualStore.isManual(ctx, d);
+            DeviceInfo info = toInfo(ctx, d);
             infos.add(info);
             map.put(udn, d);
+            if (d.udn != null && !d.udn.isEmpty()) map.put(d.udn, d);
         }
-        Collections.sort(infos, new Comparator<DeviceInfo>() {
-            @Override public int compare(DeviceInfo a, DeviceInfo b) {
-                return a.name.compareToIgnoreCase(b.name);
-            }
-        });
         if (infos.isEmpty()) {
             // 3.5.120：AVD/后台场景 SSDP 可能瞬时失败（send IOException / 无应答）；
             // 空结果不覆盖已有缓存，避免正在自动连播时按上次设备启动被误判为“设备不在列表”。
@@ -191,8 +221,12 @@ public final class LanCastBridge {
 
     /** 3.5.125：SiteView 投屏设备弹层使用，返回 SSDP + 手动直连合并后的完整设备列表。 */
     static void discoverDevices(Context ctx, DlnaSender.DiscoveryCallback cb) {
+        discoverDevices(ctx, false, cb);
+    }
+
+    static void discoverDevices(Context ctx, boolean forceProbe, DlnaSender.DiscoveryCallback cb) {
         DlnaSender.discover(ctx, (devices, error) -> {
-            List<DlnaSender.Device> merged = CastManualStore.merge(ctx, devices);
+            List<DlnaSender.Device> merged = prepareDevices(ctx, devices, forceProbe);
             try {
                 cb.onDone(merged, error);
             } catch (Throwable ignored) {
@@ -200,25 +234,183 @@ public final class LanCastBridge {
         });
     }
 
+    /** 3.5.126：合并手动/自动设备、注入上次设备快照、并发短超时探测连通性并稳定排序。 */
+    static List<DlnaSender.Device> prepareDevices(Context ctx, List<DlnaSender.Device> discovered,
+                                                  boolean forceProbe) {
+        List<DlnaSender.Device> merged = CastManualStore.merge(ctx, discovered);
+        probeDevices(merged, forceProbe);
+        sortDevices(merged);
+        return merged;
+    }
+
+    private static void probeDevices(List<DlnaSender.Device> list, boolean forceProbe) {
+        if (list == null || list.isEmpty()) return;
+        long now = System.currentTimeMillis();
+        List<DlnaSender.Device> need = new ArrayList<>();
+        for (DlnaSender.Device d : list) {
+            if (d == null) continue;
+            String key = CastManualStore.keyOf(d);
+            if (key.isEmpty()) continue;
+            ProbeState cached;
+            synchronized (PROBE_LOCK) {
+                cached = probeCache.get(key);
+            }
+            if (!forceProbe && cached != null && now - cached.at < PROBE_TTL_MS) {
+                d.online = cached.online;
+                d.latencyMs = cached.latencyMs;
+            } else {
+                need.add(d);
+            }
+        }
+        if (need.isEmpty()) return;
+        final long probeAt = System.currentTimeMillis();
+        final CountDownLatch latch = new CountDownLatch(need.size());
+        ExecutorService pool = Executors.newFixedThreadPool(Math.min(8, need.size()), r -> {
+            Thread t = new Thread(r, "cast-probe");
+            t.setDaemon(true);
+            return t;
+        });
+        for (DlnaSender.Device d : need) {
+            pool.execute(() -> {
+                try {
+                    long t0 = System.nanoTime();
+                    boolean ok = probeTcp(d);
+                    int ms = ok ? Math.max(1, (int) Math.round((System.nanoTime() - t0) / 1_000_000.0)) : -1;
+                    String key = CastManualStore.keyOf(d);
+                    if (!key.isEmpty()) {
+                        synchronized (PROBE_LOCK) {
+                            probeCache.put(key, new ProbeState(ok, ms, probeAt));
+                        }
+                    }
+                } finally {
+                    latch.countDown();
+                }
+            });
+        }
+        try {
+            latch.await(1200, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        pool.shutdownNow();
+        for (DlnaSender.Device d : need) {
+            String key = CastManualStore.keyOf(d);
+            ProbeState st = null;
+            synchronized (PROBE_LOCK) {
+                ProbeState p = probeCache.get(key);
+                if (p != null && p.at >= probeAt) st = p;
+            }
+            if (st != null) {
+                d.online = st.online;
+                d.latencyMs = st.latencyMs;
+            } else {
+                d.online = false;
+                d.latencyMs = -1;
+            }
+        }
+    }
+
+    /** 轻量 TCP 连通性探测（800ms 连接超时，并发执行不阻塞 UI；结果短 TTL 缓存）。 */
+    private static boolean probeTcp(DlnaSender.Device d) {
+        if (d == null) return false;
+        String host = "";
+        int port = -1;
+        String url = d.location != null && !d.location.isEmpty() ? d.location : d.avControlUrl;
+        if (url != null && !url.isEmpty()) {
+            try {
+                URL u = new URL(url);
+                host = u.getHost() == null ? "" : u.getHost();
+                port = u.getPort();
+                if (port <= 0) port = "https".equalsIgnoreCase(u.getProtocol()) ? 443 : 80;
+            } catch (Throwable ignored) {
+            }
+        }
+        if (host.isEmpty() && d.ip != null) host = d.ip;
+        if (host.isEmpty() || port <= 0) return false;
+        try (Socket s = new Socket()) {
+            s.connect(new InetSocketAddress(host, port), PROBE_CONNECT_MS);
+            return true;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    private static void sortDevices(List<DlnaSender.Device> list) {
+        if (list == null || list.size() < 2) return;
+        Collections.sort(list, (a, b) -> {
+            if (a == null || b == null) return a == null ? (b == null ? 0 : 1) : -1;
+            // 1) 上次使用优先
+            if (a.lastUsed != b.lastUsed) return a.lastUsed ? -1 : 1;
+            // 2) 在线优先
+            if (a.online != b.online) return a.online ? -1 : 1;
+            // 3) 延迟低优先（离线/未知延迟排后）
+            int la = (a.online && a.latencyMs > 0) ? a.latencyMs : Integer.MAX_VALUE;
+            int lb = (b.online && b.latencyMs > 0) ? b.latencyMs : Integer.MAX_VALUE;
+            if (la != lb) return Integer.compare(la, lb);
+            // 4) 名称（别名优先）再按稳定 key
+            String na = a.alias == null || a.alias.isEmpty() ? a.displayName() : a.alias;
+            String nb = b.alias == null || b.alias.isEmpty() ? b.displayName() : b.alias;
+            int c = na.compareToIgnoreCase(nb);
+            if (c != 0) return c;
+            return CastManualStore.keyOf(a).compareToIgnoreCase(CastManualStore.keyOf(b));
+        });
+    }
+
+    private static void clearProbeCache() {
+        synchronized (PROBE_LOCK) {
+            probeCache.clear();
+        }
+    }
+
+    private static void invalidateDeviceCache() {
+        synchronized (LOCK) {
+            cacheAt = 0;
+        }
+        clearProbeCache();
+    }
+
     static final class ManualResult {
         public boolean ok;
         public int httpStatus = 200;
         public boolean duplicate;
+        public boolean updated;
         public String error = "";
         public String message = "";
         public DeviceInfo device;
     }
 
-    private static DeviceInfo toInfo(DlnaSender.Device d) {
+    static final class RenameResult {
+        public boolean ok;
+        public int httpStatus = 200;
+        public boolean cleared;
+        public boolean unchanged;
+        public String error = "";
+        public String message = "";
+        public String key = "";
+        public String alias = "";
+    }
+
+    private static DeviceInfo toInfo(Context ctx, DlnaSender.Device d) {
         if (d == null) return null;
         DeviceInfo info = new DeviceInfo();
-        info.name = d.displayName();
+        String orig = d.displayName();
+        String alias = d.alias != null && !d.alias.isEmpty() ? d.alias : CastManualStore.aliasOfDevice(ctx, d);
+        info.name = orig;
+        info.originalName = orig;
+        info.alias = alias == null ? "" : alias;
+        info.displayName = info.alias.isEmpty() ? orig : info.alias;
         info.ip = d.ip == null ? "" : d.ip;
         String udn = d.udn == null ? "" : d.udn;
         if (udn.isEmpty()) udn = d.location == null ? "" : d.location;
         info.udn = udn;
         info.model = d.modelName == null ? "" : d.modelName;
-        info.manual = true;
+        info.manual = d.manual || CastManualStore.isManual(ctx, d);
+        info.addr = CastManualStore.deviceAddressText(d);
+        info.location = d.location == null ? "" : d.location;
+        info.online = d.online;
+        info.latencyMs = d.latencyMs;
+        info.lastUsed = d.lastUsed;
+        info.lastUsedAt = d.lastUsedAt;
         return info;
     }
 
@@ -232,15 +424,58 @@ public final class LanCastBridge {
             r.error = ar.error == null ? "添加设备失败" : ar.error;
             return r;
         }
+        invalidateDeviceCache();
+        r.ok = true;
+        r.duplicate = ar.duplicate;
+        ar.device.online = true;
+        r.device = toInfo(ctx, ar.device);
+        r.message = ar.duplicate ? "设备已存在，已更新" : "已添加设备";
+        Log.i(TAG, "manual add ok name=" + (r.device == null ? "" : r.device.name)
+                + " duplicate=" + r.duplicate);
+        return r;
+    }
+
+    /** 3.5.126：编辑手动设备 IP/端口，探测成功才替换，失败保留旧记录并返回中文错误。 */
+    static ManualResult updateManualDevice(Context ctx, String udn, String input) {
+        ManualResult r = new ManualResult();
+        CastManualStore.AddResult ar = CastManualStore.update(ctx, udn, input);
+        if (!ar.ok) {
+            r.ok = false;
+            r.httpStatus = ar.httpStatus;
+            r.error = ar.error == null ? "更新设备地址失败" : ar.error;
+            return r;
+        }
+        invalidateDeviceCache();
+        r.ok = true;
+        r.updated = ar.updated;
+        r.duplicate = false;
+        ar.device.online = true;
+        r.device = toInfo(ctx, ar.device);
+        r.message = "已更新设备地址";
+        Log.i(TAG, "manual update ok udn=" + udn + " new=" + (r.device == null ? "" : r.device.udn));
+        return r;
+    }
+
+    /** 3.5.126：设置/清空设备别名（自动/手动统一按 UDN 优先 key 持久化）。 */
+    static RenameResult renameDevice(Context ctx, String udn, String alias) {
+        RenameResult r = new RenameResult();
+        CastManualStore.RenameResult sr = CastManualStore.rename(ctx, udn, alias);
+        if (!sr.ok) {
+            r.ok = false;
+            r.httpStatus = sr.httpStatus;
+            r.error = sr.error == null ? "设置别名失败" : sr.error;
+            return r;
+        }
         synchronized (LOCK) {
             cacheAt = 0;
         }
         r.ok = true;
-        r.duplicate = ar.duplicate;
-        r.device = toInfo(ar.device);
-        r.message = ar.duplicate ? "设备已存在，已更新" : "已添加设备";
-        Log.i(TAG, "manual add ok name=" + (r.device == null ? "" : r.device.name)
-                + " duplicate=" + r.duplicate);
+        r.key = sr.key;
+        r.alias = sr.alias;
+        r.cleared = sr.cleared;
+        r.unchanged = sr.unchanged;
+        r.message = sr.message;
+        Log.i(TAG, "rename ok key=" + sr.key + " aliasLen=" + (sr.alias == null ? 0 : sr.alias.length()));
         return r;
     }
 
@@ -248,9 +483,7 @@ public final class LanCastBridge {
     static boolean removeManualDevice(Context ctx, String key) {
         boolean removed = CastManualStore.remove(ctx, key);
         if (removed) {
-            synchronized (LOCK) {
-                cacheAt = 0;
-            }
+            invalidateDeviceCache();
         }
         return removed;
     }
@@ -301,9 +534,9 @@ public final class LanCastBridge {
             }
         }
         if (dev == null) {
-            // 3.5.125：手动直连设备即使缓存尚未刷新，也允许直接按 UDN 找到
+            // 3.5.125：手动直连设备即使缓存尚未刷新，也允许直接按 UDN/location 找到
             for (DlnaSender.Device m : CastManualStore.list(ctx)) {
-                if (m != null && udn.equalsIgnoreCase(m.udn)) {
+                if (m != null && deviceMatchesKey(m, udn)) {
                     dev = m;
                     break;
                 }
@@ -346,11 +579,28 @@ public final class LanCastBridge {
         r.token = token;
         r.url = url;
         r.udn = udn;
-        r.deviceName = dev.displayName();
+        r.deviceName = CastManualStore.viewName(ctx, dev);
         r.deviceIp = dev.ip == null ? "" : dev.ip;
+        try {
+            CastManualStore.markUsed(ctx, dev);
+        } catch (Throwable ignored) {
+        }
+        synchronized (LOCK) {
+            cacheAt = 0;
+        }
         Log.i(TAG, "lan cast start rel=" + rel + " file=" + r.filename + " kind=" + r.kind
                 + " mime=" + r.mime + " udn=" + udn + " startMs=" + r.startMs);
         return r;
+    }
+
+    private static boolean deviceMatchesKey(DlnaSender.Device d, String key) {
+        if (d == null || key == null) return false;
+        String k = key.trim();
+        if (k.isEmpty()) return false;
+        if (d.udn != null && k.equalsIgnoreCase(d.udn)) return true;
+        if (d.location != null && k.equals(d.location)) return true;
+        if (d.avControlUrl != null && k.equals(d.avControlUrl)) return true;
+        return k.equalsIgnoreCase(CastManualStore.keyOf(d));
     }
 
     private static void ensureEndListener() {
@@ -611,7 +861,7 @@ public final class LanCastBridge {
     }
 
     static String devicesJson(List<DeviceInfo> list) {
-        StringBuilder sb = new StringBuilder(256);
+        StringBuilder sb = new StringBuilder(512);
         sb.append("{\"ok\":true,\"devices\":[");
         if (list != null) {
             for (int i = 0; i < list.size(); i++) {
@@ -619,7 +869,16 @@ public final class LanCastBridge {
                 if (i > 0) sb.append(',');
                 sb.append("{\"name\":\"").append(js(d.name)).append("\",\"ip\":\"").append(js(d.ip))
                         .append("\",\"udn\":\"").append(js(d.udn)).append("\",\"model\":\"")
-                        .append(js(d.model)).append("\",\"manual\":").append(d.manual).append("}");
+                        .append(js(d.model)).append("\",\"manual\":").append(d.manual)
+                        .append(",\"originalName\":\"").append(js(d.originalName)).append("\"")
+                        .append(",\"alias\":\"").append(js(d.alias)).append("\"")
+                        .append(",\"displayName\":\"").append(js(d.displayName)).append("\"")
+                        .append(",\"addr\":\"").append(js(d.addr)).append("\"")
+                        .append(",\"location\":\"").append(js(d.location)).append("\"")
+                        .append(",\"online\":").append(d.online)
+                        .append(",\"latencyMs\":").append(d.latencyMs)
+                        .append(",\"lastUsed\":").append(d.lastUsed)
+                        .append(",\"lastUsedAt\":").append(d.lastUsedAt).append("}");
             }
         }
         sb.append("]}");
