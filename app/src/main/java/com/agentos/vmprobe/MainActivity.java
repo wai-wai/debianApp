@@ -234,6 +234,9 @@ public class MainActivity extends Activity {
     /* 1.9.0：「只看停了的」——总账行点一下切换；homeDownPorts 是最近一次探测到的停着的端口 */
     private boolean homeOnlyDown = false;
     private final java.util.Set<String> homeDownPorts = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+    /** 3.5.130：概览「我的服务」分页懒加载，首屏只构建 12 张卡（含每卡探测线程），其余按需展开 */
+    private static final int HOME_SVC_PAGE = 12;
+    private int homeSvcLimit = HOME_SVC_PAGE;
     /** 概览上那行「上次体检 …」：没体检过就整行不显示 */
     private TextView homeLastCheck;
     /** 概览「网络」卡里的那句结论；测一次网就换一次 */
@@ -331,6 +334,9 @@ public class MainActivity extends Activity {
     private LinearLayout filterRow;
     /** 搜索关键词，空串表示不搜 */
     private String taskKeyword = "";
+    /** 3.5.130：任务历史分页渲染，首屏只建最近 30 张卡 */
+    private static final int TASK_PAGE = 30;
+    private int taskShowLimit = TASK_PAGE;
     private EditText newInput, detailInput, termInput;
     private LinearLayout quickChips;
     private android.widget.HorizontalScrollView quickScroll;
@@ -5518,7 +5524,8 @@ public class MainActivity extends Activity {
 
     private String fsPath = "";
     private int fsSeq = 0;
-    private LinearLayout fsList;
+    private android.widget.ListView fsList;
+    private android.widget.BaseAdapter fsAdapter;
     private TextView fsPathBar;
     private static final int FS_MAX = 200;
 
@@ -5529,6 +5536,12 @@ public class MainActivity extends Activity {
     private TextView fsSelCount;
     private List<Object[]> fsLastRows;
     private int fsLastExtra = 0;
+
+    private static final class FsRowHolder {
+        LinearLayout row;
+        TextView nm;
+        TextView sz;
+    }
 
     private View buildFilesPage() {
         LinearLayout page = new LinearLayout(this);
@@ -5609,11 +5622,119 @@ public class MainActivity extends Activity {
         qlp2.bottomMargin = dp(6);
         page.addView(quick, qlp2);
 
-        ScrollView sc = new ScrollView(this);
-        fsList = new LinearLayout(this);
-        fsList.setOrientation(LinearLayout.VERTICAL);
-        sc.addView(fsList);
-        page.addView(sc, new LinearLayout.LayoutParams(
+        /* 3.5.130：200 项动态目录从 ScrollView + 全量 addView 改成 ListView 虚拟化，只构建屏幕可见行 */
+        fsList = new android.widget.ListView(this);
+        fsList.setDivider(null);
+        fsList.setDividerHeight(0);
+        fsList.setSelector(new android.graphics.drawable.ColorDrawable(0));
+        fsList.setClipToPadding(false);
+        fsList.setVerticalScrollBarEnabled(true);
+        fsAdapter = new android.widget.BaseAdapter() {
+            @Override public int getCount() {
+                int n = fsLastRows == null ? 0 : fsLastRows.size();
+                if (n == 0) return 1; // 空目录提示
+                return n + (fsLastExtra > 0 ? 1 : 0);
+            }
+            @Override public Object getItem(int position) { return position; }
+            @Override public long getItemId(int position) { return position; }
+            @Override public int getViewTypeCount() { return 3; }
+            @Override public int getItemViewType(int position) {
+                int n = fsLastRows == null ? 0 : fsLastRows.size();
+                if (n == 0) return 1;
+                if (position >= n) return 2;
+                return 0;
+            }
+            @Override public View getView(int position, View convertView, ViewGroup parent) {
+                int n = fsLastRows == null ? 0 : fsLastRows.size();
+                if (n == 0) {
+                    LinearLayout eb = emptyBox(fsLastExtra > 0 ? Icons.SAVE : Icons.FILE, "这里还是空的",
+                            fsLastExtra > 0 ? "上面那块是还没落盘的东西，稍等一下就出来"
+                                    : "点上面「＋新建」建一个文件或目录；要把手机里的文件放进来，去「我的 → 环境与备份」导入");
+                    eb.setLayoutParams(new android.widget.AbsListView.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                    return eb;
+                }
+                if (position >= n) {
+                    TextView more = new TextView(MainActivity.this);
+                    more.setText("…还有 " + fsLastExtra + " 项没显示（" + FS_MAX + " 项上限）");
+                    more.setTextColor(DIM);
+                    more.setTextSize(11f);
+                    more.setPadding(dp(6), dp(10), 0, dp(10));
+                    more.setLayoutParams(new android.widget.AbsListView.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                    return more;
+                }
+                final Object[] r = fsLastRows.get(position);
+                final File f = (File) r[0];
+                final int kind = (Integer) r[1];
+                final long size = (Long) r[2];
+                final String target = (String) r[3];
+                final String child = fsPath.isEmpty() ? f.getName() : fsPath + "/" + f.getName();
+                FsRowHolder h;
+                if (convertView != null && convertView.getTag() instanceof FsRowHolder) {
+                    h = (FsRowHolder) convertView.getTag();
+                } else {
+                    h = new FsRowHolder();
+                    LinearLayout row = new LinearLayout(MainActivity.this);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setPadding(dp(6), dp(9), dp(6), dp(9));
+                    row.setLayoutParams(new android.widget.AbsListView.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                    TextView nm = new TextView(MainActivity.this);
+                    nm.setTextSize(12.5f);
+                    nm.setTypeface(Typeface.MONOSPACE);
+                    nm.setSingleLine(true);
+                    nm.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+                    row.addView(nm, new LinearLayout.LayoutParams(0,
+                            ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                    TextView sz = new TextView(MainActivity.this);
+                    sz.setTextColor(DIM);
+                    sz.setTextSize(10.5f);
+                    sz.setPadding(dp(8), 0, 0, 0);
+                    row.addView(sz);
+                    h.row = row; h.nm = nm; h.sz = sz;
+                    row.setTag(h);
+                }
+                boolean picked = fsSelMode && fsSel.contains(child);
+                pressable(h.row, picked ? round(0x225B8CFF, 0, 8) : round(0x00000000, 0, 8));
+                String mark = fsSelMode ? (picked ? "☑ " : "☐ ") : "";
+                if (kind == 0) {
+                    h.nm.setText(mark + "▸ " + f.getName() + "/");
+                    h.nm.setTextColor(ACCENT);
+                    h.sz.setVisibility(View.GONE);
+                } else if (kind == 1) {
+                    h.nm.setText(mark + "↪ " + f.getName() + " → " + target);
+                    h.nm.setTextColor(DIM);
+                    h.sz.setVisibility(View.GONE);
+                } else {
+                    h.nm.setText(mark + "  " + f.getName());
+                    h.nm.setTextColor(TEXT);
+                    h.sz.setVisibility(View.VISIBLE);
+                    h.sz.setText(Env.human(size));
+                }
+                h.row.setOnClickListener(v -> {
+                    if (fsSelMode) {
+                        fsSelPick(child);
+                        return;
+                    }
+                    if (kind == 0) fsOpen(child);
+                    else fsFileMenu(f, child, kind == 1);
+                });
+                h.row.setOnLongClickListener(v -> {
+                    /* 选择态里长按也当勾选，手感统一；不在选择态才弹菜单 */
+                    if (fsSelMode) {
+                        fsSelPick(child);
+                        return true;
+                    }
+                    fsFileMenu(f, child, kind == 1);
+                    return true;
+                });
+                return h.row;
+            }
+        };
+        fsList.setAdapter(fsAdapter);
+        page.addView(fsList, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         /* 2.0.0：多选浮条。默认藏着，进「选择」才出来，且永远贴着列表底部 */
@@ -5793,82 +5914,8 @@ public class MainActivity extends Activity {
         if (fsList == null) return;
         fsLastRows = rows;
         fsLastExtra = extra;
-        fsList.removeAllViews();
-        if (rows.isEmpty()) {
-            LinearLayout eb = emptyBox(extra > 0 ? Icons.SAVE : Icons.FILE, "这里还是空的",
-                    extra > 0 ? "上面那块是还没落盘的东西，稍等一下就出来"
-                            : "点上面「＋新建」建一个文件或目录；要把手机里的文件放进来，去「我的 → 环境与备份」导入");
-            fsList.addView(eb);
-        }
-        for (Object[] r : rows) {
-            final File f = (File) r[0];
-            final int kind = (Integer) r[1];
-            final long size = (Long) r[2];
-            final String target = (String) r[3];
-            final String child = fsPath.isEmpty() ? f.getName() : fsPath + "/" + f.getName();
-
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(6), dp(9), dp(6), dp(9));
-            boolean picked = fsSelMode && fsSel.contains(child);
-            pressable(row, picked ? round(0x225B8CFF, 0, 8) : round(0x00000000, 0, 8));
-
-            TextView nm = new TextView(this);
-            nm.setTextSize(12.5f);
-            nm.setTypeface(Typeface.MONOSPACE);
-            nm.setSingleLine(true);
-            nm.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-            String mark = fsSelMode ? (picked ? "☑ " : "☐ ") : "";
-            if (kind == 0) {
-                nm.setText(mark + "▸ " + f.getName() + "/");
-                nm.setTextColor(ACCENT);
-            } else if (kind == 1) {
-                nm.setText(mark + "↪ " + f.getName() + " → " + target);
-                nm.setTextColor(DIM);
-            } else {
-                nm.setText(mark + "  " + f.getName());
-                nm.setTextColor(TEXT);
-            }
-            row.addView(nm, new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-            if (kind == 2) {
-                TextView sz = new TextView(this);
-                sz.setText(Env.human(size));
-                sz.setTextColor(DIM);
-                sz.setTextSize(10.5f);
-                sz.setPadding(dp(8), 0, 0, 0);
-                row.addView(sz);
-            }
-
-            row.setOnClickListener(v -> {
-                if (fsSelMode) {
-                    fsSelPick(child);
-                    return;
-                }
-                if (kind == 0) fsOpen(child);
-                else fsFileMenu(f, child, kind == 1);
-            });
-            row.setOnLongClickListener(v -> {
-                /* 选择态里长按也当勾选，手感统一；不在选择态才弹菜单 */
-                if (fsSelMode) {
-                    fsSelPick(child);
-                    return true;
-                }
-                fsFileMenu(f, child, kind == 1);
-                return true;
-            });
-            fsList.addView(row);
-        }
-        if (extra > 0) {
-            TextView more = new TextView(this);
-            more.setText("…还有 " + extra + " 项没显示（" + FS_MAX + " 项上限）");
-            more.setTextColor(DIM);
-            more.setTextSize(11f);
-            more.setPadding(dp(6), dp(10), 0, 0);
-            fsList.addView(more);
-        }
+        if (fsAdapter != null) fsAdapter.notifyDataSetChanged();
+        fsList.setSelection(0);
     }
 
     /** 文件页某个目录直接开终端：写进 cwd 记忆，再重开会话让 startTerm 自己 cd 过去 */
@@ -6036,7 +6083,12 @@ public class MainActivity extends Activity {
         } else {
             toast("已退出选择");
         }
-        fsOpen(fsPath);   // 重列一遍，把每行前面的 ☐ 画上/擦掉
+        if (fsAdapter != null && fsLastRows != null) {
+            /* 3.5.130：只重绑可见行，不再重新扫目录、不丢滚动位置 */
+            fsAdapter.notifyDataSetChanged();
+        } else {
+            fsOpen(fsPath);
+        }
     }
 
     private void fsSelPick(String rel) {
@@ -6048,7 +6100,7 @@ public class MainActivity extends Activity {
             fsSel.add(rel);
         }
         fsSelUpdateBar();
-        renderFsRows(fsLastRows == null ? new ArrayList<>() : fsLastRows, fsLastExtra);
+        if (fsAdapter != null) fsAdapter.notifyDataSetChanged();
     }
 
     private void fsSelUpdateBar() {
@@ -6059,8 +6111,13 @@ public class MainActivity extends Activity {
             return;
         }
         int dirs = 0;
-        for (String rel : fsSel) {
-            if (fileInRootfs(rel).isDirectory()) dirs++;
+        if (fsLastRows != null) {
+            for (Object[] r : fsLastRows) {
+                if (((Integer) r[1]) != 0) continue;
+                File f = (File) r[0];
+                String child = fsPath.isEmpty() ? f.getName() : fsPath + "/" + f.getName();
+                if (fsSel.contains(child)) dirs++;
+            }
         }
         String what = dirs == 0 ? (n + " 个文件")
                 : (dirs == n ? (n + " 个目录") : (n + " 项（含 " + dirs + " 个目录）"));
@@ -9539,6 +9596,7 @@ public class MainActivity extends Activity {
             renderStore();
         }
         if (homeSvcBox == null || homeSvcTitle == null) return;
+        long perfStart = PagePerf.now();
         java.util.List<String[]> list = myServices();
         homeLanIp = list.isEmpty() ? "" : lanIp();
         refreshLanPortalSubtitle();
@@ -9723,6 +9781,7 @@ public class MainActivity extends Activity {
             homeSvcBox.addView(emptyBox(Icons.PLUG, "还没有登记服务",
                     "从模板装的服务会自动出现在这里；在终端或脚本里起的，点右上「＋ 添加」填个端口，"
                             + "就能在这儿看状态、看日志、开机自启"));
+            PagePerf.logIfSlow("home_services_empty", perfStart, homeSvcBox);
             return;
         }
         /* 只提示一次：真点进过详情页就不再唠叨。摆在列表顶上，不用滚到底才看得见 */
@@ -9743,11 +9802,19 @@ public class MainActivity extends Activity {
             tip.setPadding(dp(6), dp(8), dp(6), dp(4));
             homeSvcBox.addView(tip);
         }
+        /* 3.5.130：先筛出本次真正要渲染的服务；大列表只先画前 12 张，避免一次 inflate 上百个卡片 View 并起上百个探测线程 */
+        java.util.List<String[]> matched = new java.util.ArrayList<>();
+        for (String[] s : list) {
+            if (homeOnlyDown && !homeDownPorts.contains(s[1])) continue;
+            matched.add(s);
+        }
+        int svcLimit = Math.min(matched.size(), Math.max(HOME_SVC_PAGE, homeSvcLimit));
         int shown = 0;
         /* 3.4.73：手机 / 平板竖屏两列；平板横屏（>=1000dp）三列 */
         final int homeCols = getResources().getConfiguration().screenWidthDp >= 1000 ? 3 : 2;
         LinearLayout gridRow = null;
-        for (final String[] s : list) {
+        for (int svcIdx = 0; svcIdx < svcLimit; svcIdx++) {
+            final String[] s = matched.get(svcIdx);
             /* 1.9.0：只看停了的——按最近一次探测结果过滤；从「全部」切过来时会先空跑一次把集合探准 */
             if (homeOnlyDown && !homeDownPorts.contains(s[1])) continue;
 
@@ -9950,6 +10017,19 @@ public class MainActivity extends Activity {
                 gridRow.addView(new View(this), slp);
             }
         }
+        if (svcLimit < matched.size()) {
+            int more = matched.size() - svcLimit;
+            TextView moreBtn = ghostBtn("显示其余 " + more + " 个服务（共 " + list.size() + " 个）", ACCENT, v -> {
+                homeSvcLimit += HOME_SVC_PAGE * 2;
+                refreshHomeServices();
+            });
+            moreBtn.setTextSize(12f);
+            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            mlp.topMargin = dp(10);
+            homeSvcBox.addView(moreBtn, mlp);
+        }
+        PagePerf.logIfSlow("home_services", perfStart, homeSvcBox);
     }
 
     /* 占用量先做出来、按版本开关：0.69.0 只发周期任务，0.70.0 再放出来，两个版本的 README 才各自对得上 */
@@ -19477,39 +19557,47 @@ public class MainActivity extends Activity {
 
     /* 1.2.0：清 /tmp 要先问一遍——它是临时区，删了不影响已装的服务和配置，但正在跑的东西可能用到 */
     private void confirmClearTmp() {
-        long[] u = dirUsage("tmp");
-        if (u[1] == 0) {
-            toast("/tmp 里没有文件");
-            return;
-        }
-        new AlertDialog.Builder(this)
-                .setTitle("清空 /tmp")
-                .setMessage("会删掉 /tmp 里的 " + u[1] + " 个文件和目录（约 " + humanBytes(u[0])
-                        + "），/tmp 目录本身留着。\n\n临时文件、下载到一半的残留都在这里；已装的服务、配置和 /opt 里的程序不受影响。")
-                .setPositiveButton("清空", (d, w) -> {
-                    new Thread(() -> {
-                        File dir = new File(new File(getFilesDir(), "rootfs"), "tmp");
-                        File[] kids = dir.listFiles();
-                        int n = 0;
-                        if (kids != null) {
-                            for (File k : kids) {
-                                try {
-                                    deleteTree(k);
-                                    n++;
-                                } catch (Throwable ignored) {
+        /* 3.5.130：目录递归统计移到后台线程，避免大 /tmp 在主线程扫盘 */
+        new Thread(() -> {
+            final long[] u = dirUsage("tmp");
+            final int cnt = (int) u[1];
+            final long bytes = u[0];
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (cnt == 0) {
+                    toast("/tmp 里没有文件");
+                    return;
+                }
+                new AlertDialog.Builder(this)
+                        .setTitle("清空 /tmp")
+                        .setMessage("会删掉 /tmp 里的 " + cnt + " 个文件和目录（约 " + humanBytes(bytes)
+                                + "），/tmp 目录本身留着。\n\n临时文件、下载到一半的残留都在这里；已装的服务、配置和 /opt 里的程序不受影响。")
+                        .setPositiveButton("清空", (d, w) -> {
+                            new Thread(() -> {
+                                File dir = new File(new File(getFilesDir(), "rootfs"), "tmp");
+                                File[] kids = dir.listFiles();
+                                int n = 0;
+                                if (kids != null) {
+                                    for (File k : kids) {
+                                        try {
+                                            deleteTree(k);
+                                            n++;
+                                        } catch (Throwable ignored) {
+                                        }
+                                    }
                                 }
-                            }
-                        }
-                        final int cnt = n;
-                        ui.post(() -> {
-                            toast("清掉了 " + cnt + " 项，释放约 " + humanBytes(u[0]));
-                            topDirsAt = 0L;
-                            refreshTopDirs();
-                        });
-                    }, "clear-tmp").start();
-                })
-                .setNegativeButton("算了", null)
-                .show();
+                                final int c2 = n;
+                                ui.post(() -> {
+                                    toast("清掉了 " + c2 + " 项，释放约 " + humanBytes(bytes));
+                                    topDirsAt = 0L;
+                                    refreshTopDirs();
+                                });
+                            }, "clear-tmp").start();
+                        })
+                        .setNegativeButton("算了", null)
+                        .show();
+            });
+        }, "tmp-usage").start();
     }
 
     /* 1.3.0：一键瘦身——只动「能再生的东西」：/tmp 里除运行记录外的临时文件、超大日志（截尾）、模板下载缓存。
@@ -19517,91 +19605,102 @@ public class MainActivity extends Activity {
     private void confirmSlimDown() {
         final File rootfs = new File(getFilesDir(), "rootfs");
         final File tmp = new File(rootfs, "tmp");
-        /* 1) /tmp 里能清的：除 agentos-* 之外的全部 */
-        long szTmpFree = 0;
-        int nTmpFree = 0;
-        File[] kids = tmp.listFiles();
-        if (kids != null) for (File k : kids) {
-            if (k.getName().startsWith("agentos-")) continue;
-            long[] u = usageOf(k);
-            szTmpFree += u[0];
-            nTmpFree += (int) u[1];
-        }
-        /* 2) 大日志：/tmp 与 /var/log 下大于 1 MB 的 .log，截到尾部 */
-        final ArrayList<File> big = new ArrayList<>();
-        long szLog = 0;
-        File[] dirs = new File[]{tmp, new File(rootfs, "var/log")};
-        for (File dir : dirs) {
-            File[] ls = dir.listFiles();
-            if (ls == null) continue;
-            for (File f : ls) {
-                if (!f.isFile() || f.length() < (1L << 20)) continue;
-                if (!f.getName().endsWith(".log")) continue;
-                big.add(f);
-                szLog += f.length();
+        /* 3.5.130：统计 /tmp、大日志、模板缓存要递归扫盘，统一挪到后台线程后再弹确认框 */
+        new Thread(() -> {
+            /* 1) /tmp 里能清的：除 agentos-* 之外的全部 */
+            long szTmpFree = 0;
+            int nTmpFree = 0;
+            File[] kids = tmp.listFiles();
+            if (kids != null) for (File k : kids) {
+                if (k.getName().startsWith("agentos-")) continue;
+                long[] u = usageOf(k);
+                szTmpFree += u[0];
+                nTmpFree += (int) u[1];
             }
-        }
-        final long szTpl = tplCacheTotal();
-        final int nTpl = tplCacheCount();
-        if (szTmpFree == 0 && szLog == 0 && szTpl == 0) {
-            toast("没什么能瘦的：临时文件、大日志、模板缓存都不占地方");
-            return;
-        }
-        StringBuilder m = new StringBuilder();
-        m.append("/tmp 里的临时文件　").append(Env.human(szTmpFree))
-                .append("（").append(nTmpFree).append(" 项）\n")
-                .append("超大的日志　").append(Env.human(szLog))
-                .append("（").append(big.size()).append(" 个，只留尾部 200 行）\n")
-                .append("模板下载缓存　").append(Env.human(szTpl))
-                .append(nTpl > 0 ? "（" + nTpl + " 份）" : "（没有）").append("\n\n")
-                .append("只动这三样：已装的服务、配置、/opt 里的程序都不碰，/tmp 里正在用的日志和 pid 留着。\n")
-                .append("合计能省约 ").append(Env.human(szTmpFree + szLog + szTpl)).append("。");
-        new AlertDialog.Builder(this)
-                .setTitle("瘦身")
-                .setMessage(m.toString())
-                .setPositiveButton("瘦身", (d, w) -> {
-                    if (runner.runningCount() > 0) {
-                        toast("有任务在跑，等结束再瘦身");
-                        return;
-                    }
-                    new Thread(() -> {
-                        int nTmp = 0;
-                        long freedTmp = 0;
-                        File[] ks = tmp.listFiles();
-                        if (ks != null) for (File k : ks) {
-                            if (k.getName().startsWith("agentos-")) continue;   // 运行记录不删
-                            long[] u = usageOf(k);
-                            deleteTree(k);
-                            nTmp++;
-                            freedTmp += u[0];
-                        }
-                        int nLog = 0;
-                        long freedLog = 0;
-                        for (File f : big) {
-                            long got = cutLogTail(f, 200);
-                            if (got > 0) {
-                                nLog++;
-                                freedLog += got;
+            /* 2) 大日志：/tmp 与 /var/log 下大于 1 MB 的 .log，截到尾部 */
+            final ArrayList<File> big = new ArrayList<>();
+            long szLog = 0;
+            File[] dirs = new File[]{tmp, new File(rootfs, "var/log")};
+            for (File dir : dirs) {
+                File[] ls = dir.listFiles();
+                if (ls == null) continue;
+                for (File f : ls) {
+                    if (!f.isFile() || f.length() < (1L << 20)) continue;
+                    if (!f.getName().endsWith(".log")) continue;
+                    big.add(f);
+                    szLog += f.length();
+                }
+            }
+            final long szTpl = tplCacheTotal();
+            final int nTpl = tplCacheCount();
+            final long fTmp = szTmpFree;
+            final int fNTmp = nTmpFree;
+            final long fLog = szLog;
+            final long fTpl = szTpl;
+            final int fNTpl = nTpl;
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (fTmp == 0 && fLog == 0 && fTpl == 0) {
+                    toast("没什么能瘦的：临时文件、大日志、模板缓存都不占地方");
+                    return;
+                }
+                StringBuilder m = new StringBuilder();
+                m.append("/tmp 里的临时文件　").append(Env.human(fTmp))
+                        .append("（").append(fNTmp).append(" 项）\n")
+                        .append("超大的日志　").append(Env.human(fLog))
+                        .append("（").append(big.size()).append(" 个，只留尾部 200 行）\n")
+                        .append("模板下载缓存　").append(Env.human(fTpl))
+                        .append(fNTpl > 0 ? "（" + fNTpl + " 份）" : "（没有）").append("\n\n")
+                        .append("只动这三样：已装的服务、配置、/opt 里的程序都不碰，/tmp 里正在用的日志和 pid 留着。\n")
+                        .append("合计能省约 ").append(Env.human(fTmp + fLog + fTpl)).append("。");
+                new AlertDialog.Builder(this)
+                        .setTitle("瘦身")
+                        .setMessage(m.toString())
+                        .setPositiveButton("瘦身", (d, w) -> {
+                            if (runner.runningCount() > 0) {
+                                toast("有任务在跑，等结束再瘦身");
+                                return;
                             }
-                        }
-                        if (nTpl > 0) for (Templates.Tpl t : Templates.all()) clearTplCache(t, false);
-                        final int fNt = nTmp, fNl = nLog;
-                        final long fTt = freedTmp, fTl = freedLog;
-                        ui.post(() -> {
-                            appendLog("瘦身：清 /tmp " + fNt + " 项（" + Env.human(fTt) + "），截日志 " + fNl
-                                    + " 个（省 " + Env.human(fTl) + "），清模板缓存 " + nTpl + " 份（"
-                                    + Env.human(szTpl) + "）");
-                            toast("瘦身完：省了约 " + Env.human(fTt + fTl + szTpl)
-                                    + "（临时文件 " + Env.human(fTt) + " / 日志 " + Env.human(fTl)
-                                    + " / 模板缓存 " + Env.human(szTpl) + "）");
-                            topDirsAt = 0L;
-                            refreshTopDirs();
-                            refreshStorage();
-                        });
-                    }, "slim-down").start();
-                })
-                .setNegativeButton("算了", null)
-                .show();
+                            new Thread(() -> {
+                                int nTmp = 0;
+                                long freedTmp = 0;
+                                File[] ks = tmp.listFiles();
+                                if (ks != null) for (File k : ks) {
+                                    if (k.getName().startsWith("agentos-")) continue;   // 运行记录不删
+                                    long[] u = usageOf(k);
+                                    deleteTree(k);
+                                    nTmp++;
+                                    freedTmp += u[0];
+                                }
+                                int nLog = 0;
+                                long freedLog = 0;
+                                for (File f : big) {
+                                    long got = cutLogTail(f, 200);
+                                    if (got > 0) {
+                                        nLog++;
+                                        freedLog += got;
+                                    }
+                                }
+                                if (fNTpl > 0) for (Templates.Tpl t : Templates.all()) clearTplCache(t, false);
+                                final int fNt = nTmp, fNl = nLog;
+                                final long fTt = freedTmp, fTl = freedLog;
+                                ui.post(() -> {
+                                    appendLog("瘦身：清 /tmp " + fNt + " 项（" + Env.human(fTt) + "），截日志 " + fNl
+                                            + " 个（省 " + Env.human(fTl) + "），清模板缓存 " + fNTpl + " 份（"
+                                            + Env.human(fTpl) + "）");
+                                    toast("瘦身完：省了约 " + Env.human(fTt + fTl + fTpl)
+                                            + "（临时文件 " + Env.human(fTt) + " / 日志 " + Env.human(fTl)
+                                            + " / 模板缓存 " + Env.human(fTpl) + "）");
+                                    topDirsAt = 0L;
+                                    refreshTopDirs();
+                                    refreshStorage();
+                                });
+                            }, "slim-down").start();
+                        })
+                        .setNegativeButton("算了", null)
+                        .show();
+            });
+        }, "slim-scan").start();
     }
 
     /** 一个文件/目录占多少、含几个条目（瘦身报账用，跟 dirUsage 同一套走法） */
@@ -19684,6 +19783,7 @@ public class MainActivity extends Activity {
 
     private void renderSvcPage() {
         if (svcBody == null) return;
+        long perfT0 = PagePerf.now();
         /* 3.4.87：进新服务回顶；同一页里切开关/刷新状态重画时保住滚动位置 */
         int keepY = svcOpenTop ? 0 : (svcScroll == null ? 0 : svcScroll.getScrollY());
         svcOpenTop = false;
@@ -19939,22 +20039,32 @@ public class MainActivity extends Activity {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             clp0.topMargin = dp(10);
             /* 3.4.68：maccms 缓存行把包内版本也亮出来——「没有版本标记」= 老缓存，下次装站会自动换新 */
-            String cvText = "";
-            if (cacheTpl != null && "maccms".equals(cacheTpl.key)) {
-                File cf = new File(getFilesDir(), "rootfs" + cacheTpl.saveAs);
-                if (cf.isFile()) {
-                    String cv2 = zipInnerVer(cf);
-                    cvText = " · 包版本 " + (cv2 == null ? "无标记（旧，装站会自动重下）" : "v" + cv2);
-                }
-            }
-            TextView cw = new TextView(this);
-            cw.setText("下载缓存 " + Env.human(cacheSz) + "（" + cacheTpl.saveAs.substring(
-                    cacheTpl.saveAs.lastIndexOf('/') + 1) + cvText + "）\n"
+            String cacheName = cacheTpl.saveAs.substring(cacheTpl.saveAs.lastIndexOf('/') + 1);
+            String baseCacheText = "下载缓存 " + Env.human(cacheSz) + "（" + cacheName + "）\n"
                     + "留着下次重装这个模板不用再下；清掉不影响已经跑起来的服务，只是下次要重下 "
-                    + Env.human(cacheSz) + "。");
+                    + Env.human(cacheSz) + "。";
+            final TextView cw = new TextView(this);
+            cw.setText(baseCacheText);
             cw.setTextColor(DIM);
             cw.setTextSize(11f);
             cbox.addView(cw);
+            /* 3.5.130：打开模板 zip 读包内版本是磁盘 IO，移到后台线程再补写 */
+            if (cacheTpl != null && "maccms".equals(cacheTpl.key)) {
+                File cf = new File(getFilesDir(), "rootfs" + cacheTpl.saveAs);
+                if (cf.isFile()) {
+                    final String cacheNameF = cacheName;
+                    new Thread(() -> {
+                        final String cv2 = zipInnerVer(cf);
+                        final String cvText = " · 包版本 " + (cv2 == null ? "无标记（旧，装站会自动重下）" : "v" + cv2);
+                        ui.post(() -> {
+                            if (isFinishing() || isDestroyed() || cw.getParent() == null) return;
+                            cw.setText("下载缓存 " + Env.human(cacheSz) + "（" + cacheNameF + cvText + "）\n"
+                                    + "留着下次重装这个模板不用再下；清掉不影响已经跑起来的服务，只是下次要重下 "
+                                    + Env.human(cacheSz) + "。");
+                        });
+                    }, "tpl-zip-ver").start();
+                }
+            }
             LinearLayout crow = new LinearLayout(this);
             crow.setOrientation(LinearLayout.HORIZONTAL);
             LinearLayout.LayoutParams rlp0 = new LinearLayout.LayoutParams(
@@ -20618,6 +20728,7 @@ public class MainActivity extends Activity {
         svcOutView.setPadding(dp(10), dp(10), dp(10), dp(10));
         svcOutView.setTextIsSelectable(true);
         svcBody.addView(svcOutView);
+        PagePerf.logIfSlow("svc_detail:" + port, perfT0, svcBody);
     }
 
     /** 按端口找当前登记的那一行（开关切换后要拿最新的自启/守夜状态） */
@@ -23661,12 +23772,20 @@ public class MainActivity extends Activity {
         lp.topMargin = dp(10);
         box.setLayoutParams(lp);
 
-        MaccmsSiteGuard.Status st = MaccmsSiteGuard.inspect(this);
-        TextView info = new TextView(this);
-        info.setText(maccmsSiteGuardText(st));
+        /* 3.5.130：inspect 要读模板/include/nginx 多份文件，移到后台线程，主线程只更新文本 */
+        final TextView info = new TextView(this);
+        info.setText("网站会员入口自愈：正在检测…");
         info.setTextColor(TEXT);
         info.setTextSize(12f);
         box.addView(info);
+        new Thread(() -> {
+            final MaccmsSiteGuard.Status st = MaccmsSiteGuard.inspect(this);
+            final String text = maccmsSiteGuardText(st);
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed() || info.getParent() == null) return;
+                info.setText(text);
+            });
+        }, "site-guard-inspect").start();
 
         TextView act = new TextView(this);
         act.setText("修复网站 ›");
@@ -23681,7 +23800,7 @@ public class MainActivity extends Activity {
                 appendLog("site-guard[manual]: " + r.message);
                 ui.post(() -> {
                     if (isFinishing() || isDestroyed()) return;
-                    info.setText(maccmsSiteGuardText(r.status));
+                    if (info.getParent() != null) info.setText(maccmsSiteGuardText(r.status));
                     act.setEnabled(true);
                     act.setText("重新修复网站 ›");
                     toast(r.message);
@@ -23702,47 +23821,91 @@ public class MainActivity extends Activity {
         lp.topMargin = dp(10);
         box.setLayoutParams(lp);
 
-        DplayerSync.Status st = DplayerSync.inspect(this);
-        StringBuilder sb = new StringBuilder();
-        sb.append("播放页投屏脚本：").append(st.state);
-        if (!st.detail.isEmpty()) sb.append("\n").append(st.detail);
-        if (st.installed) {
-            sb.append("\n站点: ").append(st.targetExists
-                    ? "dplayer.html " + Math.max(1, st.targetSize / 1024) + "KB · "
-                    + (st.targetVersion.isEmpty() ? "无版本标记" : "v" + st.targetVersion)
-                    : "缺失");
-            sb.append(" · 模板: ").append(st.templateSize > 0 ? Math.max(1, st.templateSize / 1024) + "KB · " : "")
-                    .append(st.templateVersion.isEmpty() ? "当前打包版" : "v" + st.templateVersion);
-            if (!st.targetHash.isEmpty() && !st.templateHash.isEmpty()) {
-                sb.append("\nhash 站点 ").append(st.targetHash.substring(0, Math.min(8, st.targetHash.length())))
-                        .append(" / 模板 ").append(st.templateHash.substring(0, Math.min(8, st.templateHash.length())));
-            }
-            sb.append(" · 日志 /var/log/agentos-dplayer-sync.log");
-        }
-        TextView info = new TextView(this);
-        info.setText(sb.toString());
+        final TextView info = new TextView(this);
+        info.setText("播放页投屏脚本：正在检测…");
         info.setTextColor(TEXT);
         info.setTextSize(12f);
         box.addView(info);
 
-        TextView act = new TextView(this);
-        act.setText(st.upToDate ? "重新检查 / 同步 ›" : "立即同步最新脚本 ›");
+        final TextView act = new TextView(this);
+        act.setText("检查中…");
         act.setTextColor(ACCENT);
         act.setTextSize(12f);
         act.setPadding(0, dp(6), 0, 0);
+        act.setEnabled(false);
         act.setOnClickListener(v -> maccmsDplayerAction(false));
         box.addView(act);
 
-        if (st.backupExists) {
-            TextView rb = new TextView(this);
-            rb.setText("回滚到同步前备份 ›");
-            rb.setTextColor(Color.parseColor("#FFB86B"));
-            rb.setTextSize(12f);
-            rb.setPadding(0, dp(4), 0, 0);
-            rb.setOnClickListener(v -> maccmsDplayerAction(true));
-            box.addView(rb);
-        }
+        final TextView rb = new TextView(this);
+        rb.setText("回滚到同步前备份 ›");
+        rb.setTextColor(Color.parseColor("#FFB86B"));
+        rb.setTextSize(12f);
+        rb.setPadding(0, dp(4), 0, 0);
+        rb.setVisibility(View.GONE);
+        rb.setOnClickListener(v -> maccmsDplayerAction(true));
+        box.addView(rb);
+
+        /* 3.5.130：DplayerSync.inspect 要读站点/模板文件并算 hash，移到后台线程 */
+        new Thread(() -> {
+            final DplayerSync.Status st = DplayerSync.inspect(this);
+            final StringBuilder sb = new StringBuilder();
+            sb.append("播放页投屏脚本：").append(st.state);
+            if (!st.detail.isEmpty()) sb.append("\n").append(st.detail);
+            if (st.installed) {
+                sb.append("\n站点: ").append(st.targetExists
+                        ? "dplayer.html " + Math.max(1, st.targetSize / 1024) + "KB · "
+                        + (st.targetVersion.isEmpty() ? "无版本标记" : "v" + st.targetVersion)
+                        : "缺失");
+                sb.append(" · 模板: ").append(st.templateSize > 0 ? Math.max(1, st.templateSize / 1024) + "KB · " : "")
+                        .append(st.templateVersion.isEmpty() ? "当前打包版" : "v" + st.templateVersion);
+                if (!st.targetHash.isEmpty() && !st.templateHash.isEmpty()) {
+                    sb.append("\nhash 站点 ").append(st.targetHash.substring(0, Math.min(8, st.targetHash.length())))
+                            .append(" / 模板 ").append(st.templateHash.substring(0, Math.min(8, st.templateHash.length())));
+                }
+                sb.append(" · 日志 /var/log/agentos-dplayer-sync.log");
+            }
+            final String text = sb.toString();
+            final boolean upToDate = st.upToDate;
+            final boolean backupExists = st.backupExists;
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed() || info.getParent() == null) return;
+                info.setText(text);
+                act.setEnabled(true);
+                act.setText(upToDate ? "重新检查 / 同步 ›" : "立即同步最新脚本 ›");
+                rb.setVisibility(backupExists ? View.VISIBLE : View.GONE);
+            });
+        }, "dplayer-inspect").start();
         return box;
+    }
+
+    private void loadSiteBackupInfo(final TextView info) {
+        new Thread(() -> {
+            File bkDir = fileInRootfs("/opt/backups");
+            File[] bks = bkDir.listFiles();
+            int n = 0;
+            long total = 0;
+            long lastMod = 0;
+            String lastName = "";
+            if (bks != null) {
+                for (File f : bks) {
+                    if (!f.getName().endsWith(".tar.gz")) continue;
+                    n++;
+                    total += f.length();
+                    if (f.lastModified() > lastMod) {
+                        lastMod = f.lastModified();
+                        lastName = f.getName();
+                    }
+                }
+            }
+            final String text = n == 0
+                    ? "站点备份 · 还没有备份\n「立即备份」把数据库 + 站点配置打成一个包（/opt/backups/）"
+                    : "站点备份 · " + n + " 份 · 共 " + humanBytes(total)
+                            + (lastName.isEmpty() ? "" : "\n最新: " + lastName);
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed() || info.getParent() == null) return;
+                info.setText(text);
+            });
+        }, "site-backup-scan").start();
     }
 
     private View siteBackupCard() {
@@ -23753,31 +23916,12 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = dp(10);
-        TextView info = new TextView(this);
-        File bkDir = fileInRootfs("/opt/backups");
-        File[] bks = bkDir.listFiles();
-        int n = 0;
-        long total = 0;
-        long lastMod = 0;
-        String lastName = "";
-        if (bks != null) {
-            for (File f : bks) {
-                if (!f.getName().endsWith(".tar.gz")) continue;
-                n++;
-                total += f.length();
-                if (f.lastModified() > lastMod) {
-                    lastMod = f.lastModified();
-                    lastName = f.getName();
-                }
-            }
-        }
-        info.setText(n == 0
-                ? "站点备份 · 还没有备份\n「立即备份」把数据库 + 站点配置打成一个包（/opt/backups/）"
-                : "站点备份 · " + n + " 份 · 共 " + humanBytes(total)
-                        + (lastName.isEmpty() ? "" : "\n最新: " + lastName));
+        final TextView info = new TextView(this);
+        info.setText("站点备份 · 正在清点…");
         info.setTextColor(TEXT);
         info.setTextSize(12f);
         box.addView(info);
+        loadSiteBackupInfo(info);
         TextView act = new TextView(this);
         act.setText("立即备份 ›");
         act.setTextColor(ACCENT);
@@ -23789,27 +23933,7 @@ public class MainActivity extends Activity {
             ui.postDelayed(() -> {
                 if (info.getParent() == null) return;
                 String out = svcOutView != null ? svcOutView.getText().toString() : "";
-                if (out.contains("BACKUP-OK")) {
-                    File bk = fileInRootfs("/opt/backups");
-                    File[] bs = bk.listFiles();
-                    int c = 0;
-                    long sz = 0;
-                    String nm = "";
-                    long lm = 0;
-                    if (bs != null) {
-                        for (File f : bs) {
-                            if (!f.getName().endsWith(".tar.gz")) continue;
-                            c++;
-                            sz += f.length();
-                            if (f.lastModified() > lm) {
-                                lm = f.lastModified();
-                                nm = f.getName();
-                            }
-                        }
-                    }
-                    info.setText("站点备份 · " + c + " 份 · 共 " + humanBytes(sz)
-                            + (nm.isEmpty() ? "" : "\n最新: " + nm));
-                }
+                if (out.contains("BACKUP-OK")) loadSiteBackupInfo(info);
             }, 8000);
         });
         box.addView(act);
@@ -28517,6 +28641,7 @@ public class MainActivity extends Activity {
     }
 
     private void selectTab(int i) {
+        long perfT0 = PagePerf.now();
         tab = i;
         pageTasks.setVisibility(i == 0 ? View.VISIBLE : View.GONE);
         pageTerm.setVisibility(i == 1 ? View.VISIBLE : View.GONE);
@@ -28572,6 +28697,25 @@ public class MainActivity extends Activity {
         if (i == 5) { refreshNotifyState(); refreshBatteryState(); }
         if (i == 3) refreshBackupInfo();
         if (i == 4) fsOpen(fsPath);
+        /* 3.5.130：记录单页渲染超过 300ms 的页面与子 View 数量（Logcat tag AgentOSPerf） */
+        View pv;
+        String pn;
+        switch (i) {
+            case 0: pv = pageTasks; pn = "tasks"; break;
+            case 1: pv = pageTerm; pn = "term"; break;
+            case 2: pv = pagePkg; pn = "pkg"; break;
+            case 3: pv = pageEnv; pn = "env"; break;
+            case 4: pv = pageFiles; pn = "files"; break;
+            case 5: pv = pageSettings; pn = "settings"; break;
+            case 6: pv = pageHome; pn = "home"; break;
+            case 7: pv = pageFunc; pn = "func"; break;
+            case 8: pv = pageSvc; pn = "svc"; break;
+            case 9: pv = pageMore; pn = "more"; break;
+            case TAB_STORE: pv = pageStore; pn = "store"; break;
+            case TAB_PEERS: pv = pagePeers; pn = "peers"; break;
+            default: pv = null; pn = "tab" + i;
+        }
+        PagePerf.logIfSlow("tab:" + pn, perfT0, pv);
     }
 
     private void styleTab(TextView t, boolean active) {
@@ -29078,6 +29222,7 @@ public class MainActivity extends Activity {
         /* 3.4.87：后台任务开始/结束触发刷新时保住正在看的位置；搜索/筛选刻意回顶 */
         int keepY = 0;
         if (taskScroll != null && !taskScrollTopPending) keepY = taskScroll.getScrollY();
+        if (taskScrollTopPending) taskShowLimit = TASK_PAGE;
         taskScrollTopPending = false;
         updateParallelHint();
         List<TaskRunner.Task> all = runner.tasks();
@@ -29128,7 +29273,20 @@ public class MainActivity extends Activity {
             listContainer.addView(box);
             return;
         }
-        for (TaskRunner.Task t : all) listContainer.addView(card(t));
+        int taskLimit = Math.min(all.size(), Math.max(TASK_PAGE, taskShowLimit));
+        for (int i = 0; i < taskLimit; i++) listContainer.addView(card(all.get(i)));
+        if (taskLimit < all.size()) {
+            TextView more = ghostBtn("显示更早的 " + (all.size() - taskLimit) + " 条任务（共 " + all.size() + " 条）",
+                    ACCENT, v -> {
+                        taskShowLimit += TASK_PAGE * 2;
+                        refreshList();
+                    });
+            more.setTextSize(12f);
+            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            mlp.bottomMargin = dp(8);
+            listContainer.addView(more, mlp);
+        }
     }
 
     /** 并行占用条：没有运行中的任务就整行收起，免得空着占地方 */
