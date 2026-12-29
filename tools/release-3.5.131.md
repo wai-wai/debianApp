@@ -47,9 +47,9 @@
 | apk.part11 | 7,562,172 | `9a63da7bb92097de4b390ce6d2fbc55a425b5c8127276d746852ccecdf5b3f6a` |
 
 ## 发版
-- Gitee Release `v3.5.131`（id 待回填）：待上传后回填。
-- 旧版清理：待清理 `v3.5.130` 的 13 个旧 APK 分卷附件（保留说明/tag/本地备份）。
-- 匿名校验：待回填。
+- Gitee Release `v3.5.131`（id `1538382`）：https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.131
+- 附件 13 个（`apk-manifest.json` + `apk.part0`~`apk.part11`，附件 id `4432088/4432090/4432091/4432092/4432094/4432095/4432096/4432098/4432102/4432105/4432108/4432111/4432112`）；匿名逐卷下载与整包重组校验 `total 192111548 full_sha_ok True all_ok True`（日志 `artifacts/3.5.131-test/release-verify.log`）。
+- 旧版清理：已清理 `v3.5.130` 的 13 个旧 APK 分卷附件（日志 `artifacts/_del_35130_attachments.log`，编辑页附件数 13 → 0，Release 说明/tag/本地备份保留）；受 Gitee 1GB 附件配额限制，先清理旧附件再上传并校验通过。
 
 ## 真机待补（晚上统一执行）
 - 见 `tools/night-regression-3.5.131.md`：真实 maccms 站点运行态体检/一键修复/重新体检/重启持久化、`mac_group`/分类授权/302 实测、站点首页与后台可访问性；同时累积 3.5.130（性能/ANR）、3.5.129、3.5.128、接收端 1.0.5 夜间清单。
