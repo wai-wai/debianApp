@@ -56,9 +56,11 @@
 | apk.part11 | 7,495,813 | `fd5b6b154b19164d3ecdb98df43e2f98995626d9722cf30f622523040d175ad3` |
 
 ## 4. Gitee 发版与附件清理
-- Gitee Release：待上传后回填（tag `v3.5.125`，13 个附件 = 12 分卷 + `apk-manifest.json`）。
-- 发版后使用 `_verify_35125.py` 匿名逐卷与整包重组校验，预期输出 `all_ok True`。
-- 旧版清理：待发布完成后清理 `v3.5.124` 的 13 个旧 APK 分卷附件（Release 说明/tag/本地备份保留）。
+- Gitee Release：`v3.5.125`，Release id `1534599`，地址 `https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.125`，tag `v3.5.125` 已推送。
+- 附件：13 个（`apk-manifest.json` + `apk.part0`~`apk.part11`），Release 编辑页核对 13 个附件齐全。
+- 匿名校验：`artifacts/_verify_35125.py` 逐卷 SHA-256 + 整包重组输出 `total 192045189 full_sha_ok True all_ok True`，日志 `artifacts/3.5.125-real/release-verify.log`。
+- 旧版清理：已清理 `v3.5.124` 的 13 个旧 APK 分卷附件（编辑页附件数从 13 → 0），Release 说明、tag 与本地备份（`artifacts/apk-parts-3.5.124/`、`build-35124/`）保留；因 Gitee 附件配额，先完成旧附件清理后上传本版 13 附件并校验通过。
+- Gitee Release 说明已更新为最终版（含发版/校验结果）。
 
 ## 5. 真机待补（晚上）
 合并 3.5.124 + 3.5.125 的待补项见 `tools/night-regression-3.5.125.md`（预检脚本 `tools/night-regression-3.5.125.ps1`）：
