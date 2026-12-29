@@ -48,9 +48,10 @@
 | apk.part11 | 7,512,197 | `baee7e6fb69bebb2ca4f0997c300f5e5ea94db8b1983664731210bf963eb0ce4` |
 
 ## 4. Gitee 发版与附件清理
-- Gitee Release `v3.5.126`（id 待回填）：待上传后回填。
-- 旧版清理：已清理 `v3.5.125` 的 13 个旧 APK 分卷附件（编辑页附件数 13 → 0），说明/tag/本地备份保留。
-- 匿名校验：待回填。
+- Gitee Release：`v3.5.126`，Release id `1535342`，地址 `https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.126`，tag `v3.5.126` 已推送。
+- 附件：13 个（`apk-manifest.json` + `apk.part0`~`apk.part11`，附件 id `4421673/4421675/4421676/4421677/4421678/4421679/4421680/4421681/4421683/4421685/4421687/4421686/4421688`），Release 编辑页核对 13 个附件齐全。
+- 匿名校验：`artifacts/_verify_35126.py` 逐卷 SHA-256 + 整包重组输出 `total 192061573 full_sha_ok True all_ok True`，日志 `artifacts/3.5.126-real/release-verify.log`。
+- 旧版清理：已清理 `v3.5.125` 的 13 个旧 APK 分卷附件（编辑页附件数 13 → 0），Release 说明/tag/本地备份（`artifacts/apk-parts-3.5.125/`、`build-35125/`）保留；因 Gitee 附件配额，先清理旧附件后上传并校验通过。
 
 ## 5. 真机待补（晚上）
 见 `tools/night-regression-3.5.126.md`（预检脚本 `tools/night-regression-3.5.126.ps1`）：四机/平板安装 3.5.126（vc417）、别名设置/清空/重启保留、SiteView+LanPortal 同步、手动设备改端口成功/非法失败保留、离线标记与在线优先排序、延迟显示、上次设备置顶、删除/添加去重、SSDP 关闭/开启、投屏控制/轮播/连播/maccms 回归。
