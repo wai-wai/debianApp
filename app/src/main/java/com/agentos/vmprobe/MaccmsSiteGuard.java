@@ -9,6 +9,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.RandomAccessFile;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -50,6 +51,20 @@ final class MaccmsSiteGuard {
     private MaccmsSiteGuard() {
     }
 
+    static final class Check {
+        boolean ok;
+        boolean skip;
+        String name = "";
+        String detail = "";
+
+        Check(boolean ok, boolean skip, String name, String detail) {
+            this.ok = ok;
+            this.skip = skip;
+            this.name = name == null ? "" : name;
+            this.detail = detail == null ? "" : detail;
+        }
+    }
+
     static final class Status {
         boolean installed;
         boolean guardJs;
@@ -62,6 +77,13 @@ final class MaccmsSiteGuard {
         String summary = "";
         String lastResult = "";
         long lastTime;
+        long lastCheckTime;
+        int lastChanges;
+        String lastLog = "";
+        final List<Check> checks = new ArrayList<>();
+        int okCount;
+        int failCount;
+        int skipCount;
     }
 
     static final class Result {
@@ -170,29 +192,56 @@ final class MaccmsSiteGuard {
     }
 
     /** 去掉 bottom-nav.js 里生成「会员」tab 的 push（保留 data-bnav-user 的通用渲染器，CSS/JS 兜底隐藏） */
+    private static String removeBottomNavUserCalls(String s) {
+        String[] needles = {"i.push({role:\"user\"", "i.push({role:'user'"};
+        for (String needle : needles) {
+            int guard = 0;
+            while (guard++ < 32) {
+                int idx = s.indexOf(needle);
+                if (idx < 0) break;
+                int p = s.indexOf('(', idx);
+                if (p < 0) break;
+                int depth = 0;
+                boolean inStr = false, esc = false;
+                char q = 0;
+                int end = -1;
+                for (int k = p; k < s.length(); k++) {
+                    char ch = s.charAt(k);
+                    if (inStr) {
+                        if (esc) { esc = false; continue; }
+                        if (ch == '\\') { esc = true; continue; }
+                        if (ch == q) inStr = false;
+                    } else if (ch == '\"' || ch == '\'') {
+                        inStr = true; q = ch;
+                    } else if (ch == '(') {
+                        depth++;
+                    } else if (ch == ')') {
+                        depth--;
+                        if (depth == 0) { end = k + 1; break; }
+                    }
+                }
+                if (end < 0) break;
+                int start = idx;
+                boolean prevComma = start > 0 && s.charAt(start - 1) == ',';
+                if (prevComma) {
+                    start--;
+                } else if (end < s.length() && (s.charAt(end) == ',' || s.charAt(end) == ';')) {
+                    /* 非逗号表达式场景：顺便吃掉调用后的分隔符（含 3.5.131 兼容的 i.push({role:"user",...}); 写法） */
+                    end++;
+                }
+                s = s.substring(0, start) + s.substring(end);
+            }
+        }
+        return s;
+    }
+
     static boolean patchBottomNavFile(File f, boolean backup) {
         if (f == null || !f.isFile()) return false;
         try {
             String s = readText(f);
-            String orig = s;
-            int idx = s.indexOf("i.push({role:\"user\"");
-            if (idx >= 0) {
-                int close = s.indexOf("}),i}", idx);
-                if (close > idx) {
-                    int start = (idx > 0 && s.charAt(idx - 1) == ',') ? idx - 1 : idx;
-                    s = s.substring(0, start) + s.substring(close + 2);
-                }
-            }
-            int idx2 = s.indexOf("i.push({role:'user'");
-            if (idx2 >= 0) {
-                int close = s.indexOf("}),i}", idx2);
-                if (close > idx2) {
-                    int start = (idx2 > 0 && s.charAt(idx2 - 1) == ',') ? idx2 - 1 : idx2;
-                    s = s.substring(0, start) + s.substring(close + 2);
-                }
-            }
-            if (s.equals(orig)) return false;
-            return writeIfChanged(f, s, backup);
+            String patched = removeBottomNavUserCalls(s);
+            if (patched.equals(s)) return false;
+            return writeIfChanged(f, patched, backup);
         } catch (Throwable e) {
             return false;
         }
@@ -430,24 +479,209 @@ final class MaccmsSiteGuard {
         return sb.toString();
     }
 
-    static Status inspect(Context c) {
+    private static String readTailText(File f, int maxBytes) {
+        if (f == null || !f.isFile()) return "";
+        try (RandomAccessFile raf = new RandomAccessFile(f, "r")) {
+            long len = raf.length();
+            if (len <= 0) return "";
+            int toRead = (int) Math.min(len, Math.max(256, maxBytes));
+            byte[] buf = new byte[toRead];
+            raf.seek(len - toRead);
+            int n = raf.read(buf);
+            if (n <= 0) return "";
+            String s = new String(buf, 0, n, "UTF-8");
+            if (toRead < len) {
+                int nl = s.indexOf('\n');
+                if (nl >= 0) s = s.substring(nl + 1);
+            }
+            return s;
+        } catch (Throwable e) {
+            return "";
+        }
+    }
+
+    private static int countFiles(File dir) {
+        if (dir == null || !dir.isDirectory()) return 0;
+        File[] cs = dir.listFiles();
+        if (cs == null) return 0;
+        int n = 0;
+        for (File f : cs) {
+            if (f.isDirectory()) n += countFiles(f);
+            else n++;
+        }
+        return n;
+    }
+
+    private static String joinNames(List<String> names) {
+        StringBuilder sb = new StringBuilder();
+        for (String s : names) {
+            if (sb.length() > 0) sb.append("、");
+            sb.append(s);
+        }
+        return sb.toString();
+    }
+
+    private static void addCheck(Status st, boolean ok, boolean skip, String name, String detail) {
+        st.checks.add(new Check(ok, skip, name, detail));
+        if (skip) st.skipCount++;
+        else if (ok) st.okCount++;
+        else st.failCount++;
+    }
+
+    private static void finishStatus(Status st) {
+        if (!st.installed) {
+            st.state = "未安装";
+            st.summary = "未安装苹果CMS影视站";
+            return;
+        }
+        if (st.failCount > 0) st.state = "待修复";
+        else if (st.skipCount > 0) st.state = "部分待验";
+        else st.state = "已通过";
+        StringBuilder sb = new StringBuilder();
+        sb.append("通过 ").append(st.okCount).append(" 项");
+        if (st.failCount > 0) sb.append(" · 待修复 ").append(st.failCount).append(" 项");
+        if (st.skipCount > 0) sb.append(" · 未运行/未验 ").append(st.skipCount).append(" 项");
+        st.summary = sb.toString();
+    }
+
+    private static Status inspectInternal(Context c, boolean deep, boolean nginxUp, boolean phpUp, boolean dbUp) {
         Status st = new Status();
         File dir = root(c);
+        SharedPreferences sp = prefs(c);
+        st.lastResult = sp.getString("last_result", "");
+        st.lastTime = sp.getLong("last_time", 0L);
+        st.lastChanges = sp.getInt("last_changes", 0);
+        st.lastCheckTime = sp.getLong("last_check_time", 0L);
+        st.lastLog = tail(readTailText(logFile(c), 4096), 3);
         if (!dir.isDirectory()) {
             st.installed = false;
-            st.state = "未安装";
+            addCheck(st, false, false, "站点档案", "未安装苹果CMS影视站（/opt/maccms10 不存在）");
+            finishStatus(st);
             return st;
         }
         st.installed = true;
         File theme = new File(dir, "template/default");
-        st.guardJs = new File(theme, "asset/js/agentos-site-guard.js").isFile();
-        st.guardCss = new File(theme, "asset/css/agentos-site-guard.css").isFile();
+
+        /* 1) 站点档案：目录 + 安装锁 + 数据库配置 */
+        boolean dbPhp = new File(dir, "application/database.php").isFile();
+        boolean lock = new File(dir, "application/data/install/install.lock").isFile();
+        boolean archiveOk = dbPhp && lock;
+        if (archiveOk) {
+            addCheck(st, true, false, "站点档案", "/opt/maccms10 · install.lock 与 database.php 就绪");
+        } else {
+            List<String> miss = new ArrayList<>();
+            if (!lock) miss.add("application/data/install/install.lock");
+            if (!dbPhp) miss.add("application/database.php");
+            addCheck(st, false, false, "站点档案", "站点目录存在，但缺少 " + joinNames(miss));
+        }
+
+        /* 2) 守卫脚本：模板 JS/CSS + 站点 SQL/SH */
+        File jsF = new File(theme, "asset/js/agentos-site-guard.js");
+        File cssF = new File(theme, "asset/css/agentos-site-guard.css");
+        File sqlF = new File(dir, "agentos-site-guard.sql");
+        File shF = new File(dir, "agentos-site-guard.sh");
+        st.guardJs = jsF.isFile();
+        st.guardCss = cssF.isFile();
+        boolean jsOk = st.guardJs && readText(jsF).contains("AGENTOS-SITE-GUARD");
+        boolean cssOk = st.guardCss && readText(cssF).contains("AGENTOS-SITE-GUARD-CSS");
+        boolean sqlOk = sqlF.isFile() && readText(sqlF).contains("AGENTOS-SITE-GUARD-SQL");
+        boolean shOk = shF.isFile() && readText(shF).contains("AGENTOS-SITE-GUARD-SH");
+        boolean guardScriptsOk = jsOk && cssOk && sqlOk && shOk;
+        if (guardScriptsOk) {
+            addCheck(st, true, false, "守卫脚本", "JS / CSS / SQL / SH 齐全并带版本标记");
+        } else {
+            List<String> miss = new ArrayList<>();
+            if (!jsOk) miss.add("守卫 JS");
+            if (!cssOk) miss.add("守卫 CSS");
+            if (!sqlOk) miss.add("恢复 SQL");
+            if (!shOk) miss.add("执行 SH");
+            addCheck(st, false, false, "守卫脚本", "缺少或未就绪：" + joinNames(miss));
+        }
+
+        /* 3) CSS/JS 版本戳：include 挂载 + bottom-nav 版本戳与当前 VERSION 一致 */
         String inc = readText(new File(theme, "html/public/include.html"));
         st.includeHooked = inc.contains("agentos-site-guard.js") && inc.contains("agentos-ui.css");
         String foot = readText(new File(theme, "html/widget/foot_nav.html"));
-        st.navVersioned = foot.contains("bottom-nav.js?v=" + VERSION);
-        String share = readText(new File(theme, "html/widget/share.html"));
+        boolean hasBottomRef = foot.contains("bottom-nav.js");
+        boolean navVersionOk = !hasBottomRef || foot.contains("bottom-nav.js?v=" + VERSION);
+        st.navVersioned = navVersionOk;
+        boolean uiCssVer = inc.contains("agentos-ui.css?v=" + VERSION);
+        boolean guardCssVer = inc.contains("agentos-site-guard.css?v=" + VERSION);
+        boolean guardJsVer = inc.contains("agentos-site-guard.js?v=" + VERSION);
+        boolean versionOk = st.includeHooked && uiCssVer && guardCssVer && guardJsVer && navVersionOk;
+        if (versionOk) {
+            addCheck(st, true, false, "CSS/JS 版本戳", "include 与底部导航版本戳均为 v" + VERSION);
+        } else {
+            List<String> bad = new ArrayList<>();
+            if (!uiCssVer) bad.add("agentos-ui.css");
+            if (!guardCssVer) bad.add("守卫 CSS");
+            if (!guardJsVer) bad.add("守卫 JS");
+            if (!navVersionOk) bad.add("bottom-nav.js");
+            addCheck(st, false, false, "CSS/JS 版本戳", "未带当前版本戳 v" + VERSION + "：" + joinNames(bad));
+        }
+
+        /* 4) bottom-nav 导航：去掉生成「会员」tab 的 push */
+        String navContent = "";
+        File navFile = new File(theme, "asset/js/bottom-nav.js");
+        boolean navFound = navFile.isFile();
+        if (navFound) navContent = readText(navFile);
+        for (String rel : new String[]{"static/js/bottom-nav.js", "static_new/js/bottom-nav.js"}) {
+            if (!navFound) {
+                File f = new File(dir, rel);
+                if (f.isFile()) {
+                    navFound = true;
+                    navContent = readText(f);
+                }
+            }
+        }
+        boolean navHasUser = navContent.contains("role:\"user\"") || navContent.contains("role:'user'");
+        if (!navFound) {
+            addCheck(st, false, true, "bottom-nav 导航", "未发现 bottom-nav.js（模板不适用）");
+        } else if (navHasUser) {
+            addCheck(st, false, false, "bottom-nav 导航", "bottom-nav.js 仍含会员 tab 生成逻辑");
+        } else {
+            addCheck(st, true, false, "bottom-nav 导航", "含会员 tab 的 push 已移除");
+        }
+
+        /* 5) 会员入口清理：分享/充值/升级门/铃铛/头像入口 */
+        File shareF = new File(theme, "html/widget/share.html");
+        String share = readText(shareF);
         st.shareNeutralized = share.trim().equals(SHARE_EMPTY.trim());
+        boolean shareOk = !shareF.isFile() || st.shareNeutralized;
+        File rcF = new File(theme, "html/widget/recharge_modal.html");
+        boolean rcOk = !rcF.isFile() || readText(rcF).trim().equals(RECHARGE_EMPTY.trim());
+        File gateF = new File(theme, "html/widget/popedom_upgrade_gate.html");
+        boolean gateOk = !gateF.isFile() || readText(gateF).trim().equals(GATE_EMPTY.trim());
+        File bellF = new File(theme, "html/module/notify_bell.html");
+        boolean bellOk = !bellF.isFile() || readText(bellF).trim().equals(BELL_EMPTY.trim());
+        boolean headOk = true;
+        for (String rel : new String[]{
+                "widget/head_block_mobile_default.html",
+                "widget/head_block_pc.html",
+                "module/mac_catalog_filter_head.html"}) {
+            File hf = new File(theme, "html/" + rel);
+            if (!hf.isFile()) continue;
+            String hs = readText(hf);
+            if (hs.contains("class=\"mac_user top_link\"")
+                    || hs.contains("{include file=\"module/notify_bell\"")
+                    || hs.contains("mac-notify-bell")) {
+                headOk = false;
+            }
+        }
+        boolean memberEntriesOk = shareOk && rcOk && gateOk && bellOk && headOk;
+        if (memberEntriesOk) {
+            addCheck(st, true, false, "会员入口清理", "分享/VIP、充值弹窗、升级门、铃铛与头部会员入口已清理");
+        } else {
+            List<String> bad = new ArrayList<>();
+            if (!shareOk) bad.add("分享/VIP 面板");
+            if (!rcOk) bad.add("充值弹窗");
+            if (!gateOk) bad.add("升级门");
+            if (!bellOk) bad.add("消息铃铛");
+            if (!headOk) bad.add("头部会员入口");
+            addCheck(st, false, false, "会员入口清理", "仍残留：" + joinNames(bad));
+        }
+
+        /* 6) 会员路由 302：nginx 配置规则 */
         StringBuilder nginxAll = new StringBuilder();
         File nginx = new File(c.getFilesDir(), "rootfs/etc/nginx");
         for (String sub : new String[]{"snippets", "sites-enabled"}) {
@@ -459,19 +693,121 @@ final class MaccmsSiteGuard {
             }
         }
         st.nginxRule = nginxAll.indexOf("agentos-no-member") >= 0;
-        int ok = (st.guardJs ? 1 : 0) + (st.guardCss ? 1 : 0) + (st.includeHooked ? 1 : 0)
-                + (st.navVersioned ? 1 : 0) + (st.shareNeutralized ? 1 : 0) + (st.nginxRule ? 1 : 0);
-        st.state = ok >= 6 ? "已启用" : (ok == 0 ? "未修复" : "待补齐");
-        st.summary = "守卫脚本 " + (st.guardJs ? "✓" : "✗")
-                + " · CSS " + (st.guardCss ? "✓" : "✗")
-                + " · include 挂载 " + (st.includeHooked ? "✓" : "✗")
-                + " · 导航版本戳 " + (st.navVersioned ? "✓" : "✗")
-                + " · 分享/VIP弹窗清除 " + (st.shareNeutralized ? "✓" : "✗")
-                + " · 会员页路由重定向 " + (st.nginxRule ? "✓" : "✗");
-        SharedPreferences sp = prefs(c);
-        st.lastResult = sp.getString("last_result", "");
-        st.lastTime = sp.getLong("last_time", 0L);
+        boolean nginxReturn302 = nginxAll.indexOf("return 302") >= 0;
+
+        /* 7) 模板缓存：runtime/temp + runtime/cache 为空 */
+        int cacheN = countFiles(new File(dir, "runtime/temp")) + countFiles(new File(dir, "runtime/cache"));
+        boolean cacheOk = cacheN == 0;
+        if (cacheOk) {
+            addCheck(st, true, false, "模板缓存", "runtime/temp 与 runtime/cache 已清空");
+        } else {
+            addCheck(st, false, false, "模板缓存", "残留 " + cacheN + " 个缓存文件（一键修复会清空）");
+        }
+
+        /* 8) 运行态探测：数据库用户组/分类授权 + 会员路由实测（仅后台线程体检调用） */
+        String rt = "";
+        if (deep && (dbUp || nginxUp)) {
+            try {
+                String checkAsset = readAsset(c, "tpl/maccms-site-guard-check.sh");
+                if (!checkAsset.isEmpty()) {
+                    File tmpScript = new File(c.getFilesDir(), "rootfs/tmp/agentos-site-guard-check.sh");
+                    writeIfChanged(tmpScript, checkAsset, false);
+                    rt = runGuest(c, "sh /tmp/agentos-site-guard-check.sh 2>&1");
+                }
+            } catch (Throwable e) {
+                rt = "执行失败：" + e;
+            }
+        }
+        boolean dbQuery = false;
+        int dbG1 = -1, dbG = 0, dbT = 0, dbLenT = 0, dbLenP = 0;
+        String routeCode = "";
+        if (rt != null && !rt.isEmpty()) {
+            for (String raw : rt.replace("\r", "").split("\n")) {
+                String line = raw.trim();
+                if (line.startsWith("SITE-GUARD-CHECK-DB ")) {
+                    String[] p = line.substring("SITE-GUARD-CHECK-DB ".length()).trim().split("\\s+");
+                    if (p.length >= 5) {
+                        try {
+                            dbG1 = Integer.parseInt(p[0]);
+                            dbG = Integer.parseInt(p[1]);
+                            dbT = Integer.parseInt(p[2]);
+                            dbLenT = Integer.parseInt(p[3]);
+                            dbLenP = Integer.parseInt(p[4]);
+                            dbQuery = true;
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                } else if (line.startsWith("SITE-GUARD-CHECK-ROUTE ")) {
+                    routeCode = line.substring("SITE-GUARD-CHECK-ROUTE ".length()).trim();
+                }
+            }
+        }
+
+        /* 9) 会员路由 302 体检项（文件规则 + 可选实测响应码） */
+        if (!st.nginxRule || !nginxReturn302) {
+            addCheck(st, false, false, "会员路由 302",
+                    st.nginxRule ? "存在 agentos-no-member 规则但缺少 return 302" : "缺少 /user/* 与 /index.php/user/* 的 302 路由规则");
+        } else if (deep && !routeCode.isEmpty() && !"302".equals(routeCode) && !"000".equals(routeCode)) {
+            addCheck(st, false, false, "会员路由 302", "nginx 规则已配置，但实测会员入口返回 HTTP " + routeCode);
+        } else if (deep && "302".equals(routeCode)) {
+            addCheck(st, true, false, "会员路由 302", "nginx 规则已配置 · 实测 HTTP 302 → 首页");
+        } else {
+            addCheck(st, true, false, "会员路由 302", deep
+                    ? "nginx 规则已配置（302 → 首页；服务未运行或未取得实测响应）"
+                    : "nginx 规则已配置（302 → 首页）");
+        }
+
+        /* 10) 运行态项：mac_group、分类授权、PHP-FPM、nginx */
+        if (!deep) {
+            addCheck(st, false, true, "mac_group 用户组", "运行态项目需在体检报告执行");
+            addCheck(st, false, true, "分类授权", "运行态项目需在体检报告执行");
+            addCheck(st, false, true, "PHP-FPM 状态", "运行态项目需在体检报告执行");
+            addCheck(st, false, true, "nginx 状态", "运行态项目需在体检报告执行");
+        } else {
+            if (!dbUp) {
+                addCheck(st, false, true, "mac_group 用户组", "数据库未运行（3306 未监听），启动影视站后重新体检");
+                addCheck(st, false, true, "分类授权", "数据库未运行（3306 未监听），启动影视站后重新体检");
+            } else if (!dbQuery) {
+                String why = rt == null || rt.trim().isEmpty() ? "体检脚本无输出" : tail(rt, 1);
+                addCheck(st, false, false, "mac_group 用户组", "数据库查询失败：" + why);
+                addCheck(st, false, false, "分类授权", "数据库查询失败：" + why);
+            } else {
+                boolean groupOk = dbG1 >= 1 && dbG >= 1;
+                addCheck(st, groupOk, false, "mac_group 用户组", groupOk
+                        ? "游客 group_id=1 存在，共 " + dbG + " 个用户组"
+                        : "缺少游客用户组 group_id=1（共 " + dbG + " 个用户组）");
+                boolean authOk = dbT > 0 && dbLenT > 2 && dbLenP > 2;
+                addCheck(st, authOk, false, "分类授权", dbT <= 0
+                        ? "mac_type 分类表为空，需先导入片库/分类"
+                        : ("mac_type " + dbT + " 个 · 授权长度 " + dbLenT + "/" + dbLenP + (authOk ? "（已授权全部类目）" : "（授权未同步到全部类目）")));
+            }
+            addCheck(st, phpUp, !phpUp, "PHP-FPM 状态", phpUp
+                    ? "运行中（127.0.0.1:9000 可连接）"
+                    : "未运行（9000 端口未监听，启动影视站后重新体检）");
+            addCheck(st, nginxUp, !nginxUp, "nginx 状态", nginxUp
+                    ? "运行中（8091 端口可连接）"
+                    : "未运行（8091 端口未监听，启动影视站后重新体检）");
+        }
+
+        if (deep) {
+            long now = System.currentTimeMillis();
+            st.lastCheckTime = now;
+            try {
+                prefs(c).edit().putLong("last_check_time", now).apply();
+            } catch (Throwable ignored) {
+            }
+        }
+        finishStatus(st);
         return st;
+    }
+
+    static Status inspect(Context c) {
+        return inspectInternal(c, false, false, false, false);
+    }
+
+    /** 3.5.131：后台线程调用的完整体检报告（文件项 + 数据库/路由/进程端口运行态） */
+    static Status inspectDeep(Context c, boolean nginxUp, boolean phpUp, boolean dbUp) {
+        return inspectInternal(c, true, nginxUp, phpUp, dbUp);
     }
 
     /**
@@ -551,6 +887,7 @@ final class MaccmsSiteGuard {
             SharedPreferences.Editor ed = prefs(c).edit();
             ed.putString("last_result", r.message);
             ed.putLong("last_time", System.currentTimeMillis());
+            ed.putInt("last_changes", changes);
             ed.apply();
             String ts = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date());
             appendLog(c, ts + " [" + trigger + "] changed=" + changes + " ok=" + r.ok

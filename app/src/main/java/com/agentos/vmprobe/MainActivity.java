@@ -23750,16 +23750,51 @@ public class MainActivity extends Activity {
      * 只留最近 3 份；「文件里看」直达 /opt/backups，方便从文件页长按拉到手机/电脑。
      */
     /* 3.5.113：已安装影视站的播放页投屏脚本（dplayer.html）状态 + 立即同步 / 回滚 */
-    /* 3.5.121：影视站「会员入口/会员页面」幂等自愈卡（启动/打开站点/点此处都会检测并补齐） */
+    /* 3.5.121：影视站「会员入口/会员页面」幂等自愈；3.5.131 升级为网站守卫体检报告卡片 */
     private String maccmsSiteGuardText(MaccmsSiteGuard.Status st) {
         StringBuilder sb = new StringBuilder();
-        sb.append("网站会员入口自愈：").append(st.state);
-        if (!st.summary.isEmpty()) sb.append("\n").append(st.summary);
-        sb.append("\n自动检测：开 App / 打开影视站 / 导入片库后都会补齐；会员中心与登录/充值/邀请路由直接回首页");
-        if (!st.lastResult.isEmpty()) {
-            sb.append("\n最近：").append(st.lastResult);
+        sb.append("网站守卫体检：").append(st.state).append("（").append(st.summary).append("）");
+        for (MaccmsSiteGuard.Check ck : st.checks) {
+            sb.append("\n").append(ck.skip ? "○ " : (ck.ok ? "✓ " : "✗ "))
+                    .append(ck.name).append("：").append(ck.detail);
         }
+        if (!st.lastResult.isEmpty()) sb.append("\n最近修复记录：").append(st.lastResult);
         return sb.toString();
+    }
+
+    private String maccmsGuardTime(long t) {
+        if (t <= 0) return "尚未记录";
+        return new SimpleDateFormat("MM-dd HH:mm:ss", Locale.ROOT).format(new Date(t));
+    }
+
+    private void bindMaccmsGuardReport(LinearLayout itemsBox, TextView statusTv, TextView metaTv,
+                                       TextView logTv, MaccmsSiteGuard.Status st) {
+        statusTv.setText("状态：" + st.state + " · " + st.summary);
+        statusTv.setTextColor(st.failCount > 0 ? ERR : (st.skipCount > 0 ? WARN : OK));
+        itemsBox.removeAllViews();
+        for (MaccmsSiteGuard.Check ck : st.checks) {
+            TextView tv = new TextView(this);
+            String mark = ck.skip ? "○" : (ck.ok ? "✓" : "✗");
+            tv.setText(mark + " " + ck.name + "：" + ck.detail);
+            tv.setTextColor(ck.skip ? WARN : (ck.ok ? OK : ERR));
+            tv.setTextSize(12f);
+            tv.setPadding(0, dp(4), 0, 0);
+            itemsBox.addView(tv);
+        }
+        StringBuilder meta = new StringBuilder();
+        meta.append("最近检查：").append(maccmsGuardTime(st.lastCheckTime));
+        meta.append("\n最近修复：").append(maccmsGuardTime(st.lastTime))
+                .append(" · 修复项数 ").append(Math.max(0, st.lastChanges));
+        if (!st.lastResult.isEmpty()) meta.append("\n最近修复记录：").append(st.lastResult);
+        metaTv.setText(meta.toString());
+        metaTv.setTextColor(DIM);
+        if (st.lastLog == null || st.lastLog.isEmpty()) {
+            logTv.setText("最近日志：暂无（执行重新体检或一键修复后记录）");
+            logTv.setTextColor(DIM);
+        } else {
+            logTv.setText("最近日志：" + st.lastLog);
+            logTv.setTextColor(DIM);
+        }
     }
 
     private View maccmsSiteGuardCard() {
@@ -23772,42 +23807,105 @@ public class MainActivity extends Activity {
         lp.topMargin = dp(10);
         box.setLayoutParams(lp);
 
-        /* 3.5.130：inspect 要读模板/include/nginx 多份文件，移到后台线程，主线程只更新文本 */
-        final TextView info = new TextView(this);
-        info.setText("网站会员入口自愈：正在检测…");
-        info.setTextColor(TEXT);
-        info.setTextSize(12f);
-        box.addView(info);
-        new Thread(() -> {
-            final MaccmsSiteGuard.Status st = MaccmsSiteGuard.inspect(this);
-            final String text = maccmsSiteGuardText(st);
-            ui.post(() -> {
-                if (isFinishing() || isDestroyed() || info.getParent() == null) return;
-                info.setText(text);
-            });
-        }, "site-guard-inspect").start();
+        TextView title = new TextView(this);
+        title.setText("网站守卫体检报告");
+        title.setTextColor(TEXT);
+        title.setTextSize(13f);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        box.addView(title);
 
-        TextView act = new TextView(this);
-        act.setText("修复网站 ›");
-        act.setTextColor(ACCENT);
-        act.setTextSize(12f);
-        act.setPadding(0, dp(6), 0, 0);
-        act.setOnClickListener(v -> {
-            act.setEnabled(false);
-            act.setText("正在检测并修复网站…");
+        final TextView statusTv = new TextView(this);
+        statusTv.setText("正在体检…");
+        statusTv.setTextColor(DIM);
+        statusTv.setTextSize(12f);
+        statusTv.setPadding(0, dp(4), 0, 0);
+        box.addView(statusTv);
+
+        final LinearLayout itemsBox = new LinearLayout(this);
+        itemsBox.setOrientation(LinearLayout.VERTICAL);
+        box.addView(itemsBox);
+
+        final TextView metaTv = new TextView(this);
+        metaTv.setText("最近检查：体检中…");
+        metaTv.setTextColor(DIM);
+        metaTv.setTextSize(11f);
+        metaTv.setPadding(0, dp(6), 0, 0);
+        box.addView(metaTv);
+
+        final TextView logTv = new TextView(this);
+        logTv.setText("");
+        logTv.setTextColor(DIM);
+        logTv.setTextSize(11f);
+        logTv.setPadding(0, dp(4), 0, 0);
+        box.addView(logTv);
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setPadding(0, dp(6), 0, 0);
+        final TextView checkBtn = new TextView(this);
+        checkBtn.setText("重新体检 ›");
+        checkBtn.setTextColor(ACCENT);
+        checkBtn.setTextSize(12f);
+        final TextView healBtn = new TextView(this);
+        healBtn.setText("一键修复网站 ›");
+        healBtn.setTextColor(Color.parseColor("#FFB86B"));
+        healBtn.setTextSize(12f);
+        LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        LinearLayout.LayoutParams b2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        btnRow.addView(checkBtn, b1);
+        btnRow.addView(healBtn, b2);
+        box.addView(btnRow);
+
+        final boolean[] busy = new boolean[]{false};
+        final int[] seq = {0};
+        final Runnable[] doCheck = new Runnable[1];
+        doCheck[0] = () -> {
+            if (busy[0]) return;
+            busy[0] = true;
+            checkBtn.setEnabled(false);
+            healBtn.setEnabled(false);
+            checkBtn.setText("正在体检…");
+            final int my = ++seq[0];
             new Thread(() -> {
-                MaccmsSiteGuard.Result r = MaccmsSiteGuard.heal(this, "manual", true);
-                appendLog("site-guard[manual]: " + r.message);
+                final MaccmsSiteGuard.Status st = MaccmsSiteGuard.inspectDeep(MainActivity.this,
+                        portAlive(8091), portAlive(9000), portAlive(3306));
                 ui.post(() -> {
-                    if (isFinishing() || isDestroyed()) return;
-                    if (info.getParent() != null) info.setText(maccmsSiteGuardText(r.status));
-                    act.setEnabled(true);
-                    act.setText("重新修复网站 ›");
+                    if (isFinishing() || isDestroyed() || itemsBox.getParent() == null || my != seq[0]) return;
+                    bindMaccmsGuardReport(itemsBox, statusTv, metaTv, logTv, st);
+                    busy[0] = false;
+                    checkBtn.setEnabled(true);
+                    healBtn.setEnabled(true);
+                    checkBtn.setText("重新体检 ›");
+                    healBtn.setText("一键修复网站 ›");
+                });
+            }, "site-guard-check").start();
+        };
+        checkBtn.setOnClickListener(v -> doCheck[0].run());
+        healBtn.setOnClickListener(v -> {
+            if (busy[0]) return;
+            busy[0] = true;
+            checkBtn.setEnabled(false);
+            healBtn.setEnabled(false);
+            healBtn.setText("正在修复网站…");
+            final int my = ++seq[0];
+            new Thread(() -> {
+                final MaccmsSiteGuard.Result r = MaccmsSiteGuard.heal(MainActivity.this, "manual", true);
+                appendLog("site-guard[manual]: " + r.message);
+                final MaccmsSiteGuard.Status st = MaccmsSiteGuard.inspectDeep(MainActivity.this,
+                        portAlive(8091), portAlive(9000), portAlive(3306));
+                ui.post(() -> {
+                    if (isFinishing() || isDestroyed() || itemsBox.getParent() == null || my != seq[0]) return;
+                    bindMaccmsGuardReport(itemsBox, statusTv, metaTv, logTv, st);
+                    busy[0] = false;
+                    checkBtn.setEnabled(true);
+                    healBtn.setEnabled(true);
+                    checkBtn.setText("重新体检 ›");
+                    healBtn.setText("一键修复网站 ›");
                     toast(r.message);
                 });
             }, "site-guard-manual").start();
         });
-        box.addView(act);
+        doCheck[0].run();
         return box;
     }
 
