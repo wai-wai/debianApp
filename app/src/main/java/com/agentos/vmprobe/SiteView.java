@@ -128,6 +128,32 @@ public class SiteView extends Activity {
                        (s.length>=4 && s.lastIndexOf('.mkv')===s.length-4) ||
                        s.indexOf('/index.m3u8')>=0;
               }
+              /* 3.5.127：兼容常见解析源/聚合播放器——把 ?url=/v=/vid= 等参数里的真实媒体地址解出来（最多 3 层） */
+              function unwrapMediaUrl(u){
+                try{
+                  u=String(u||'').trim();
+                  if(!u) return '';
+                  for(var k=0;k<3;k++){
+                    var changed=false;
+                    if(/^https?%3a/i.test(u)){ try{ u=decodeURIComponent(u); changed=true; }catch(e){} }
+                    var qi=u.indexOf('?');
+                    if(qi>=0){
+                      var ps=u.slice(qi+1).split('&#38;').join('&').split('&');
+                      for(var i=0;i<ps.length;i++){
+                        var eq=ps[i].indexOf('='); if(eq<0) continue;
+                        var key=''; try{ key=decodeURIComponent(ps[i].slice(0,eq)).toLowerCase(); }catch(e){ key=ps[i].slice(0,eq).toLowerCase(); }
+                        if(key!=='url'&&key!=='v'&&key!=='vid'&&key!=='src'&&key!=='playurl'&&key!=='mp4'&&key!=='m3u8'&&key!=='video') continue;
+                        var val=ps[i].slice(eq+1);
+                        try{ val=decodeURIComponent(val); }catch(e){}
+                        if(val.indexOf('//')===0) val=location.protocol+val;
+                        if((val.indexOf('http://')===0||val.indexOf('https://')===0)&&val!==u){ u=val; changed=true; break; }
+                      }
+                    }
+                    if(!changed) break;
+                  }
+                  return u;
+                }catch(e){ return ''; }
+              }
               function note(w,u){
                 try{
                   if(!u || !mediaExt(u)) return;
@@ -212,7 +238,7 @@ public class SiteView extends Activity {
                 }
               }
               function scanMedia(){
-                var out={url:'',source:'',title:'',pageUrl:'',currentMs:0,durationMs:0,paused:true,subtitleUrl:'',candidates:[]};
+                var out={url:'',source:'',title:'',pageUrl:'',currentMs:0,durationMs:0,paused:true,subtitleUrl:'',parserUrl:'',candidates:[]};
                 var cands=[]; var progressScore=-1;
                 function add(u,src,pri){
                   try{
@@ -224,13 +250,36 @@ public class SiteView extends Activity {
                     cands.push({url:u,source:src,pri:pri||1});
                   }catch(e){}
                 }
+                function addSmart(u,src,pri,isParser){
+                  try{
+                    u=String(u||'').trim();
+                    if(!u) return;
+                    if((u.indexOf('http://')===0||u.indexOf('https://')===0) && !mediaExt(u) && isParser && !out.parserUrl) out.parserUrl=u;
+                    add(u,src,pri);
+                    var x=unwrapMediaUrl(u);
+                    if(x && x!==u){
+                      if(mediaExt(x)) add(x,src+'.parsed',(pri||1)+2);
+                      else if(x.indexOf('http://')===0||x.indexOf('https://')===0){
+                        add(x,src+'.parsed',(pri||1)-1);
+                        if(!out.parserUrl) out.parserUrl=x;
+                      }
+                    }
+                  }catch(e){}
+                }
                 function useVideo(v,srcName,pri,d,prefix){
                   try{
                     var src=v.currentSrc||v.src||'';
                     if(src){
                       if(src.indexOf('blob:')===0 || src.indexOf('data:')===0) add(src,'video.blob',1);
-                      else add(src,srcName,pri);
+                      else addSmart(src,srcName,pri,false);
                     }
+                    try{
+                      var ss=v.querySelectorAll?v.querySelectorAll('source'):[];
+                      for(var si=0;si<ss.length;si++){
+                        var su=ss[si].src||ss[si].getAttribute('src')||'';
+                        if(su) addSmart(su,'video.source',(pri||1)-1,false);
+                      }
+                    }catch(e){}
                     var du=Number(v.duration); if(!isFinite(du) || du<0) du=0;
                     var ct=Number(v.currentTime)||0;
                     var rs=Number(v.readyState)||0;
@@ -261,7 +310,7 @@ public class SiteView extends Activity {
                   try{
                     var mp=w.MacPlayer;
                     if(mp){
-                      if(mp.PlayUrl) add(mp.PlayUrl,'MacPlayer.PlayUrl',10);
+                      if(mp.PlayUrl) addSmart(mp.PlayUrl,'MacPlayer.PlayUrl',10,true);
                       if(mp.Name) out.title=String(mp.Name);
                     }
                   }catch(e){}
@@ -273,7 +322,7 @@ public class SiteView extends Activity {
                         if(String(pa.encrypt)==='1') u=unescape(u);
                         else if(String(pa.encrypt)==='2' && typeof base64decode==='function') u=unescape(base64decode(u));
                       }catch(e){}
-                      if(u) add(u,'player_aaaa.url',9);
+                      if(u) addSmart(u,'player_aaaa.url',9,true);
                       try{
                         var vd=pa.vod_data||{};
                         if(vd.vod_name) out.title=String(vd.vod_name);
@@ -299,8 +348,42 @@ public class SiteView extends Activity {
                   try{
                     var dp=w.__agentosDp||w.dp||w.dplayer;
                     if(dp){
-                      if(dp.options && dp.options.video && dp.options.video.url) add(dp.options.video.url,'DPlayer.options.video.url',8);
+                      if(dp.options && dp.options.video && dp.options.video.url) addSmart(dp.options.video.url,'DPlayer.options.video.url',8,false);
                       if(dp.video) useVideo(dp.video,'DPlayer.video',5,d,'dp');
+                    }
+                  }catch(e){}
+                  try{
+                    var art=w.art||w.artplayer;
+                    if(art){
+                      if(typeof art.url==='string') addSmart(art.url,'artplayer.url',8,false);
+                      if(art.option && typeof art.option.url==='string') addSmart(art.option.url,'artplayer.option.url',8,false);
+                      if(art.video) useVideo(art.video,'ArtPlayer.video',5,d,'art');
+                    }
+                  }catch(e){}
+                  try{
+                    var vj=w.videojs;
+                    if(typeof vj==='function'){
+                      var vps=[];
+                      try{ if(typeof vj.getPlayers==='function') vps=vj.getPlayers()||[]; }catch(e){}
+                      for(var vpi=0;vpi<vps.length;vpi++){
+                        try{
+                          var vv=vps[vpi]; var vu=(vv.currentSrc&&vv.currentSrc())||(vv.src&&vv.src())||'';
+                          if(vu) addSmart(vu,'videojs.currentSrc',6,false);
+                        }catch(e){}
+                      }
+                      if(!vps.length && typeof vj.currentSrc==='function'){
+                        var vu2=vj.currentSrc()||''; if(vu2) addSmart(vu2,'videojs.currentSrc',6,false);
+                      }
+                    }
+                  }catch(e){}
+                  try{ if(w.plyr && w.plyr.media) useVideo(w.plyr.media,'plyr.media',5,d,'plyr'); }catch(e){}
+                  try{
+                    var pls=w.__agentosPlayers||[];
+                    for(var pli=0;pli<pls.length;pli++){
+                      try{
+                        var pl=pls[pli]; var plu=(pl.currentSrc&&pl.currentSrc())||pl.url||pl.src||'';
+                        if(typeof plu==='string' && plu) addSmart(plu,'page.players',6,false);
+                      }catch(e){}
                     }
                   }catch(e){}
                   try{
@@ -324,6 +407,13 @@ public class SiteView extends Activity {
                     try{
                       var vs=d.querySelectorAll('video');
                       for(var vi=0;vi<vs.length;vi++) useVideo(vs[vi],'video.currentSrc',5,d,'dom');
+                    }catch(e){}
+                    try{
+                      var ms=d.querySelectorAll('meta[property="og:video"],meta[property="og:video:url"],meta[property="og:video:secure_url"],meta[itemprop="contentUrl"]');
+                      for(var mi=0;mi<ms.length;mi++){
+                        var mc=ms[mi].getAttribute('content')||'';
+                        if(mc) addSmart(mc,'meta.video',4,false);
+                      }
                     }catch(e){}
                     try{
                       for(var fi=0;fi<w.frames.length;fi++) visit(w.frames[fi],depth+1);
@@ -376,6 +466,77 @@ public class SiteView extends Activity {
             + "\n;(function(){try{return JSON.stringify(window.__agentosScanMedia?window.__agentosScanMedia():{});}"
             + "catch(e){return JSON.stringify({error:String(e)});}})()";
 
+    /* 3.5.127：页面级「下一集」兜底探测——没有 __agentosGoNext 的播放器/遇到 DASH 等 notdirect 时，
+       从 maccms 的 link_next / link_next 拼接、DOM 的「下一集」链接或可点击按钮中找下一集入口。 */
+    private static final String GENERIC_NEXT_PROBE_JS = """
+            (function(){try{
+              function abs(u){
+                try{var a=document.createElement('a');a.href=String(u||'');return a.href;}catch(e){return '';}
+              }
+              var next='';
+              function fromState(w){
+                try{
+                  var pa=w.player_aaaa||{}; var mp=w.MacPlayer||{};
+                  var l=mp.PlayLinkNext||pa.link_next||'';
+                  if(l && !next) next=String(l);
+                }catch(e){}
+              }
+              function walkW(w,d){
+                if(!w||d>6||next) return;
+                fromState(w);
+                try{for(var i=0;i<w.frames.length;i++){walkW(w.frames[i],d+1);if(next)return;}}catch(e){}
+              }
+              walkW(window,0);
+              try{
+                if(!next){
+                  var m=location.pathname.match(/play\\/id\\/([0-9]+)\\/sid\\/([0-9]+)\\/nid\\/([0-9]+)/);
+                  if(m) next='/index.php/vod/play/id/'+m[1]+'/sid/'+m[2]+'/nid/'+(parseInt(m[3],10)+1)+'.html';
+                }
+              }catch(e){}
+              var curNid=0;
+              try{
+                var mm=location.pathname.match(/nid\\/([0-9]+)/);
+                if(mm) curNid=parseInt(mm[1],10);
+                if(!curNid){ var pa2=window.player_aaaa||{}; curNid=parseInt(pa2.nid||0,10); }
+              }catch(e){}
+              var nextTextRe=/(下一集|下集|下一话|下一期|播放下一|next[ ]*ep|next)/i;
+              var all=document.querySelectorAll('a[href],button,[role="button"],[onclick]');
+              var clickEl=null;
+              for(var i=0;i<all.length;i++){
+                var el=all[i];
+                var tx=(el.innerText||el.textContent||el.getAttribute('aria-label')||el.getAttribute('title')||'').trim();
+                var href=el.getAttribute('href')||'';
+                var cls=String(el.className||'');
+                var dis=!!el.disabled || /disabled|is-disabled/.test(cls);
+                if(dis) continue;
+                var isNext=nextTextRe.test(tx)||/(^|[ _-])next([ _-]|$)/i.test(cls)||(el.getAttribute('rel')||'').toLowerCase()==='next';
+                if(!isNext) continue;
+                if(!next && href && href!=='#' && !/^javascript:/i.test(href) && !/^mailto:/i.test(href)){
+                  next=abs(href); break;
+                }
+                if(!clickEl) clickEl=el;
+              }
+              if(!next && curNid>0){
+                var ls=document.querySelectorAll('a[href]');
+                for(var j=0;j<ls.length;j++){
+                  var h=ls[j].getAttribute('href')||'';
+                  var nn=h.match(/nid\\/([0-9]+)/);
+                  if(nn && parseInt(nn[1],10)===curNid+1){ next=abs(h); break; }
+                }
+              }
+              if(next){
+                next=abs(next);
+                if(next && next!==location.href) return JSON.stringify({ok:true,mode:'nav',nextUrl:next});
+              }
+              if(clickEl){
+                var label=(clickEl.innerText||clickEl.textContent||'').trim().slice(0,20);
+                try{ clickEl.click(); return JSON.stringify({ok:true,mode:'click',label:label}); }
+                catch(e){ return JSON.stringify({ok:false,error:'click:'+String(e)}); }
+              }
+              return JSON.stringify({ok:false,error:'nonext'});
+            }catch(e){return JSON.stringify({ok:false,error:String(e)});}})()
+            """;
+
     private WebView web;
     private FrameLayout root;
     private LinearLayout barWrap;
@@ -414,6 +575,10 @@ public class SiteView extends Activity {
     private boolean castPageHasNext;
     private boolean castAutoNextInFlight;
     private int castAutoNextReqGen;
+    // 3.5.127：非标准播放器 / DASH 等无法走 __agentosGoNext 时的页面级兜底
+    private boolean castAutoNextFallbackTried;
+    private boolean castAutoNextNavPending;
+    private String castAutoNextNavUrl = "";
     private boolean castManualNextWaiting;
     private long castNextQueryAt;
     private Runnable castAutoNextTimeoutRunnable;
@@ -872,8 +1037,13 @@ public class SiteView extends Activity {
                 // 换页了就把全屏态收回来，免得工具栏一直藏着
                 applyImmersive(false);
                 // 3.5.111：主框架离开当前播放页（返回详情/跳转新页面）时停掉投屏并回收代理会话
+                // 3.5.127：自动连播兜底跳转到下一集页面时保留会话，由 onPageFinished 捕获新媒体后再切换
                 if ((casting || CastService.isCasting()) && url != null && !url.equals(castPageUrl)) {
-                    stopCastForNavigation();
+                    if (castAutoNextInFlight && castAutoNextNavPending) {
+                        Log.i("SiteView", "auto-next fallback navigation allowed: " + url);
+                    } else {
+                        stopCastForNavigation();
+                    }
                 }
             }
 
@@ -935,6 +1105,15 @@ public class SiteView extends Activity {
                         if (!g.isEmpty()) v.evaluateJavascript(g, null);
                     } catch (Throwable ignored) {
                     }
+                }
+                // 3.5.127：自动连播兜底已跳到下一集页面，等待页面初始化后轮询捕获新媒体
+                if (castAutoNextInFlight && castAutoNextNavPending) {
+                    final int navGen = castAutoNextReqGen;
+                    castUi.postDelayed(() -> {
+                        if (castAutoNextInFlight && castAutoNextNavPending && castAutoNextReqGen == navGen) {
+                            pollAutoNextFallbackCapture(navGen, 0);
+                        }
+                    }, 900);
                 }
             }
         });
@@ -1271,6 +1450,9 @@ public class SiteView extends Activity {
         castNextQueryAt = 0;
         castAutoNextInFlight = false;
         castAutoNextReqGen = 0;
+        castAutoNextFallbackTried = false;
+        castAutoNextNavPending = false;
+        castAutoNextNavUrl = "";
         castManualNextWaiting = false;
         cancelCastAutoNextTimers();
         if (castPanel != null) castPanel.setVisibility(View.GONE);
@@ -1595,17 +1777,7 @@ public class SiteView extends Activity {
             }
         }
         if (pickedUrl.isEmpty()) {
-            String rawUrl = info.url == null ? "" : info.url;
-            if (rawUrl.startsWith("blob:") || rawUrl.startsWith("data:")) {
-                showCaptureFailure("当前播放器使用 blob:/MSE 播放，未捕获到原始 m3u8/mp4 地址，暂不支持投屏。");
-            } else if (!rawUrl.isEmpty()) {
-                String low = rawUrl.toLowerCase(Locale.US);
-                String tag = low.contains(".flv") ? "FLV" : (low.contains(".mkv") ? "MKV"
-                        : (low.contains(".mpd") ? "DASH" : "当前"));
-                showCaptureFailure(tag + " 片源格式暂不支持投屏（当前支持 HLS m3u8 / DASH mpd / MP4 / FLV / MKV）。");
-            } else {
-                showCaptureFailure("未在当前页面检测到正在播放的视频，请先开始播放后再点「投屏」。");
-            }
+            showCaptureFailure(captureFailureMessage(o, info));
             return;
         }
         info.url = pickedUrl;
@@ -1660,6 +1832,37 @@ public class SiteView extends Activity {
         if (u == null) return false;
         String low = u.toLowerCase(Locale.US);
         return low.startsWith("http://") || low.startsWith("https://");
+    }
+
+    /** 3.5.127：无法捕获媒体地址时给出可操作的中文提示（区分解析源、blob/MSE、不支持的扩展与未播放） */
+    private String captureFailureMessage(JSONObject o, DlnaSender.MediaInfo info) {
+        String rawUrl = info == null || info.url == null ? "" : info.url.trim();
+        String parser = o == null ? "" : o.optString("parserUrl", "").trim();
+        String low = rawUrl.toLowerCase(Locale.US);
+        if (low.startsWith("blob:") || low.startsWith("data:")) {
+            return "当前播放器使用 blob:/MSE 播放，未能从网络请求中捕获原始媒体地址。\n"
+                    + "建议：先让页面缓冲几秒，或切换清晰度/线路后再点「投屏」；仍不行请改用 HLS(m3u8)/MP4 直链线路。";
+        }
+        if (!parser.isEmpty()) {
+            String shortUrl = parser.length() > 72 ? parser.substring(0, 72) + "…" : parser;
+            return "检测到解析/跳转地址（" + shortUrl + "），尚未解析出可直接投屏的媒体流。\n"
+                    + "建议：等待页面解析完成并开始播放几秒后重试，或在页面切换其他播放线路（优先 HLS m3u8 / MP4 直链）。";
+        }
+        if (!rawUrl.isEmpty()) {
+            String ext = "";
+            try {
+                String p = low;
+                int q = p.indexOf('?'); if (q >= 0) p = p.substring(0, q);
+                int h = p.indexOf('#'); if (h >= 0) p = p.substring(0, h);
+                int dot = p.lastIndexOf('.');
+                if (dot >= 0 && dot < p.length() - 1) ext = p.substring(dot + 1).toUpperCase(Locale.US);
+            } catch (Throwable ignored) {
+            }
+            return "已捕获到片源地址，但格式暂不支持投屏" + (ext.isEmpty() ? "" : "（" + ext + "）") + "。\n"
+                    + "当前支持 HLS(m3u8) / DASH(mpd) / MP4 / FLV / MKV；请切换其他播放线路或使用本地播放。";
+        }
+        return "未在当前页面检测到正在播放的视频。\n"
+                + "建议：先点击播放并等待 2~3 秒后再点「投屏」；若使用第三方解析源，请等解析完成或切换线路后重试。";
     }
 
     private void showCaptureFailure(String msg) {
@@ -2621,6 +2824,12 @@ private void startCasting(DlnaSender.Device d) {
         }
         if ("next_fail".equals(type)) {
             if (castAutoNextInFlight) {
+                // 3.5.127：dplayer 等播放器无法直接换源（notdirect/nonext/解析失败）时，先尝试页面级下一集兜底
+                if (!castAutoNextFallbackTried && !"busy".equals(reason)) {
+                    Log.i("SiteView", "auto-next player next_fail reason=" + reason + ", trying page fallback");
+                    tryAutoNextFallback(castAutoNextReqGen, reason);
+                    return;
+                }
                 String msg;
                 if ("nonext".equals(reason)) {
                     msg = "当前已是最后一集或没有下一集，已停止投屏并回到本地播放";
@@ -2675,7 +2884,12 @@ private void startCasting(DlnaSender.Device d) {
         String js = "(function(){try{var target=null;"
                 + "function walk(w,d){if(!w||d>6||target)return;try{if(typeof w.__agentosNextState==='function'){target=w;return;}}catch(e){}"
                 + "try{for(var i=0;i<w.frames.length;i++){walk(w.frames[i],d+1);if(target)return;}}catch(e){}}"
-                + "walk(window,0);if(!target)return JSON.stringify({found:false});var st=null;"
+                + "walk(window,0);if(!target){"
+                + "var nx='';try{var mp=window.MacPlayer||{};var pa=window.player_aaaa||{};nx=mp.PlayLinkNext||pa.link_next||'';}catch(e){}"
+                + "if(!nx){try{var m=location.pathname.match(/play\\/id\\/([0-9]+)\\/sid\\/([0-9]+)\\/nid\\/([0-9]+)/);if(m)nx='/index.php/vod/play/id/'+m[1]+'/sid/'+m[2]+'/nid/'+(parseInt(m[3],10)+1)+'.html';}catch(e){}}"
+                + "if(!nx){try{var els=document.querySelectorAll('a[href],button,[role=button]');for(var i=0;i<els.length;i++){var el=els[i];var tx=(el.innerText||el.textContent||'').trim();if(/下一集|下集|下一话|next/i.test(tx)&&!el.disabled){nx='dom';break;}}}catch(e){}}"
+                + "if(nx)return JSON.stringify({found:true,hasNext:true,busy:false,dbg:'generic'});"
+                + "return JSON.stringify({found:false});}var st=null;"
                 + "try{st=target.__agentosNextState();}catch(e){}st=st||{};"
                 + "return JSON.stringify({found:true,hasNext:!!st.hasNext,busy:!!st.busy,dbg:String(st.dbg||'')});"
                 + "}catch(e){return JSON.stringify({found:false});}})()";
@@ -2769,6 +2983,8 @@ private void startCasting(DlnaSender.Device d) {
                     if (autoNext) {
                         castAutoNextInFlight = false;
                         castAutoNextReqGen = 0;
+                        castAutoNextNavPending = false;
+                        castAutoNextNavUrl = "";
                         cancelCastAutoNextTimeout();
                         castAutoNextActive = true;
                     }
@@ -2811,9 +3027,9 @@ private void startCasting(DlnaSender.Device d) {
                         toast("没找到下一集入口：" + (err.isEmpty() ? "页面不支持" : err));
                         maybeRefreshNextAvailability(true);
                     } else {
-                        failAutoNext("当前页面播放器不支持自动连播（"
-                                + (err.isEmpty() ? "无下一集入口" : err)
-                                + "），已停止投屏并回到本地播放");
+                        // 3.5.127：页面没有 __agentosGoNext（非 dplayer/非标准播放器）时走页面级兜底
+                        Log.i("SiteView", "auto-next __agentosGoNext unavailable: " + err + ", trying page fallback");
+                        tryAutoNextFallback(castAutoNextReqGen, err.isEmpty() ? "nofn" : err);
                     }
                 } catch (Throwable e) {
                     if (!manual) failAutoNext("获取下一集失败：调用播放器异常，已停止投屏并回到本地播放");
@@ -2836,6 +3052,9 @@ private void startCasting(DlnaSender.Device d) {
         castAutoNextInFlight = true;
         castAutoNextReqGen = reqGen;
         castAutoNextActive = true;
+        castAutoNextFallbackTried = false;
+        castAutoNextNavPending = false;
+        castAutoNextNavUrl = "";
         castManualNextWaiting = false;
         cancelCastManualNextTimeout();
         if (castAutoNextTimeoutRunnable != null) castUi.removeCallbacks(castAutoNextTimeoutRunnable);
@@ -2891,6 +3110,9 @@ private void startCasting(DlnaSender.Device d) {
         if (!castAutoNextInFlight) return;
         castAutoNextInFlight = false;
         castAutoNextReqGen = 0;
+        castAutoNextFallbackTried = false;
+        castAutoNextNavPending = false;
+        castAutoNextNavUrl = "";
         castManualNextWaiting = false;
         cancelCastAutoNextTimers();
         Log.i("SiteView", "auto-next failed: " + msg);
@@ -2900,6 +3122,146 @@ private void startCasting(DlnaSender.Device d) {
         } else {
             clearCastLocalUi();
             showCastDialog("投屏已结束", msg + "\n已切回本地播放。");
+        }
+    }
+
+    /** 3.5.127：__agentosGoNext 不可用、notdirect/nonext 或超时前的页面级兜底 */
+    private void tryAutoNextFallback(final int reqGen, final String reason) {
+        if (!castAutoNextInFlight || castAutoNextReqGen != reqGen) return;
+        if (castAutoNextFallbackTried) {
+            failAutoNext("当前页面播放器不支持自动连播（"
+                    + (reason == null || reason.isEmpty() ? "无下一集入口" : reason)
+                    + "），已停止投屏并回到本地播放");
+            return;
+        }
+        castAutoNextFallbackTried = true;
+        if (web == null) {
+            failAutoNext("页面不可用，无法自动连播下一集，已停止投屏并回到本地播放");
+            return;
+        }
+        Log.i("SiteView", "auto-next fallback probe gen=" + reqGen + " reason=" + reason);
+        try {
+            web.evaluateJavascript(GENERIC_NEXT_PROBE_JS, raw -> {
+                if (!castAutoNextInFlight || castAutoNextReqGen != reqGen) return;
+                try {
+                    JSONObject r = parseJsObject(raw);
+                    boolean ok = r.optBoolean("ok", false);
+                    String mode = r.optString("mode", "");
+                    String nextUrl = r.optString("nextUrl", "");
+                    if (ok && "nav".equals(mode) && !nextUrl.isEmpty()) {
+                        String curUrl = web == null ? "" : String.valueOf(web.getUrl());
+                        String curHost = Uri.parse(curUrl).getHost();
+                        String nHost = Uri.parse(nextUrl).getHost();
+                        if (curHost != null && nHost != null && !curHost.equalsIgnoreCase(nHost)) {
+                            failAutoNext("下一集地址不是当前站点，已停止投屏并回到本地播放");
+                            return;
+                        }
+                        if (nextUrl.equals(curUrl)) {
+                            failAutoNext("下一集地址与当前页面相同，未找到下一集，已停止投屏并回到本地播放");
+                            return;
+                        }
+                        castAutoNextNavPending = true;
+                        castAutoNextNavUrl = nextUrl;
+                        cancelCastAutoNextTimeout();
+                        final int g = reqGen;
+                        castAutoNextTimeoutRunnable = () -> {
+                            if (castAutoNextInFlight && castAutoNextReqGen == g) {
+                                failAutoNext("自动跳转下一集超时，未捕获到新的投屏片源，已停止投屏并回到本地播放");
+                            }
+                        };
+                        castUi.postDelayed(castAutoNextTimeoutRunnable, 14000);
+                        Log.i("SiteView", "auto-next fallback navigate to " + nextUrl);
+                        web.loadUrl(nextUrl);
+                        return;
+                    }
+                    if (ok && "click".equals(mode)) {
+                        Log.i("SiteView", "auto-next fallback clicked next control label=" + r.optString("label", ""));
+                        cancelCastAutoNextTimeout();
+                        final int g = reqGen;
+                        castAutoNextTimeoutRunnable = () -> {
+                            if (castAutoNextInFlight && castAutoNextReqGen == g) {
+                                failAutoNext("点击页面下一集后未捕获到新的投屏片源，已停止投屏并回到本地播放");
+                            }
+                        };
+                        castUi.postDelayed(castAutoNextTimeoutRunnable, 9000);
+                        pollAutoNextFallbackCapture(reqGen, 0);
+                        return;
+                    }
+                    String err = r.optString("error", "");
+                    if ("nonext".equals(err) || "nonext".equals(reason)) {
+                        failAutoNext("当前已是最后一集或页面没有下一集入口，已停止投屏并回到本地播放");
+                    } else {
+                        failAutoNext("当前页面不支持自动连播（" + (err.isEmpty() ? reason : err)
+                                + "），未找到下一集入口，已停止投屏并回到本地播放");
+                    }
+                } catch (Throwable e) {
+                    failAutoNext("获取下一集失败：解析下一集入口异常，已停止投屏并回到本地播放");
+                }
+            });
+        } catch (Throwable e) {
+            failAutoNext("获取下一集失败：无法读取页面下一集入口，已停止投屏并回到本地播放");
+        }
+    }
+
+    /** 3.5.127：兜底跳转/点击后轮询捕获新媒体；仅在发现不同且受支持片源后切换投屏 */
+    private void pollAutoNextFallbackCapture(final int reqGen, final int attempt) {
+        if (!castAutoNextInFlight || castAutoNextReqGen != reqGen) return;
+        if (web == null) {
+            failAutoNext("页面不可用，已停止投屏并回到本地播放");
+            return;
+        }
+        try {
+            web.evaluateJavascript(CAPTURE_AND_HOOKS_JS, raw -> {
+                if (!castAutoNextInFlight || castAutoNextReqGen != reqGen) return;
+                try {
+                    JSONObject o = parseJsObject(raw);
+                    DlnaSender.MediaInfo info = mediaInfoFrom(o);
+                    String oldSource = castSourceUrl == null ? "" : castSourceUrl;
+                    String picked = "";
+                    String kind = "";
+                    for (String u : info.candidates) {
+                        if (!isHttpMedia(u)) continue;
+                        String k = CastMediaProxy.kindForUrl(u);
+                        if (!k.isEmpty()) { picked = u; kind = k; break; }
+                    }
+                    if (picked.isEmpty() && isHttpMedia(info.url)) {
+                        String k = CastMediaProxy.kindForUrl(info.url);
+                        if (!k.isEmpty()) { picked = info.url; kind = k; }
+                    }
+                    if (!picked.isEmpty() && !picked.equals(oldSource)) {
+                        String titleText = info.title == null ? "" : info.title.trim();
+                        if (titleText.isEmpty()) {
+                            titleText = castTitle == null ? "" : castTitle.trim();
+                        }
+                        if (titleText.isEmpty()) titleText = "AgentOS 投屏";
+                        info.title = titleText;
+                        info.url = picked;
+                        info.kind = kind;
+                        cancelCastAutoNextTimeout();
+                        castAutoNextNavPending = false;
+                        castAutoNextNavUrl = "";
+                        castAutoNextInFlight = false;
+                        castAutoNextReqGen = 0;
+                        castAutoNextActive = true;
+                        Log.i("SiteView", "auto-next fallback captured new media attempt=" + attempt + " kind=" + kind + " url=" + picked);
+                        switchCastTo(info, true, reqGen);
+                        return;
+                    }
+                    if (attempt < 12) {
+                        castUi.postDelayed(() -> pollAutoNextFallbackCapture(reqGen, attempt + 1), 700);
+                    } else {
+                        failAutoNext("已尝试页面下一集兜底，但未捕获到新的可投屏片源（可能是解析源或非标准播放器），已停止投屏并回到本地播放");
+                    }
+                } catch (Throwable e) {
+                    if (attempt < 12) {
+                        castUi.postDelayed(() -> pollAutoNextFallbackCapture(reqGen, attempt + 1), 700);
+                    } else {
+                        failAutoNext("获取下一集失败：解析新媒体信息异常，已停止投屏并回到本地播放");
+                    }
+                }
+            });
+        } catch (Throwable e) {
+            failAutoNext("获取下一集失败：读取页面媒体异常，已停止投屏并回到本地播放");
         }
     }
 
@@ -2957,6 +3319,8 @@ private void startCasting(DlnaSender.Device d) {
         castEventsHint = "";
         castLastError = "";
         castAutoNextActive = autoNext;
+        castAutoNextNavPending = false;
+        castAutoNextNavUrl = "";
         castPageHasNext = false;
         if (castPanel != null) castPanel.setVisibility(View.VISIBLE);
         updateCastPanel();

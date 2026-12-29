@@ -13,8 +13,8 @@ android {
         // 刻意固定 28：Android 10+ 对 targetSdk>=29 的应用禁止执行私有目录文件（W^X），
         // 这正是本探针要验证的核心约束之一。
         targetSdk = 28
-        versionCode = 417
-        versionName = "3.5.126"
+        versionCode = 418
+        versionName = "3.5.127"
 
         ndk {
             abiFilters += "arm64-v8a"
@@ -60,6 +60,7 @@ dependencies {
     /* 3.4.75：代理订阅扫码导入——ZXing core 纯 Java（无 AndroidX 依赖，约 600 KB）识别二维码 */
     implementation(files("libs/zxing-core-3.5.3.jar"))
 }
+
 
 
 
