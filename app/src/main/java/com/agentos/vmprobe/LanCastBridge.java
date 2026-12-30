@@ -1643,6 +1643,9 @@ public final class LanCastBridge {
         sb.append(",\"reconnecting\":").append(s != null && s.reconnecting);
         sb.append(",\"retryCount\":").append(s == null ? 0 : s.retryCount);
         sb.append(",\"reconnectRemainMs\":").append(s == null ? 0 : s.reconnectRemainMs);
+        // 3.5.141：下一集线索 / 后台续投状态回显。
+        sb.append(",\"nextPageUrl\":\"").append(js(s == null ? "" : s.nextPageUrl)).append("\"");
+        sb.append(",\"backgroundNext\":").append(s != null && s.backgroundNext);
         sb.append(",\"tokenValid\":").append(a != null);
         // 3.5.119：完整控制面板所需状态
         String mime = s == null ? "" : (s.mime == null ? "" : s.mime);

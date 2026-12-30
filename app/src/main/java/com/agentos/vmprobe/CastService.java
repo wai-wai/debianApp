@@ -20,7 +20,12 @@ import android.util.Log;
 import android.content.pm.ServiceInfo;
 import android.graphics.drawable.Icon;
 import android.net.wifi.WifiManager;
+import android.webkit.CookieManager;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -176,6 +181,10 @@ public class CastService extends Service {
         public int retryCount;
         public long reconnectWindowMs;
         public long reconnectRemainMs;
+        /** 3.5.141：会话携带的下一集线索页面 URL（后台续投用）。 */
+        public String nextPageUrl = "";
+        /** 3.5.141：后台正在抓取/续投下一集。 */
+        public boolean backgroundNext;
     }
 
     /** 3.5.119：LanPortal 同步控制结果。 */
@@ -284,6 +293,15 @@ public class CastService extends Service {
     private Runnable reconnectRunnable;
     /** 断线前的播放状态，恢复后据此回到 PLAYING/PAUSED_PLAYBACK。 */
     private String rememberedState = "PLAYING";
+
+    // 3.5.141：后台自动续投下一集（页面已销毁、无法调用页面 JS 时由 CastService 纯 HTTP 抓取解析）。
+    private static final long BACKGROUND_FETCH_TIMEOUT_MS = 10_000L;
+    private String nextClueUrl = "";
+    private String nextClueReferer = "";
+    private String nextClueUa = "";
+    private volatile boolean backgroundNextActive;
+    private int backgroundNextGen;
+    private Runnable backgroundNextRunnable;
 
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
@@ -414,6 +432,23 @@ public class CastService extends Service {
         Log.i(TAG, "page next available=" + hasNext);
         notifyState();
         updateNotification(true);
+    }
+
+    /**
+     * 3.5.141：SiteView 把解析出的下一集线索（页面 URL / Referer / UA）随会话交给 CastService 持久保存，
+     * 供页面已销毁、无法调用页面 JS 时后台纯 HTTP 续投使用。
+     */
+    void attachNextClue(String pageUrl, String referer, String ua) {
+        if (pageUrl == null || pageUrl.trim().isEmpty()) return;
+        nextClueUrl = pageUrl.trim();
+        nextClueReferer = referer == null ? "" : referer;
+        nextClueUa = ua == null ? "" : ua;
+        Log.i(TAG, "next episode clue attached: " + nextClueUrl);
+        notifyState();
+    }
+
+    private boolean hasNextClue() {
+        return nextClueUrl != null && !nextClueUrl.isEmpty();
     }
 
     static Snapshot currentSnapshot() {
@@ -580,6 +615,7 @@ public class CastService extends Service {
         histUdn = dev == null ? "" : safe(dev.udn);
         histStartAt = System.currentTimeMillis();
         historyRecorded = false;
+        clearNextClue();
         if (PowerGuard.castBlockedByPower(this)) {
             Log.i(TAG, "start blocked: low battery protection");
             historyRecorded = true; // 低电禁止新建：直接记录 low_battery，避免 failStart 重复写入
@@ -1012,6 +1048,8 @@ public class CastService extends Service {
     private void endSession(String kind, String reason) {
         // 3.5.140：结束会话前取消未决的重连重试，避免窗口过后误收尾。
         clearReconnect();
+        // 3.5.141：结束会话前取消后台续投，显式停止/低电/新投屏优先立即生效。
+        cancelBackgroundNext();
         if (!active && session == null && device == null) {
             if (!"navigation".equals(kind)) {
                 // Still make sure the foreground notification goes away.
@@ -1059,6 +1097,7 @@ public class CastService extends Service {
         pendingAutoNextGen = 0;
         pendingManualNext = false;
         pageHasNext = false;
+        clearNextClue();
         lastNotifState = "";
         lastNotifCanNext = false;
         cancelAutoNextTimeout();
@@ -1277,9 +1316,13 @@ public class CastService extends Service {
             endSession("completed", "播放结束，已停止投屏，回到本地播放");
             return;
         }
-        // 3.5.139：页面已销毁（无 UI 监听器附着）无法调用 __agentosGoNext：当前集正常播完即收尾，
-        // 不误报失败、不卡死；提示「已播完，离开播放页未自动连播」。页面仍在（仅切 Tab 未销毁）则继续自动下一集。
+        // 3.5.139：页面已销毁（无 UI 监听器附着）无法调用 __agentosGoNext；3.5.141：若会话已携带下一集线索，
+        // 由 CastService 后台纯 HTTP 抓取解析并续投到同一接收端；没有线索/不可续投时按 page_gone 收尾。
         if (listeners.isEmpty()) {
+            if (enabled && !directMode && hasNextClue()) {
+                startBackgroundNext();
+                return;
+            }
             endSession("page_gone", "已播完，离开播放页未自动连播");
             return;
         }
@@ -1312,6 +1355,206 @@ public class CastService extends Service {
         updateNotification(true);
         requestAutoNext(g);
         scheduleAutoNextTimeout(g);
+    }
+
+    // ------------------------------------------------------------------
+    // 3.5.141：后台自动续投下一集（页面已销毁、无法调用页面 JS 时的纯 HTTP 路径）
+    // ------------------------------------------------------------------
+
+    private void clearNextClue() {
+        nextClueUrl = "";
+        nextClueReferer = "";
+        nextClueUa = "";
+    }
+
+    private void cancelBackgroundNext() {
+        backgroundNextActive = false;
+        backgroundNextGen = 0;
+        if (backgroundNextRunnable != null) {
+            try { main.removeCallbacks(backgroundNextRunnable); } catch (Throwable ignored) {}
+            backgroundNextRunnable = null;
+        }
+    }
+
+    private void startBackgroundNext() {
+        final int g = ++gen;
+        backgroundNextGen = g;
+        backgroundNextActive = true;
+        autoNextWaiting = true;
+        autoNextActive = true;
+        cancelPolling();
+        stopEvents();
+        if (session != null) {
+            try { proxy.stopSession(session.sessionId); } catch (Throwable ignored) {}
+        }
+        session = null;
+        state = "TRANSITIONING";
+        eventsHint = "";
+        lastError = "";
+        if (durMs > 0) posMs = durMs;
+        notifyNotice("正在后台连播下一集…");
+        notifyState();
+        updateNotification(true);
+        final String clue = nextClueUrl;
+        final String ref = nextClueReferer;
+        final String ua = nextClueUa;
+        final String current = sourceUrl;
+        final String pageBase = pageUrl;
+        exec.execute(() -> {
+            String body = "";
+            String nextAbs = "";
+            String err = "";
+            try {
+                nextAbs = CastNextResolver.resolveRelative(pageBase, clue);
+                if (nextAbs.isEmpty() || CastNextResolver.sameEpisode(nextAbs, current)) {
+                    err = "no-next";
+                } else {
+                    body = fetchNextPage(nextAbs, ua, ref);
+                }
+            } catch (Throwable t) {
+                err = t.getClass().getSimpleName() + ": " + t.getMessage();
+            }
+            final String fBody = body, fNext = nextAbs, fErr = err;
+            main.post(() -> onBackgroundNextFetched(g, fBody, fNext, fErr));
+        });
+    }
+
+    private void onBackgroundNextFetched(int g, String body, String nextAbs, String err) {
+        if (!active || g != backgroundNextGen || !backgroundNextActive) return;
+        if (err != null && !err.isEmpty()) {
+            finishBackgroundNext("离开播放页，下一集需页面解析，未能自动连播");
+            return;
+        }
+        CastNextResolver.Result res = CastNextResolver.parse(body, nextAbs, sourceUrl);
+        if (!res.isOk()) {
+            finishBackgroundNext("离开播放页，下一集需页面解析，未能自动连播");
+            return;
+        }
+        DlnaSender.MediaInfo info = new DlnaSender.MediaInfo();
+        info.url = res.mediaUrl;
+        info.pageUrl = res.nextPageUrl.isEmpty() ? nextAbs : res.nextPageUrl;
+        info.title = title == null || title.trim().isEmpty() ? "AgentOS 投屏" : title;
+        continueBackgroundMedia(g, info);
+    }
+
+    private void finishBackgroundNext(String reason) {
+        backgroundNextActive = false;
+        backgroundNextGen = 0;
+        autoNextWaiting = false;
+        autoNextActive = false;
+        endSession("completed", reason);
+    }
+
+    private void continueBackgroundMedia(int g, DlnaSender.MediaInfo info) {
+        if (!active || device == null || info == null || info.url == null || info.url.isEmpty()) {
+            finishBackgroundNext("离开播放页，下一集需页面解析，未能自动连播");
+            return;
+        }
+        // 上一集正常记 completed；为新一集重置历史口径，新一集结束时再落一条。
+        recordHistoryOnce("completed", "上一集已播完，后台续投下一集");
+        historyRecorded = false;
+        histStartAt = System.currentTimeMillis();
+        histTitle = info.title;
+        histPageUrl = info.pageUrl;
+
+        final String uaCopy = userAgent;
+        final String pgCopy = info.pageUrl == null || info.pageUrl.isEmpty() ? pageUrl : info.pageUrl;
+        currentInfo = info;
+        sourceUrl = info.url;
+        title = info.title == null || info.title.trim().isEmpty() ? title : info.title;
+        pageUrl = pgCopy;
+        autoNextWaiting = false;
+        autoNextActive = true;
+        backgroundNextActive = false;
+        backgroundNextGen = 0;
+        cancelAutoNextTimeout();
+        cancelPolling();
+        stopEvents();
+        if (session != null) {
+            try { proxy.stopSession(session.sessionId); } catch (Throwable ignored) {}
+        }
+        session = null;
+        posMs = 0;
+        durMs = Math.max(0, info.durationMs);
+        state = "TRANSITIONING";
+        pageHasNext = false;
+        seenActive = false;
+        pollFailures = 0;
+        eventsHint = "";
+        fallbackNoticeShown = false;
+        eventsLastAt = 0;
+        startWall = System.currentTimeMillis();
+        lastError = "";
+        final DlnaSender.Device dev = device;
+        CastMediaProxy.SessionInfo newSess;
+        try {
+            String lanIp = DlnaSender.pickLanIp();
+            if (proxy.port() <= 0) proxy.start();
+            newSess = proxy.createSession(info, lanIp, uaCopy, pgCopy);
+        } catch (Throwable e) {
+            fail("后台续投失败：" + safe(e.getMessage()));
+            return;
+        }
+        session = newSess;
+        Log.i(TAG, "background next continue gen=" + g + " title=" + title);
+        notifyState();
+        updateNotification(true);
+        final String castTitle = title;
+        final DlnaSender.MediaInfo proxyInfo = proxyCastInfo(newSess, castTitle);
+        try {
+            exec.execute(() -> {
+                try { DlnaSender.stop(dev); } catch (Throwable ignored) {}
+                main.post(() -> {
+                    if (g != gen || !active) return;
+                    DlnaSender.cast(dev, proxyInfo, 0, out -> main.post(() -> {
+                        if (g != gen || !active) return;
+                        if (!out.ok) {
+                            fail("接收端投递失败：" + (out.error == null ? "接收端未响应" : out.error));
+                            return;
+                        }
+                        state = "PLAYING";
+                        startWall = System.currentTimeMillis();
+                        seenActive = true;
+                        lastError = "";
+                        saveLastDevice(dev);
+                        updateNotification(true);
+                        notifyState();
+                        attachEvents(g);
+                        startPolling(g);
+                    }));
+                });
+            });
+        } catch (Throwable e) {
+            fail("后台续投失败：" + safe(e.getMessage()));
+        }
+    }
+
+    private String fetchNextPage(String url, String ua, String referer) throws IOException {
+        java.net.HttpURLConnection conn = null;
+        try {
+            java.net.URL u = new java.net.URL(url);
+            conn = (java.net.HttpURLConnection) u.openConnection();
+            conn.setConnectTimeout((int) BACKGROUND_FETCH_TIMEOUT_MS);
+            conn.setReadTimeout((int) BACKGROUND_FETCH_TIMEOUT_MS);
+            conn.setInstanceFollowRedirects(true);
+            if (ua != null && !ua.isEmpty()) conn.setRequestProperty("User-Agent", ua);
+            if (referer != null && !referer.isEmpty()) conn.setRequestProperty("Referer", referer);
+            try {
+                String cookie = CookieManager.getInstance().getCookie(url);
+                if (cookie != null && !cookie.isEmpty()) conn.setRequestProperty("Cookie", cookie);
+            } catch (Throwable ignored) {}
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 400) throw new IOException("HTTP " + code);
+            InputStream in = code >= 300 ? conn.getErrorStream() : conn.getInputStream();
+            if (in == null) throw new IOException("无响应内容");
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            return bos.toString(StandardCharsets.UTF_8.name());
+        } finally {
+            if (conn != null) try { conn.disconnect(); } catch (Throwable ignored) {}
+        }
     }
 
     // ------------------------------------------------------------------
@@ -2204,6 +2447,8 @@ public class CastService extends Service {
         } else {
             s.reconnectRemainMs = 0;
         }
+        s.nextPageUrl = nextClueUrl == null ? "" : nextClueUrl;
+        s.backgroundNext = backgroundNextActive;
         if (s.active) {
             lastDeviceName = s.deviceName;
             lastDeviceIp = s.deviceIp;

@@ -2698,6 +2698,8 @@ private void startCasting(DlnaSender.Device d) {
         }
         // 3.5.117：查询页面下一集可用性，用于通知栏「下一集」按钮显隐与面板按钮状态
         castUi.postDelayed(() -> maybeRefreshNextAvailability(true), 700);
+        // 3.5.141：把页面解析出的下一集线索随会话交给 CastService 持久保存，供离开页面后的后台续投使用
+        castUi.postDelayed(() -> attachCastNextClue(), 900);
     }
 
     private void ensureCastNotificationPermission() {
@@ -2971,6 +2973,30 @@ private void startCasting(DlnaSender.Device d) {
      * 3.5.117：查询页面播放器「下一集」可用性（递归 iframe 找 __agentosNextState），
      * 同步给 CastService 控制通知栏「下一集」按钮显隐；页面没有该接口时视为不可下一集。
      */
+    /** 3.5.141：提取页面下一集线索（MacPlayer.PlayLinkNext / player_aaaa.link_next / nid+1 相对链接）交给 CastService。 */
+    private void attachCastNextClue() {
+        if (web == null || castLeaving) return;
+        final String ua = web.getSettings().getUserAgentString();
+        final String page = web.getUrl();
+        String js = "(function(){try{var mp=window.MacPlayer||{};var pa=window.player_aaaa||{};"
+                + "var nx=mp.PlayLinkNext||pa.link_next||'';"
+                + "if(!nx){var m=location.pathname.match(/play\\/id\\/([0-9]+)\\/sid\\/([0-9]+)\\/nid\\/([0-9]+)/);"
+                + "if(m)nx='/index.php/vod/play/id/'+m[1]+'/sid/'+m[2]+'/nid/'+(parseInt(m[3],10)+1)+'.html';}"
+                + "return JSON.stringify({nx:nx});}catch(e){return JSON.stringify({nx:''});}})()";
+        try {
+            web.evaluateJavascript(js, raw -> {
+                if (castLeaving) return;
+                String href = "";
+                try {
+                    JSONObject r = parseJsObject(raw);
+                    href = r.optString("nx", "");
+                } catch (Throwable ignored) {}
+                CastService svc = CastService.peek();
+                if (svc != null && CastService.isCasting()) svc.attachNextClue(href, page, ua);
+            });
+        } catch (Throwable ignored) {}
+    }
+
     private void maybeRefreshNextAvailability(boolean force) {
         if (web == null || (!casting && !CastService.isCasting()) || castLeaving) return;
         long now = android.os.SystemClock.uptimeMillis();
