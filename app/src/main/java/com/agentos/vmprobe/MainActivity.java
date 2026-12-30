@@ -26163,10 +26163,13 @@ public class MainActivity extends Activity {
             public LanCastBridge.StartResult castStart(File file, String rel, String mime, String kind,
                                                        long startMs, String udn, String lanIp, int portalPort,
                                                        int playlistIndex, String subtitle,
-                                                       File nextFile, String nextRel, String nextMime, String nextKind) {
+                                                       File nextFile, String nextRel, String nextMime, String nextKind,
+                                                       java.util.List<File> playlistFiles, java.util.List<String> playlistRels,
+                                                       java.util.List<String> playlistMimes, String mode) {
                 return LanCastBridge.startCast(MainActivity.this, file, rel, mime, kind,
                         startMs, udn, lanIp, portalPort, playlistIndex, subtitle,
-                        nextFile, nextRel, nextMime, nextKind);
+                        nextFile, nextRel, nextMime, nextKind,
+                        playlistFiles, playlistRels, playlistMimes, mode);
             }
 
             @Override
