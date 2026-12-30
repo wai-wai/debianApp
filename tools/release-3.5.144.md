@@ -61,3 +61,7 @@
 - 主仓 commit/tag/push：`3.5.144: vivo background-popup guide + receiver 1.0.15 + low-battery auto restore/hysteresis + maccms full-stack bootstrap + tpl queue crash recovery`；annotated tag `v3.5.144`；Gitee Release `v3.5.144`（主 APK 12 分卷 + manifest，按惯例清理旧附件保留最近两版）。
 - 接收端仓 commit/tag/push：tag `castreceiver-v1.0.15`；Gitee Release 附件 `AgentOS-CastReceiver-1.0.15.apk` + `SHA256SUMS.txt`。
 - `dist/app-update.json`：435 / 3.5.144，apkUrl `https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.144`。
+
+### 发版回填（校验）
+- 主仓 `v3.5.144` Gitee Release 已发布并校验：13 个附件（`apk-manifest.json` + `apk.part0`~`apk.part11`），页面可见全部下载链接；匿名 HEAD `.../releases/download/v3.5.144/apk.part11` 200 / `7,611,708 B`。为腾出仓库附件配额已清理 `v3.5.143` 旧附件（当前仓库仅保留 `v3.5.144` 附件，`v3.5.142`/`v3.5.141` 此前已无附件）。
+- 接收端 `castreceiver-v1.0.15` Gitee Release 已发布并校验：附件 `AgentOS-CastReceiver-1.0.15.apk` + `SHA256SUMS.txt`，匿名 HEAD APK 200 / `7,140,940 B`。发布过程中误建的 `v3.5.143` 发行版与 tag 已删除清理。
