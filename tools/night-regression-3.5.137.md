@@ -34,3 +34,10 @@
 ## 4. 记录与回填
 - [ ] 逐项记录 PASS/FAIL/PARTIAL/SKIP 与证据（logcat、截图、SOAP 抓包/日志），失败项标注中文原因与复现路径。
 - [ ] 回填 README / roadmap / release 文档与本清单实际结果；未跑项如实标注，不把主机 harness 结果当作真机结论。
+
+## 接收端 1.0.10（CastReceiver，vc11）夜间真机项（累积）
+- 详细清单：`artifacts/3.5.137-receiver-night-items.md`（A 队列连播 10 项 / B 最终 release 包全量回归 / C 1.0.9 遗留 / D 基线纪律）。
+- [ ] X500（`ZSSWOR59U8TCSKNF`，只碰 `com.agentos.castreceiver`，严禁触碰 `com.agentos.vmprobe`）与 d803a8e7 覆盖安装最终 release 1.0.10 APK，复核 versionCode 11 / 1.0.10 / SHA-256 `9626c781…c55393`。
+- [ ] 86 项协议回归 + 字幕专项 16/16 + Big5 清晰帧 + 1.0.9 面板真实按键/跨源偏好闭环（最终包）。
+- [ ] SetNextAVTransportURI 真机队列连播：SetNext 成功 200、GetMediaInfo 回显 NextURI/NextURIMetaData、自然播完自动推进下一集继续 PLAYING 且不落 STOPPED、下一集字幕/音轨偏好恢复、Next 立即切换、Stop/新 SetAVTransportURI 清空队列、非法 URI 402 不动现有状态、待播加载失败停止不死循环、旧发送端零回归。
+- [ ] 与主 App 3.5.137 联合验证：LanPortal 播放列表投屏下发预载、停止/切设备清空、旧接收端 1.0.9 静默降级不影响主投屏。
