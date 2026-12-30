@@ -35,8 +35,9 @@
   - 源码静态接线断言：`DlnaSender` 定义 `SetNextAVTransportURI`/清空方法与 `NextURI`/`NextURIMetaData`；`LanCastBridge` 登记第二路 token 并调用预载/停止清空；`LanPortal` 接收 `nextRel`；token 校验保留当前+预载媒体。
 - **未完成（如实标注）**：未在真机/AVD 上安装本版 APK；未对真实接收端观测 `SetNextAVTransportURI` 实际下发与下一集就绪行为；音频队列/图片轮播/SiteView 代理路径未接入预载；夜间真机闭环项见下节。
 
-## 发版（待主控执行）
-- 本任务**未执行** Gitee Release 创建/网页上传/附件操作，未删除旧附件；`dist/app-update.json` 的 `apkUrl` 指向待发布 tag `v3.5.137`。
+## 发版
+- Gitee Release `v3.5.137`（id `1543150`）：https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.137 ；13 附件（manifest `4448146` + parts `4448147/4448148/4448149/4448154/4448156/4448158/4448161/4448168/4448172/4448174/4448175/4448177`），匿名逐卷与整包重组校验 `total 192144700 full_sha_ok True all_ok True`（`artifacts/3.5.137-real/release-verify.log`）；已清理 `v3.5.136` 旧 13 附件（`artifacts/3.5.137-real/cleanup-35136.log`，left 0）。
+- 接收端 1.0.10 Gitee Release `castreceiver-v1.0.10`（id `1543135`，commit `636b481`，attach id `4448085`）：https://gitee.com/smalleryuan/debian-app-cast-receiver/releases/tag/castreceiver-v1.0.10 ；匿名下载 5,601,757 B / SHA-256 `9626c781…c55393` 逐字节一致。
 - Git：代码 commit `ceb020287201a559013db162e56a15c4f3443b0d`，annotated tag `v3.5.137`（master 与 tag 推送到 origin）。
 - 主控发布时需上传 `apk-manifest.json` + `apk.part0`~`apk.part11` 并匿名逐卷/整包重组校验，复核 SHA-256 `138250fb…c9d3ff0`。
 
