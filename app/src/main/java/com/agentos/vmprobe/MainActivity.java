@@ -224,7 +224,7 @@ public class MainActivity extends Activity {
     private TextView homePowerStatus, homePowerExtra, homePowerRestoreBtn, homePowerLogBtn;
     private TextView svcBattLine;
     private LinearLayout svcLowBattBox;
-    private boolean lowBattBusy, lowBattRestoring, lowBattReadyNotified;
+    private boolean lowBattBusy, lowBattRestoring, lowBattReadyNotified, lowBattAutoDispatched;
     private long lowBattBlockLastAt;
     private final android.content.BroadcastReceiver battR = new android.content.BroadcastReceiver() {
         @Override
@@ -717,6 +717,9 @@ public class MainActivity extends Activity {
         /* 3.5.108：回前台补读一次电量（后台时广播可能被 ROM 节流） */
         ui.post(this::handleBatteryUpdate);
         /* 回到前台时补一次，让「已跑多久」跟上真实时间 */
+        /* 3.5.144：进程重启后先把上次进程留下的「运行中/排队中」收尾：孤儿的 running 标为「已中断 · 可重试」，
+           剩余 queued 自动重建 worker 串行续跑（不丢任务、不重复入队） */
+        ui.post(this::recoverTplQueueOnResume);
         /* 0.86.0/3.5.132：装模板不在 Activity 上——从后台回来先把持久化任务列表/进度贴回去 */
         loadTplTasksIfNeeded();
         if (hasActiveTplTask() && tab == 6) refreshHomeServices();
@@ -4806,23 +4809,30 @@ public class MainActivity extends Activity {
         int threshold = PowerGuard.threshold(this);
         boolean active = PowerGuard.active(this);
         if (active) {
-            boolean ready = info.charging || (info.level >= 0 && info.level >= threshold);
+            boolean ready = lowBatteryRestoreReady(info, threshold);
             if (ready) {
                 if (!lowBattReadyNotified) {
                     lowBattReadyNotified = true;
-                    toast("电量已" + (info.charging ? "接通电源" : "恢复到 " + info.level + "%")
-                            + "，可点「一键恢复服务」找回低电时停掉的服务");
+                    toast("电量已充到 " + info.level + "%（恢复线 " + LowBatteryPolicy.restoreLevel(threshold)
+                            + "%），正在自动解除低电保护并恢复服务");
                     PowerGuard.appendLog(this, "电量恢复（当前 " + info.level + "%"
                             + (info.charging ? "，充电中（" + info.plugText + "）" : "，未充电")
-                            + "），等待用户一键恢复");
+                            + "），满足恢复线 " + LowBatteryPolicy.restoreLevel(threshold) + "%，自动恢复服务");
+                }
+                /* 3.5.144：充电且高于恢复线（含滞回）自动解除低电保护并拉起服务，不再等用户手点 */
+                if (!lowBattRestoring && !lowBattBusy && !lowBattAutoDispatched) {
+                    lowBattAutoDispatched = true;
+                    restoreLowBatteryServices(true);
                 }
             } else {
                 lowBattReadyNotified = false;
+                lowBattAutoDispatched = false;
             }
             refreshPowerUi();
             return;
         }
         lowBattReadyNotified = false;
+        lowBattAutoDispatched = false;
         if (info.present && info.level >= 0 && !info.charging && info.level < threshold) {
             triggerLowBattery(info, threshold);
         } else {
@@ -4951,12 +4961,16 @@ public class MainActivity extends Activity {
 
     private boolean lowBatteryRestoreReady(PowerGuard.Info info, int threshold) {
         if (info == null) return false;
-        return info.charging || (info.level >= 0 && info.level >= threshold);
+        return LowBatteryPolicy.restoreReady(info.charging, info.level, info.present, threshold);
     }
 
-    /** 充电或电量恢复到阈值以上后，按低电保护保存的「停止前服务列表」逐个用 restartSvcCmd 拉起 */
+    /** 充电或电量恢复到恢复线以上后，按低电保护保存的「停止前服务列表」逐个用 restartSvcCmd 拉起 */
     private void restoreLowBatteryServices() {
-        if (lowBattRestoring) return;
+        restoreLowBatteryServices(false);
+    }
+
+    private void restoreLowBatteryServices(boolean auto) {
+        if (lowBattRestoring || lowBattBusy) return;
         if (!PowerGuard.active(this)) {
             toast("当前没有低电保护需要恢复");
             refreshPowerUi();
@@ -4966,14 +4980,14 @@ public class MainActivity extends Activity {
         battInfo = info;
         final int threshold = PowerGuard.threshold(this);
         if (!lowBatteryRestoreReady(info, threshold)) {
-            toast("电量仍低于阈值 " + threshold + "% 且未充电，请先充电或等电量恢复后再一键恢复");
+            toast("暂不满足恢复条件：" + LowBatteryPolicy.waitingHint(threshold));
             refreshPowerUi();
             return;
         }
         lowBattRestoring = true;
         refreshPowerUi();
-        appendLog("低电恢复：用户点击一键恢复（当前电量 " + info.level + "%"
-                + (info.charging ? "，充电中" : "") + "）");
+        appendLog("低电恢复：" + (auto ? "检测到已接通电源且电量达到恢复线，自动恢复" : "用户点击一键恢复")
+                + "（当前电量 " + info.level + "%" + (info.charging ? "，充电中" : "") + "）");
         new Thread(() -> {
             final java.util.List<String[]> toStart = new ArrayList<>();
             final java.util.List<String> skipped = new ArrayList<>();
@@ -5014,6 +5028,7 @@ public class MainActivity extends Activity {
                     appendLog("低电恢复：" + note + "；自动守护/守夜/自启恢复");
                     toast("低电保护已解除（没有需要恢复的服务）");
                     lowBattReadyNotified = false;
+                    lowBattAutoDispatched = false;
                     refreshPowerUi();
                     refreshHomeServices();
                     if (tab == 8) renderSvcPage();
@@ -5063,6 +5078,7 @@ public class MainActivity extends Activity {
                                             + "\n自动守护 / 守夜 / 自启已恢复。", !still.isEmpty());
                             toast("已恢复 " + upN + " / " + toStart.size() + " 个服务，自动守护与守夜已恢复");
                             lowBattReadyNotified = false;
+                            lowBattAutoDispatched = false;
                             refreshPowerUi();
                             refreshHomeServices();
                             if (tab == 8) renderSvcPage();
@@ -5073,7 +5089,8 @@ public class MainActivity extends Activity {
                 });
                 if (task == null) {
                     lowBattRestoring = false;
-                    toast("后台任务满了，稍后再点一次一键恢复");
+                    lowBattAutoDispatched = false;
+                    toast("后台任务满了，低电保护仍在；稍后会自动重试恢复（也可点「一键恢复服务」）");
                     refreshPowerUi();
                 }
             });
@@ -5129,13 +5146,13 @@ public class MainActivity extends Activity {
                 ex.append("停止前没有运行中的登记服务\n");
             }
             if (lowBattRestoring) {
-                ex.append("正在按停止前列表恢复服务并使用既有重启校验，请稍候…");
+                ex.append("正在按停止前列表自动恢复服务并使用既有重启校验，请稍候…");
             } else if (ready) {
-                ex.append("✓ 电量已恢复（当前 ").append(lvl >= 0 ? lvl + "%" : "未知")
-                        .append(charging ? "，充电中" : "").append("），可点「一键恢复服务」找回这些服务；不会静默丢失");
+                ex.append("✓ 充电中且电量达到恢复线 ").append(LowBatteryPolicy.restoreLevel(threshold))
+                        .append("%（当前 ").append(lvl >= 0 ? lvl + "%" : "未知")
+                        .append("），正在自动解除低电保护并恢复这些服务；不会静默丢失");
             } else {
-                ex.append("· 正在保护中：充电或电量恢复到阈值 ").append(threshold)
-                        .append("% 以上后，可点「一键恢复服务」找回这些服务");
+                ex.append("· 正在保护中：").append(LowBatteryPolicy.waitingHint(threshold));
             }
         } else {
             ex.append("低电阈值 ").append(threshold)
@@ -5167,7 +5184,7 @@ public class MainActivity extends Activity {
                 String label;
                 if (lowBattRestoring) label = "正在恢复服务…";
                 else if (ready) label = "一键恢复服务（" + n + " 个）";
-                else label = "充电或电量≥" + threshold + "%后可恢复（当前 "
+                else label = "充电且电量≥" + LowBatteryPolicy.restoreLevel(threshold) + "%自动恢复（当前 "
                         + (lvl >= 0 ? lvl + "%" : "未知") + "）";
                 homePowerRestoreBtn.setText(label);
                 boolean can = ready && !lowBattRestoring;
@@ -5209,8 +5226,8 @@ public class MainActivity extends Activity {
             sb.append("\n当前服务「").append(svcCur[0]).append("」就是低电时自动停止的，没有丢：");
             sb.append(ready ? "点下方「一键恢复服务」即可拉起。" : "充电或电量恢复到阈值以上后可一键恢复。");
         } else {
-            sb.append(ready ? "\n电量已恢复，点下方「一键恢复服务」可找回停止前运行的服务。"
-                    : "\n充电或电量恢复到阈值以上后，可一键恢复停止前运行的服务。");
+            sb.append(ready ? "\n电量达到恢复线，正在/可自动恢复，也可点下方「一键恢复服务」立即恢复。"
+                    : "\n" + LowBatteryPolicy.waitingHint(threshold) + "，也可点下方按钮手动恢复。");
         }
         if (lowBattRestoring) sb.append("\n正在恢复…");
         TextView tv = new TextView(this);
@@ -5226,7 +5243,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         rlp.topMargin = dp(8);
         TextView restore = new TextView(this);
-        restore.setText(lowBattRestoring ? "正在恢复…" : (ready ? "一键恢复服务" : "充电或电量恢复后可恢复"));
+        restore.setText(lowBattRestoring ? "正在恢复…" : (ready ? "一键恢复服务" : "充电至恢复线后自动恢复"));
         restore.setTextColor(Color.WHITE);
         restore.setTextSize(11.5f);
         restore.setTypeface(Typeface.DEFAULT_BOLD);
@@ -17966,8 +17983,9 @@ public class MainActivity extends Activity {
                 if (next == null) return;
                 if (next.worker == null) {
                     next.state = TplRun.FAILED;
-                    next.error = "任务来自上次进程，无法自动恢复执行；点「重试」重新加入队列。";
-                    next.text = "已中断（点重试继续）";
+                    next.interrupted = true;
+                    next.error = "上次进程中断留下的排队任务未能自动恢复；已下载的文件保留，点「重试」重新加入队列。";
+                    next.text = "已中断 · 可重试";
                     next.updatedAt = System.currentTimeMillis();
                     next = null;
                     saveTplTasks();
@@ -18016,6 +18034,7 @@ public class MainActivity extends Activity {
             case TplRun.DONE: return "已完成";
             case TplRun.STOPPED: return "已停止";
             case TplRun.FAILED:
+                return r.interrupted ? "已中断 · 可重试" : "失败";
             default: return "失败";
         }
     }
@@ -18026,7 +18045,7 @@ public class MainActivity extends Activity {
             case TplRun.RUNNING: return ACCENT;
             case TplRun.QUEUED: return WARN;
             case TplRun.DONE: return OK;
-            case TplRun.FAILED: return ERR;
+            case TplRun.FAILED: return r.interrupted ? WARN : ERR;
             case TplRun.STOPPED:
             default: return DIM;
         }
@@ -18119,6 +18138,7 @@ public class MainActivity extends Activity {
             if (reusable) {
                 task.quit[0] = false;
                 task.state = TplRun.QUEUED;
+                task.interrupted = false;
                 task.pct = 0;
                 task.text = "排队中…";
                 task.error = "";
@@ -18483,6 +18503,7 @@ public class MainActivity extends Activity {
                 /* 3.5.133：复用同模板旧的失败/停止/完成条目重新排队，不向列表里重复入队 */
                 run = already;
                 run.quit[0] = false;
+                run.interrupted = false;
                 run.pct = 0;
                 run.state = TplRun.QUEUED;
                 run.bg = startInBackground;
@@ -19062,6 +19083,8 @@ public class MainActivity extends Activity {
         volatile long updatedAt;
         /** 仅当前进程有效：恢复出来的旧任务没有 worker，点重试会重建 */
         transient Runnable worker;
+        /** 3.5.144：上次进程在安装中被打断（孤儿 running）→ 显示「已中断 · 可重试」，持久化以便重启后仍可辨认 */
+        volatile boolean interrupted = false;
         transient TextView uiStatus;
         transient ProgressBar uiBar;
         transient AlertDialog uiDlg;
@@ -19208,8 +19231,9 @@ public class MainActivity extends Activity {
         return sb.toString();
     }
 
-    /** 3.5.132：从盘上恢复任务列表；旧进程的 running/queued 如实标成失败并保留中文原因与重试入口 */
+    /** 3.5.132：从盘上恢复任务列表；3.5.144：孤儿 running 标成「已中断 · 可重试」并写回盘，queued 保留待自动续跑 */
     private void loadTplTasksIfNeeded() {
+        boolean needSave = false;
         synchronized (TPL_QUEUE_LOCK) {
             if (tplTasksLoaded) return;
             tplTasksLoaded = true;
@@ -19233,11 +19257,19 @@ public class MainActivity extends Activity {
                         r.state = o.optString("state", TplRun.FAILED);
                         r.bg = true;
                         r.updatedAt = o.optLong("updatedAt", r.createdAt);
-                        if (TplRun.RUNNING.equals(r.state) || TplRun.QUEUED.equals(r.state)) {
+                        r.interrupted = o.optBoolean("interrupted", false);
+                        if (TplRun.RUNNING.equals(r.state)) {
+                            /* 孤儿 running：不能确认 apt/dpkg 处于什么状态，不自动续跑，明确标成「已中断 · 可重试」 */
                             r.state = TplRun.FAILED;
-                            r.error = "上次 App 被关闭/进程中断，任务没跑完；已下载的文件保留，点「重试」可接着装。";
-                            r.text = "已中断（点重试继续）";
+                            r.interrupted = true;
+                            r.error = "上次 App 被关闭/进程中断，安装停在 " + Math.max(0, r.pct) + "%；已下载的文件保留，点「重试」可接着装。";
+                            r.text = "已中断 · 可重试";
                             r.updatedAt = System.currentTimeMillis();
+                            needSave = true;
+                        } else if (TplRun.QUEUED.equals(r.state)) {
+                            /* 排队中的任务还没开始动过文件：保留 queued，由 onResume 自动重建 worker 继续串行处理 */
+                            r.text = "排队中（上次进程中断，待自动继续）";
+                            needSave = true;
                         }
                         tplTasks.add(r);
                     }
@@ -19261,6 +19293,31 @@ public class MainActivity extends Activity {
                     }
                 }
             } catch (Throwable ignored) {
+            }
+        }
+        if (needSave) saveTplTasks();
+    }
+
+    /** 3.5.144：进程重启后恢复安装队列——孤儿 running 已标「已中断 · 可重试」，queued 重建 worker 自动串行续跑 */
+    private boolean tplRecoveryDone = false;
+
+    private void recoverTplQueueOnResume() {
+        loadTplTasksIfNeeded();
+        if (tplRecoveryDone) return;
+        tplRecoveryDone = true;
+        final java.util.List<TplRun> todo = new java.util.ArrayList<>();
+        synchronized (TPL_QUEUE_LOCK) {
+            for (TplRun r : tplTasks) {
+                if (TplRun.QUEUED.equals(r.state) && r.worker == null) todo.add(r);
+            }
+        }
+        if (todo.isEmpty()) return;
+        appendLog("安装队列恢复：上次进程留下 " + todo.size() + " 个排队任务，自动重建执行器并串行继续");
+        for (TplRun r : todo) {
+            try {
+                retryTplTask(r);
+            } catch (Throwable e) {
+                appendLog("安装队列恢复失败：" + r.tpl.name + " · " + e);
             }
         }
     }
@@ -19297,6 +19354,7 @@ public class MainActivity extends Activity {
                     o.put("text", r.text == null ? "" : r.text);
                     o.put("error", r.error == null ? "" : r.error);
                     o.put("bg", r.bg);
+                    o.put("interrupted", r.interrupted);
                     o.put("createdAt", r.createdAt);
                     o.put("updatedAt", r.updatedAt);
                     arr.put(o);
@@ -27656,6 +27714,26 @@ public class MainActivity extends Activity {
     }
 
     /** 重启一个服务：先把端口收干净、确认旧的都退了，再原样跑一遍记下来的启动命令（服务菜单和自检修复卡共用） */
+    /**
+     * 3.5.144：maccms 旧装机器的 /opt/maccms10/start-all.sh 可能还是旧版（不会拉 MySQL），低电恢复/重启后
+     * 只剩 nginx+php 在跑、3306 不监听。这里在启动脚本之前先独立确保 MariaDB 已就绪（含清 stale socket /
+     * 残留进程），再交给 start-all.sh 起 php-fpm 与 nginx，保证恢复时一次拉起全套。
+     */
+    private String maccmsDbBootstrapCmd() {
+        return "cd /opt/maccms10 >/dev/null 2>&1 || true; "
+                + "if ! mariadb --socket=@agentos-mysql -uroot -N -e 'select 1' >/dev/null 2>&1; then "
+                + "pkill -f \"mariadbd .*--socket=@agentos-mysql\" 2>/dev/null; sleep 1; rm -f @agentos-mysql; "
+                + "setsid mariadbd --user=root --datadir=/var/lib/mysql --socket=@agentos-mysql --port=3306"
+                + " --bind-address=127.0.0.1 --skip-name-resolve --character-set-server=utf8mb4"
+                + " --innodb-buffer-pool-size=64M </dev/null >>/tmp/mariadb-maccms.log 2>&1 & "
+                + "n=0; while [ $n -lt 40 ]; do sleep 1; "
+                + "mariadb --socket=@agentos-mysql -uroot -N -e 'select 1' >/dev/null 2>&1 && break; "
+                + "n=$((n+1)); done; "
+                + "if mariadb --socket=@agentos-mysql -uroot -N -e 'select 1' >/dev/null 2>&1; then "
+                + "echo '✓ maccms MariaDB 已就绪（3306）'; else echo '✗ maccms MariaDB 未就绪，详见 /tmp/mariadb-maccms.log'; fi; "
+                + "fi; ";
+    }
+
     private String restartSvcCmd(String[] s) {
         /* 1.8.0：任何人手动重启一次，都算「再给一次机会」——守夜的失败计数与熔断一起清零 */
         resetFail(s.length > 1 ? s[1] : "");
@@ -27671,6 +27749,9 @@ public class MainActivity extends Activity {
         }
         if (start3.contains("qbittorrent-nox") || start3.contains("/opt/qbittorrent")) {
             pre.append(killProcByCmdlineCmd("qbittorrent-nox", "/opt/qbittorrent")).append("; sleep 1; ");
+        }
+        if (start3.contains("/opt/maccms10/start-all.sh") || start3.contains("maccms10/start-all.sh")) {
+            pre.append(maccmsDbBootstrapCmd());
         }
         for (String x : extraPortsOf(s[1])) pre.append(svcKillCmd(x, "")).append("; ");
         return pre + "echo 先把 " + s[1] + " 上还占着的收掉：; " + svcKillCmd(s[1], sig)

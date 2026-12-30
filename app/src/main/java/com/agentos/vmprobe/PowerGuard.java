@@ -205,7 +205,7 @@ final class PowerGuard {
     static boolean castBlockedByPower(Context c) {
         if (c == null) return false;
         Info info = read(c);
-        boolean recovered = info.charging || (info.level >= 0 && info.level >= threshold(c));
+        boolean recovered = LowBatteryPolicy.restoreReady(info.charging, info.level, info.present, threshold(c));
         if (active(c)) return !recovered;
         return info.present && info.level >= 0 && !info.charging && info.level < threshold(c);
     }
