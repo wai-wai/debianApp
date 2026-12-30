@@ -816,6 +816,31 @@ final class DlnaSender {
         return callRc(d, "GetMute");
     }
 
+    /**
+     * 3.5.137：标准 AVTransport:1 动作 {@code SetNextAVTransportURI}，向接收端预载下一集。
+     * 旧接收端不支持该动作（SOAP 401/500/fault/超时/异常）时由调用方静默降级，不影响当前投屏。
+     * 空 NextURI / 空 NextURIMetaData 用于清空预载。
+     */
+    static Result setNextAVTransportURI(Device d, String nextUri, String nextMetadata) {
+        if (d == null || d.avControlUrl == null || d.avControlUrl.isEmpty()) {
+            return Result.fail("设备缺少服务控制地址");
+        }
+        String uri = nextUri == null ? "" : nextUri;
+        String meta = nextMetadata == null ? "" : nextMetadata;
+        return callAv(d, "SetNextAVTransportURI", "NextURI", uri, "NextURIMetaData", meta);
+    }
+
+    /** 3.5.137：清空接收端的下一项预载（空 NextURI / 空 NextURIMetaData），best-effort。 */
+    static Result clearNextAVTransportURI(Device d) {
+        return setNextAVTransportURI(d, "", "");
+    }
+
+    /** 3.5.137：供桥接层复用的 DIDL 构造（预载下一项元数据，字段与当前项口径一致）。 */
+    static String buildDidlForNext(String title, String url, String mime, String subtitleUrl,
+                                   String subtitleName, String subtitleMime, String lang, String encoding) {
+        return buildDidl(title, url, mime, subtitleUrl, subtitleName, subtitleMime, lang, encoding);
+    }
+
     static Result setMute(Device d, boolean mute) {
         return callRc(d, "SetMute", "DesiredMute", mute ? "1" : "0");
     }

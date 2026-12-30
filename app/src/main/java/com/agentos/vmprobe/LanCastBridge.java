@@ -184,6 +184,14 @@ public final class LanCastBridge {
         String subtitleError;
         boolean subtitleSupported;
         long subtitleCheckedAt;
+        // 3.5.137：预载下一集（标准 SetNextAVTransportURI）登记的第二路 token 媒体与字幕（可为 null）。
+        TokenMedia nextMedia;
+        String nextUrl = "";
+        File nextSubtitleFile;
+        String nextSubtitleName = "";
+        String nextSubtitleMime = "";
+        String nextSubtitleToken = "";
+        String nextSubtitleUrl = "";
 
         Active(TokenMedia media, String url, long startedAt, String path, String kind, String udn, int playlistIndex,
                String subtitleMode, File subtitleFile, String subtitleName, String subtitleMime,
@@ -551,7 +559,8 @@ public final class LanCastBridge {
 
     static StartResult startCast(Context ctx, File file, String rel, String mime, String kind,
                                  long startMs, String udn, String lanIp, int portalPort, int playlistIndex,
-                                 String subtitleRaw) {
+                                 String subtitleRaw, File nextFile, String nextRel,
+                                 String nextMimeArg, String nextKindArg) {
         StartResult r = new StartResult();
         r.filename = file == null ? "" : file.getName();
         r.mime = mime == null ? "" : mime;
@@ -635,10 +644,53 @@ public final class LanCastBridge {
             subUrl = "http://" + ip + ":" + portalPort + "/castmedia/" + token + "/subtitle/"
                     + subToken + "/" + urlEncPath(pick.name);
         }
+        // 3.5.137：解析预载下一集（第二路 token 媒体；字幕按 auto 同口径自动匹配，失败不阻断主投屏）。
+        String nextUrl = "";
+        TokenMedia nextTm = null;
+        String nextSubToken = "";
+        String nextSubUrl = "";
+        File nextSubFile = null;
+        String nextSubName = "";
+        String nextSubMime = "";
+        String nextKind = "";
+        String nextMime = "";
+        String nextFilename = "";
+        boolean hasNext = nextFile != null && nextFile.isFile() && nextRel != null && !nextRel.trim().isEmpty();
+        SubtitlePick nextPick = null;
+        if (hasNext) {
+            nextKind = nextKindArg;
+            nextMime = nextMimeArg;
+            nextFilename = nextFile.getName();
+            nextPick = resolveSubtitle(nextFile, nextRel, nextKind, "auto");
+            if (nextPick.error == null) {
+                String nextToken = randomHex(16);
+                nextUrl = "http://" + ip + ":" + portalPort + "/castmedia/" + nextToken + "/" + urlEncPath(nextFilename);
+                nextTm = new TokenMedia(nextFile, nextFilename, nextMime, nextToken, expiresAt);
+                if (nextPick.file != null) {
+                    nextSubToken = randomHex(16);
+                    nextSubUrl = "http://" + ip + ":" + portalPort + "/castmedia/" + nextToken + "/subtitle/"
+                            + nextSubToken + "/" + urlEncPath(nextPick.name);
+                    nextSubFile = nextPick.file;
+                    nextSubName = nextPick.name;
+                    nextSubMime = nextPick.mime;
+                }
+            } else {
+                nextPick = null;
+            }
+        }
         synchronized (LOCK) {
             active = new Active(tm, url, System.currentTimeMillis(), rel, r.kind, udn, r.playlistIndex,
                     pick.mode, pick.file, pick.name, pick.mime, "zh-CN", subToken);
             active.subtitleState = pick.file != null ? "loading" : "none";
+            if (nextTm != null) {
+                active.nextMedia = nextTm;
+                active.nextUrl = nextUrl;
+                active.nextSubtitleFile = nextSubFile;
+                active.nextSubtitleName = nextSubName;
+                active.nextSubtitleMime = nextSubMime;
+                active.nextSubtitleToken = nextSubToken;
+                active.nextSubtitleUrl = nextSubUrl;
+            }
             lastEnd = null;
         }
         ensureEndListener();
@@ -686,11 +738,42 @@ public final class LanCastBridge {
             CastManualStore.markUsed(ctx, dev);
         } catch (Throwable ignored) {
         }
+        // 3.5.137：主投屏投递成功后，尽力向接收端预载下一集（标准 SetNextAVTransportURI）。
+        // 旧接收端不支持该动作（SOAP 401/500/fault/超时/异常）一律静默降级，不影响当前投屏与 LanPortal 响应。
+        if (nextTm != null) {
+            final DlnaSender.Device prefetchDev = dev;
+            final String prefetchUrl = nextUrl;
+            final String prefetchMime = nextMime;
+            final String prefetchTitle = nextFilename;
+            final String prefetchSubUrl = nextSubUrl;
+            final String prefetchSubName = nextSubName;
+            final String prefetchSubMime = nextSubMime;
+            Thread pf = new Thread(() -> {
+                try {
+                    Thread.sleep(700);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+                try {
+                    String didl = DlnaSender.buildDidlForNext(prefetchTitle, prefetchUrl, prefetchMime,
+                            prefetchSubUrl, prefetchSubName, prefetchSubMime, "zh-CN", "auto");
+                    DlnaSender.Result pr = DlnaSender.setNextAVTransportURI(prefetchDev, prefetchUrl, didl);
+                    Log.i(TAG, "preload next uri ok=" + pr.ok
+                            + (pr.ok ? "" : " err=" + pr.error));
+                } catch (Throwable t) {
+                    Log.w(TAG, "preload next uri skipped: " + t.getClass().getSimpleName());
+                }
+            }, "dlna-next-prefetch");
+            pf.setDaemon(true);
+            pf.start();
+        }
         synchronized (LOCK) {
             cacheAt = 0;
         }
         Log.i(TAG, "lan cast start rel=" + rel + " file=" + r.filename + " kind=" + r.kind
-                + " mime=" + r.mime + " udn=" + udn + " startMs=" + r.startMs);
+                + " mime=" + r.mime + " udn=" + udn + " startMs=" + r.startMs
+                + (nextTm != null ? " next=" + nextFilename : ""));
         return r;
     }
 
@@ -762,6 +845,10 @@ public final class LanCastBridge {
     static boolean stopCast(Context ctx) {
         final CountDownLatch latch = new CountDownLatch(1);
         final boolean[] stopped = {false};
+        final String endedUdn;
+        synchronized (LOCK) {
+            endedUdn = active == null ? "" : active.udn;
+        }
         Handler main = new Handler(Looper.getMainLooper());
         Runnable r = () -> {
             try {
@@ -781,6 +868,25 @@ public final class LanCastBridge {
                 Thread.currentThread().interrupt();
             }
         }
+        // 3.5.137：停止投屏后尽力清空接收端的下一集预载（空 NextURI），best-effort，失败静默。
+        if (!endedUdn.isEmpty()) {
+            Thread cl = new Thread(() -> {
+                try {
+                    DlnaSender.Device dev;
+                    synchronized (LOCK) {
+                        dev = cacheDevices.get(endedUdn);
+                    }
+                    if (dev != null) {
+                        DlnaSender.Result cr = DlnaSender.clearNextAVTransportURI(dev);
+                        Log.i(TAG, "clear next uri ok=" + cr.ok + (cr.ok ? "" : " err=" + cr.error));
+                    }
+                } catch (Throwable t) {
+                    Log.w(TAG, "clear next uri skipped: " + t.getClass().getSimpleName());
+                }
+            }, "dlna-next-clear");
+            cl.setDaemon(true);
+            cl.start();
+        }
         synchronized (LOCK) {
             active = null;
         }
@@ -788,17 +894,22 @@ public final class LanCastBridge {
         return stopped[0];
     }
 
-    /** 当前内网共享文件投屏的 token 是否仍有效（只返回当前投屏文件，不暴露目录）。 */
+    /** 当前内网共享文件投屏的 token 是否仍有效（当前媒体 + 3.5.137 预载下一集第二路 token，不暴露目录）。 */
     static TokenMedia lookupToken(String token, String filename) {
         Active a;
         synchronized (LOCK) {
             a = active;
         }
         if (a == null || token == null || filename == null) return null;
-        if (!a.media.token.equals(token)) return null;
-        if (!a.media.filename.equals(filename)) return null;
+        TokenMedia media = a.media;
+        if (!media.token.equals(token)) {
+            // 3.5.137：预载下一集的第二路 token。
+            media = a.nextMedia;
+            if (media == null || !media.token.equals(token)) return null;
+        }
+        if (!media.filename.equals(filename)) return null;
         long now = System.currentTimeMillis();
-        if (now > a.media.expiresAt) {
+        if (now > media.expiresAt) {
             clearIfSame(a);
             return null;
         }
@@ -808,26 +919,43 @@ public final class LanCastBridge {
                 clearIfSame(a);
                 return null;
             }
-            return a.media;
+            return media;
         }
         // 刚启动时 Service 可能还没完成 onCreate/onStartCommand，留短暂启动宽限；
         // 若已有标题/页面信息且 active=false，说明会话已结束，不能继续放行 token。
         if (now - a.startedAt <= START_GRACE_MS
-                && (s == null || s.title == null || s.title.isEmpty())) return a.media;
+                && (s == null || s.title == null || s.title.isEmpty())) return media;
         clearIfSame(a);
         return null;
     }
 
-    /** 3.5.134：字幕 token 端点校验：仅返回当前会话登记的唯一字幕文件，三 token/文件名/扩展名/active/过期全匹配。 */
+    /** 3.5.134：字幕 token 端点校验：仅返回当前会话登记的唯一字幕文件，三 token/文件名/扩展名/active/过期全匹配。3.5.137 兼顾预载下一集字幕。 */
     static TokenMedia lookupSubtitleToken(String mediaToken, String subToken, String filename) {
         Active a;
         synchronized (LOCK) {
             a = active;
         }
-        if (a == null || a.subtitleFile == null || subToken == null || filename == null) return null;
-        if (a.subtitleToken.isEmpty() || !a.subtitleToken.equals(subToken)) return null;
-        if (!a.media.token.equals(mediaToken)) return null;
-        if (!a.subtitleName.equals(filename)) return null;
+        if (a == null || subToken == null || filename == null) return null;
+        boolean isNext = a.nextSubtitleFile != null && !a.nextSubtitleToken.isEmpty()
+                && a.nextSubtitleToken.equals(subToken);
+        File subFile;
+        String subName;
+        String subMime;
+        if (isNext) {
+            if (a.nextMedia == null || !a.nextMedia.token.equals(mediaToken)) return null;
+            if (!a.nextSubtitleName.equals(filename)) return null;
+            subFile = a.nextSubtitleFile;
+            subName = a.nextSubtitleName;
+            subMime = a.nextSubtitleMime;
+        } else {
+            if (a.subtitleFile == null) return null;
+            if (a.subtitleToken.isEmpty() || !a.subtitleToken.equals(subToken)) return null;
+            if (!a.media.token.equals(mediaToken)) return null;
+            if (!a.subtitleName.equals(filename)) return null;
+            subFile = a.subtitleFile;
+            subName = a.subtitleName;
+            subMime = a.subtitleMime;
+        }
         long now = System.currentTimeMillis();
         if (now > a.media.expiresAt) {
             clearIfSame(a);
@@ -839,11 +967,11 @@ public final class LanCastBridge {
                 clearIfSame(a);
                 return null;
             }
-            return new TokenMedia(a.subtitleFile, a.subtitleName, a.subtitleMime, subToken, a.media.expiresAt);
+            return new TokenMedia(subFile, subName, subMime, subToken, a.media.expiresAt);
         }
         if (now - a.startedAt <= START_GRACE_MS
                 && (s == null || s.title == null || s.title.isEmpty())) {
-            return new TokenMedia(a.subtitleFile, a.subtitleName, a.subtitleMime, subToken, a.media.expiresAt);
+            return new TokenMedia(subFile, subName, subMime, subToken, a.media.expiresAt);
         }
         clearIfSame(a);
         return null;
