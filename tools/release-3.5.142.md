@@ -1,6 +1,6 @@
 # Release 说明 — 主 App 3.5.142（versionCode 433）
 
-> 本轮按用户指示：只做软件/构建/主机侧验证，**未操作任何真机/adb/模拟器**；Gitee Release/网页附件由主控发布，本轮未操作网页、未清理附件、未碰 9333/_edge-gitee、未改 cast-receiver 仓库。真机项见 `tools/night-regression-3.5.142.md`。
+> 本轮按用户指示：只做软件/构建/主机侧验证，**未操作任何真机/adb/模拟器**；软件与主机验证完成后由主控发布 Gitee Release（13 附件匿名逐卷校验、清理旧版附件），真机项见 `tools/night-regression-3.5.142.md` 与 `artifacts/3.5.142-receiver-night-items.md`。
 
 ## 1. 本版目标
 
@@ -24,6 +24,11 @@ LanPortal 视频投屏断点续播：`/api/cast/start` 支持可选 `startMs`，
   - 面板 `screenState`：`resumedFromMs>0 && startMsApplied` 时显示「已从 mm:ss 续播」，并回显 `startMsNote`。
   - `restoreLocal()`：回退本地时按远端 `positionMs` seek 本地 video（ms→s），按原 `localWasPlaying` 恢复播放或保持暂停。
 - 未改动：3.5.141 后台续投、3.5.140 断线重连/迷你条、3.5.139 导航保活/page_gone、3.5.138 预载队列与自动推进、字幕链路、图片轮播、音频队列。
+
+### 接收端 1.0.14（versionCode 15，独立仓库 `cast-receiver`）
+- 起播/重试阶段 Seek 排队：`PendingSeekPolicy` 在 `TRANSITIONING` 期间缓存 seek 目标，播放器 READY 后自动应用，避免 `SetAVTransportURI+Play` 后立即 Seek/startMs 被初始 0 覆盖或丢失；PLAYING/PAUSED 立即应用；新源/Stop/队列推进清空待处理目标；目标按时长夹取（未知时长仅夹下界）。
+- 重试恢复保留 seek 目标与当前位置；`GetPositionInfo`/`GetTransportInfo`/GENA LastChange 继续由会话状态驱动；1.0.10~1.0.13 队列预载/字幕/轨道偏好/网络恢复/重试策略保持。
+- Domain 新增 `PendingSeekPolicy` + `PendingSeekPolicyTest`/`CastSessionPendingSeekTest`；`:domain:test` **83 tests / 0 failures / 0 errors**（既有 73 + 新增 10）；clean release APK **5,609,396 B**，SHA-256 `0978af73…14ef8`，vc15/1.0.14；commit `5752d69`，tag `castreceiver-v1.0.14`。
 
 ## 3. 主机侧验证（JVM harness，无真机）
 
@@ -55,6 +60,7 @@ LanPortal 视频投屏断点续播：`/api/cast/start` 支持可选 `startMs`，
 
 ## 6. 发版
 
-- Gitee Release `v3.5.142` 待主控发布：https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.142 ；本轮未上传附件、未做旧版本附件清理。
+- Gitee Release `v3.5.142`（id `1544550`）：https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.142 ；13 附件（manifest `4452883` + parts `4452894/4452897/4452900/4452921/4452924/4452926/4452929/4452934/4452935/4452939/4452942/4452944`）匿名逐卷/整包重组校验 `total 192161084 full_sha_ok True all_ok True`（`artifacts/3.5.142-real/release-verify.log`）；旧 `v3.5.141` 的 13 个附件已清理（`artifacts/3.5.142-real/cleanup-35141.log`，left 0）。
+- 接收端 Gitee Release `castreceiver-v1.0.14`（id `1544520`，commit `5752d69`，tag `castreceiver-v1.0.14`，attach `4452774` / `4452784`）：https://gitee.com/smalleryuan/debian-app-cast-receiver/releases/tag/castreceiver-v1.0.14 ；匿名无 cookie 下载 5,609,396 B / SHA-256 `0978af73…14ef8` 逐字节一致。
 - 已回填 `dist/app-update.json`（3.5.142/433/apkUrl/notes）、README P258、roadmap 114、本 release 文档与 `tools/night-regression-3.5.142.md`。
 - commit + annotated tag `v3.5.142` + push master 与 tag；harness/integration/build 产物 gitignored 不入库。

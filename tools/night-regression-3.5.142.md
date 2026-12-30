@@ -7,7 +7,7 @@
 - [ ] 待上线设备：五号机 `V1921A/2020ba9a`（密码 891212）、vivo X21A / `d803a8e7`（密码 900318）、平板 `HEY2-W09 / A3FEUN4104H03842`（密码 250601）、V2055A、乐视 X500（Android 6，低版本观察项）、AVD `agentos35`（若可用）。
 - [ ] 逐机 UI 自动化安装 clean APK `build-35142/app/outputs/apk/debug/app-debug.apk`（433 / 3.5.142，192,161,084 B，SHA-256 `eab600e7…629d0`）；安装确认页/密码页由自动化点击完成，不等待人工。
 - [ ] 复核版本号与 APK 哈希与清单一致；两机媒体音量压到 0/静音，全程低扰。
-- [ ] 确认接收端版本：1.0.10/1.0.11/1.0.12/1.0.13 可用于回归；1.0.14（若在位）用于新动作观察；旧版本接收端用于降级观察。
+- [ ] 确认接收端版本：1.0.14（最终 release，重点观察起播/重试 Seek 排队与位置一致性）、1.0.10/1.0.11/1.0.12/1.0.13 用于协议、预载、网络恢复、重试回归；旧版本接收端用于降级观察。
 
 ## 1. 本版新增：断点续播
 - [ ] **起始进度传参**：投屏面板/历史再投带有效进度时，`/api/cast/start` 携带 `startMs`；负数/超 24h/非法值被忽略并在响应/状态带 `startMsIgnored/startMsNote` 中文提示；图片与旧调用（不传 startMs）行为不变。
@@ -37,10 +37,12 @@
 ## 接收端 1.0.9 ~ 1.0.14（CastReceiver，累积）夜间真机项
 - 1.0.10 详细清单：`artifacts/3.5.137-receiver-night-items.md`（A 队列连播 10 项 / B 最终 release 包全量回归 / C 1.0.9 遗留 / D 基线纪律）。
 - 1.0.12 详细清单：`artifacts/3.5.140-receiver-night-items.md`（A 网络恢复 8 项 / B 最终 release 包全量回归 / C 1.0.9~1.0.11 carry-over / D 基线纪律）。
+- 1.0.13 详细清单：`artifacts/3.5.141-receiver-night-items.md`（A 播放网络抖动重试 6 项 / B 全量回归 / C 1.0.9~1.0.12 carry-over / D 基线纪律）。
+- 1.0.14 详细清单：`artifacts/3.5.142-receiver-night-items.md`（A 起播/重试 Seek 排队 6 项 / B 全量回归 / C 1.0.9~1.0.13 carry-over / D 基线纪律）。
 - [ ] X500（`ZSSWOR59U8TCSKNF`，只碰 `com.agentos.castreceiver`，严禁触碰 `com.agentos.vmprobe`）与 d803a8e7 覆盖安装最终 release，复核版本/SHA-256。
 - [ ] 86 项协议回归 + 字幕专项 16/16 + Big5 清晰帧 + 1.0.9 面板真实按键/跨源偏好闭环（最终包）。
 - [ ] 1.0.10 队列连播：SetNext 200、GetMediaInfo 回显 NextURI/NextURIMetaData、自然播完自动推进继续 PLAYING、下一集字幕/音轨偏好恢复、Next 切换、Stop/新 SetAVTransportURI 清空、非法 URI 402、待播失败不死循环、旧发送端零回归。
 - [ ] 1.0.11（在位）：预载 OSD、可选自定义状态动作；与主 App 离开页面/后台续投联合验证接收端侧播放不被中断。
 - [ ] 1.0.12（在位）：网络切换/WiFi 重连/监听异常自动重建，保留会话/进度/队列预载/字幕；WiFi 开关/AP 切换/断网恢复后 SSDP 可重新发现、控制接口正常、GENA 订阅继续收事件；中文诊断日志。
-- [ ] 1.0.13（在位）：与断点续投联合验证接收端 Seek 响应、就绪时序；主 App 对缺失动作静默降级。
-- [ ] 1.0.14（若发布）：新增动作/状态上报与主 App 断点续投联合验证；主 App 对缺失动作静默降级。
+- [ ] 1.0.13（在位）：网络抖动重试 OSD「网络波动，正在重试 x/3」/恢复/耗尽收尾/永久失败快速失败；与 1.0.14 Seek 排队联合验证。
+- [ ] 1.0.14（最终 release）：`SetAVTransportURI+Play` 后立即 `Seek`/startMs 不丢目标、不跳回 0；TRANSITIONING/BUFFERING/重试中 Seek 排队并在就绪后应用；重试恢复从上次位置继续；`GetPositionInfo`/`GetTransportInfo`/GENA LastChange 位置状态与实际一致；队列预载/字幕/轨道偏好/网络恢复/重试策略全量回归。
