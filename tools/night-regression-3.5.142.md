@@ -1,5 +1,7 @@
 # 夜间真机回归清单 — 3.5.142（LanPortal 视频投屏断点续播）
 
+> **补测记录（2026-12-30 19:15 起）**：本清单已随 4 台在线物理机集中回归执行；原 3.5.142 包（433）安装后完成接收端/主 App 项，发现再投续播提示 P2 并发布 **3.5.143（434）** 修复复测。逐项 PASS/FAIL/PARTIAL/SKIP、证据与遗留见 **`tools/night-regression-3.5.143.md`**；原清单复选框保留作追溯，不重复维护。
+
 > 节奏：本轮按用户指示只做软件/构建/主机验证，**未操作真机/adb/模拟器**；本清单在设备夜间统一上线后批量补装补测。
 > 累积引用：`tools/night-regression-3.5.141.md`（离开页面后台自动续投）、`tools/night-regression-3.5.140.md`（迷你条 + 断线重连）、`tools/night-regression-3.5.139.md`（离开页面保活/page_gone）、`tools/night-regression-3.5.138.md`（预载队列闭环）、`tools/night-regression-3.5.137.md`（SetNext 预载）、`tools/night-regression-3.5.136.md`（字幕匹配/接收端 1.0.9）遗留真机项全部仍然有效，均未在本版重跑，需一并回归。
 
