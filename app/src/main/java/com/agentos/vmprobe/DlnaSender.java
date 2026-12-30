@@ -165,7 +165,26 @@ final class DlnaSender {
         long durationMs;
         boolean paused;
         String subtitleUrl = "";
+        String subtitleName = "";
+        String subtitleMime = "";
+        String subtitleLang = "zh-CN";
+        String subtitleEncoding = "auto";
         List<String> candidates = new ArrayList<>();
+    }
+
+    /** 3.5.134：接收端字幕状态（§3）；supported=false 表示旧接收端/查询失败，状态按 unknown 兜底。 */
+    static final class SubtitleStatus {
+        final String name;
+        final String state;
+        final String error;
+        final boolean supported;
+
+        SubtitleStatus(String name, String state, String error, boolean supported) {
+            this.name = name == null ? "" : name;
+            this.state = state == null || state.isEmpty() ? "unknown" : state;
+            this.error = error == null ? "" : error;
+            this.supported = supported;
+        }
     }
 
     static final class TransportStatus {
@@ -667,6 +686,11 @@ final class DlnaSender {
 
     static Result callRaw(String controlUrl, String serviceType, String action,
                           LinkedHashMap<String, String> args) {
+        return callRaw(controlUrl, serviceType, action, args, SOAP_TIMEOUT_MS);
+    }
+
+    static Result callRaw(String controlUrl, String serviceType, String action,
+                          LinkedHashMap<String, String> args, int timeoutMs) {
         Result r = new Result();
         if (controlUrl == null || controlUrl.isEmpty()) return Result.fail("设备缺少服务控制地址");
         HttpURLConnection conn = null;
@@ -689,8 +713,8 @@ final class DlnaSender {
 
             URL u = new URL(controlUrl);
             conn = (HttpURLConnection) u.openConnection();
-            conn.setConnectTimeout(SOAP_TIMEOUT_MS);
-            conn.setReadTimeout(SOAP_TIMEOUT_MS);
+            conn.setConnectTimeout(timeoutMs);
+            conn.setReadTimeout(timeoutMs);
             conn.setRequestMethod("POST");
             conn.setDoOutput(true);
             conn.setDoInput(true);
@@ -829,10 +853,28 @@ final class DlnaSender {
      */
     static void cast(final Device d, final String proxyUrl, final String title,
                      final String mime, final long startMs, final CastCallback cb) {
+        cast(d, proxyUrl, title, mime, startMs, "", "", "", "zh-CN", "auto", cb);
+    }
+
+    /** 3.5.134：携带字幕信息（DIDL agentos:subtitle）的投递入口；字幕字段为空时与旧行为一致。 */
+    static void cast(final Device d, final MediaInfo info, final long startMs, final CastCallback cb) {
+        String subUrl = info == null ? "" : info.subtitleUrl;
+        String subName = info == null ? "" : info.subtitleName;
+        String subMime = info == null ? "" : info.subtitleMime;
+        String subLang = info == null || info.subtitleLang == null || info.subtitleLang.isEmpty() ? "zh-CN" : info.subtitleLang;
+        String subEnc = info == null || info.subtitleEncoding == null || info.subtitleEncoding.isEmpty() ? "auto" : info.subtitleEncoding;
+        cast(d, info == null ? "" : info.url, info == null ? "" : info.title,
+                info == null ? "" : info.kind, startMs, subUrl, subName, subMime, subLang, subEnc, cb);
+    }
+
+    private static void cast(final Device d, final String proxyUrl, final String title,
+                             final String mime, final long startMs, final String subUrl,
+                             final String subName, final String subMime, final String subLang,
+                             final String subEnc, final CastCallback cb) {
         Thread t = new Thread(() -> {
             CastOutcome out = new CastOutcome();
             try {
-                String metadata = buildDidl(title, proxyUrl, mime);
+                String metadata = buildDidl(title, proxyUrl, mime, subUrl, subName, subMime, subLang, subEnc);
                 Result set = callAv(d, "SetAVTransportURI",
                         "CurrentURI", proxyUrl, "CurrentURIMetaData", metadata);
                 if (!set.ok) {
@@ -877,22 +919,77 @@ final class DlnaSender {
         t.start();
     }
 
+    /**
+     * 3.5.134：查询接收端字幕状态（§3 可选动作 GetAgentOSSubtitleStatus）。
+     * 短超时 ≤800ms；旧接收端 401/402/500/fault/超时/异常一律返回 {@code null}（不抛错、不中断投屏）。
+     */
+    static SubtitleStatus subtitleStatus(Device d) {
+        if (d == null || d.avControlUrl == null || d.avControlUrl.isEmpty()) return null;
+        LinkedHashMap<String, String> args = new LinkedHashMap<>();
+        args.put("InstanceID", "0");
+        Result r;
+        try {
+            r = callRaw(d.avControlUrl, d.avServiceType, "GetAgentOSSubtitleStatus", args, 800);
+        } catch (Throwable t) {
+            return null;
+        }
+        if (r == null || !r.ok) return null;
+        String name = tag(r.body, "SubtitleName");
+        String state = tag(r.body, "SubtitleState");
+        String error = tag(r.body, "SubtitleError");
+        String s = state == null ? "" : state.trim().toLowerCase(Locale.ROOT);
+        if (s.isEmpty()) s = "unknown";
+        return new SubtitleStatus(name, s, error, true);
+    }
+
     private static String buildDidl(String title, String url, String mime) {
+        return buildDidl(title, url, mime, null);
+    }
+
+    private static String buildDidl(String title, String url, String mime, String subtitleUrl) {
+        return buildDidl(title, url, mime, subtitleUrl, "", "", "zh-CN", "auto");
+    }
+
+    /**
+     * 3.5.134：构造 DIDL-Lite；仅视频且带字幕时追加 {@code agentos:subtitle} 扩展元素。
+     * 无字幕（图片/音频/未选字幕）时元数据与 1.0.6 完全一致，不声明 agentos 命名空间。
+     */
+    private static String buildDidl(String title, String url, String mime, String subtitleUrl,
+                                    String subtitleName, String subtitleMime, String lang, String encoding) {
         String t = (title == null || title.trim().isEmpty()) ? "AgentOS 投屏" : title.trim();
         if (t.length() > 120) t = t.substring(0, 120);
         String m = (mime == null || mime.isEmpty()) ? "application/vnd.apple.mpegurl" : mime;
         String lm = m.toLowerCase(java.util.Locale.ROOT);
+        boolean video = !lm.startsWith("image/") && !lm.startsWith("audio/");
         String cls = lm.startsWith("image/") ? "object.item.imageItem.photo"
                 : (lm.startsWith("audio/") ? "object.item.audioItem.musicTrack" : "object.item.videoItem");
-        return "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" "
-                + "xmlns:dc=\"http://purl.org/dc/elements/1.1/\" "
-                + "xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\">"
-                + "<item id=\"0\" parentID=\"-1\" restricted=\"1\">"
-                + "<dc:title>" + escXml(t) + "</dc:title>"
-                + "<upnp:class>" + cls + "</upnp:class>"
-                + "<res protocolInfo=\"http-get:*:" + escXml(m) + ":*\">"
-                + escXml(url) + "</res>"
-                + "</item></DIDL-Lite>";
+        boolean hasSub = video && subtitleUrl != null && !subtitleUrl.isEmpty();
+        String nsSub = hasSub ? " xmlns:agentos=\"https://agentos.local/ns/dlna-subtitle/1/\"" : "";
+        StringBuilder sb = new StringBuilder(512);
+        sb.append("<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" ")
+                .append("xmlns:dc=\"http://purl.org/dc/elements/1.1/\" ")
+                .append("xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\"")
+                .append(nsSub).append(">")
+                .append("<item id=\"0\" parentID=\"-1\" restricted=\"1\">")
+                .append("<dc:title>").append(escXml(t)).append("</dc:title>")
+                .append("<upnp:class>").append(cls).append("</upnp:class>")
+                .append("<res protocolInfo=\"http-get:*:").append(escXml(m)).append(":*\">")
+                .append(escXml(url)).append("</res>");
+        if (hasSub) {
+            String name = subtitleName == null ? "" : subtitleName.trim();
+            if (name.length() > 120) name = name.substring(0, 120);
+            String mimeSub = subtitleMime == null ? "" : subtitleMime;
+            String langSub = lang == null || lang.isEmpty() ? "zh-CN" : lang;
+            String encSub = encoding == null || encoding.isEmpty() ? "auto" : encoding;
+            sb.append("<agentos:subtitle url=\"").append(escXml(subtitleUrl))
+                    .append("\" type=\"").append(escXml(mimeSub))
+                    .append("\" name=\"").append(escXml(name))
+                    .append("\" lang=\"").append(escXml(langSub))
+                    .append("\" encoding=\"").append(escXml(encSub))
+                    .append("\"/>");
+        }
+        sb.append("</item></DIDL-Lite>");
+        return sb.toString();
     }
 
     // ------------------------------------------------------------------

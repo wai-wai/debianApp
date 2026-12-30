@@ -54,6 +54,10 @@ public class CastService extends Service {
     private static final String EXTRA_KIND = "kind";
     private static final String EXTRA_TITLE = "title";
     private static final String EXTRA_PAGE_URL = "page_url";
+    private static final String EXTRA_SUB_URL = "sub_url";
+    private static final String EXTRA_SUB_NAME = "sub_name";
+    private static final String EXTRA_SUB_MIME = "sub_mime";
+    private static final String EXTRA_SUB_LANG = "sub_lang";
     private static final String EXTRA_UA = "ua";
     private static final String EXTRA_POS = "pos";
     private static final String EXTRA_DUR = "dur";
@@ -319,6 +323,10 @@ public class CastService extends Service {
         i.putExtra(EXTRA_HIST_PATH, histPath == null ? "" : histPath);
         i.putExtra(EXTRA_HIST_ID, histId == null ? "" : histId);
         i.putExtra(EXTRA_KIND, info.kind == null ? "" : info.kind);
+        i.putExtra(EXTRA_SUB_URL, info.subtitleUrl == null ? "" : info.subtitleUrl);
+        i.putExtra(EXTRA_SUB_NAME, info.subtitleName == null ? "" : info.subtitleName);
+        i.putExtra(EXTRA_SUB_MIME, info.subtitleMime == null ? "" : info.subtitleMime);
+        i.putExtra(EXTRA_SUB_LANG, info.subtitleLang == null || info.subtitleLang.isEmpty() ? "zh-CN" : info.subtitleLang);
         String t = info.title;
         if (t == null || t.trim().isEmpty()) t = pageTitle == null ? "" : pageTitle;
         i.putExtra(EXTRA_TITLE, t);
@@ -530,6 +538,10 @@ public class CastService extends Service {
         String kind = safe(intent.getStringExtra(EXTRA_KIND));
         String t = safe(intent.getStringExtra(EXTRA_TITLE));
         String pg = safe(intent.getStringExtra(EXTRA_PAGE_URL));
+        String subUrl = safe(intent.getStringExtra(EXTRA_SUB_URL));
+        String subName = safe(intent.getStringExtra(EXTRA_SUB_NAME));
+        String subMime = safe(intent.getStringExtra(EXTRA_SUB_MIME));
+        String subLang = safe(intent.getStringExtra(EXTRA_SUB_LANG));
         String ua = safe(intent.getStringExtra(EXTRA_UA));
         boolean wantDirect = intent.getBooleanExtra(EXTRA_DIRECT, false);
         String wantMime = safe(intent.getStringExtra(EXTRA_MIME));
@@ -599,6 +611,11 @@ public class CastService extends Service {
         currentInfo.kind = kind;
         currentInfo.title = t;
         currentInfo.pageUrl = pg;
+        currentInfo.subtitleUrl = subUrl;
+        currentInfo.subtitleName = subName;
+        currentInfo.subtitleMime = subMime;
+        currentInfo.subtitleLang = subLang.isEmpty() ? "zh-CN" : subLang;
+        currentInfo.subtitleEncoding = "auto";
         currentInfo.currentMs = startPos;
         currentInfo.durationMs = startDur;
         sourceUrl = url;
@@ -670,7 +687,7 @@ public class CastService extends Service {
             final long castStart = info.currentMs;
             final String castMime = directMime;
             try {
-                exec.execute(() -> DlnaSender.cast(d, info.url, castTitle, castMime, castStart,
+                exec.execute(() -> DlnaSender.cast(d, info, castStart,
                         out -> main.post(() -> onCastStarted(g, d, out, "直连"))));
             } catch (Throwable e) {
                 fail("投递任务启动失败：" + safe(e.getMessage()));
@@ -2075,6 +2092,14 @@ public class CastService extends Service {
         info.pageUrl = pg == null ? "" : pg;
         info.currentMs = Math.max(0, pos);
         info.durationMs = Math.max(0, dur);
+        // 3.5.134：切换设备（同一视频）保留当前字幕选择；新一集由上层 MediaInfo 重新携带。
+        if (currentInfo != null) {
+            info.subtitleUrl = currentInfo.subtitleUrl;
+            info.subtitleName = currentInfo.subtitleName;
+            info.subtitleMime = currentInfo.subtitleMime;
+            info.subtitleLang = currentInfo.subtitleLang;
+            info.subtitleEncoding = currentInfo.subtitleEncoding;
+        }
         return info;
     }
 

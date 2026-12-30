@@ -12,13 +12,18 @@ import java.net.URL;
 import java.net.URLEncoder;
 import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -45,6 +50,11 @@ public final class LanCastBridge {
     /** 3.5.126：连通性探测短 TTL 缓存，避免每次 1.5s SSDP 刷新都重复探测。 */
     private static final long PROBE_TTL_MS = 10000L;
     private static final int PROBE_CONNECT_MS = 800;
+    /** 3.5.134：外挂字幕最大 2 MiB；状态查询短缓存 1200ms。 */
+    private static final long SUBTITLE_MAX_BYTES = 2L * 1024 * 1024;
+    private static final long SUBTITLE_STATUS_CACHE_MS = 1200L;
+    private static final Set<String> SUBTITLE_EXTS =
+            java.util.Collections.unmodifiableSet(new HashSet<>(java.util.Arrays.asList("srt", "vtt", "ass", "ssa")));
     private static final SecureRandom RNG = new SecureRandom();
 
     private static final Object LOCK = new Object();
@@ -109,6 +119,34 @@ public final class LanCastBridge {
         /** 3.5.120：当前投屏项路径与播放列表下标（-1 表示未知）。 */
         public String path = "";
         public int playlistIndex = -1;
+        /** 3.5.134：外挂字幕回显（mode=auto/none/file；state 初始 loading/none）。 */
+        public String subtitleMode = "none";
+        public String subtitleName = "";
+        public String subtitleState = "none";
+        public String subtitleError = "";
+        public boolean subtitleSupported = true;
+    }
+
+    /** 3.5.134：同目录候选字幕（供 LanPortal 投屏面板下拉）。 */
+    public static final class SubtitleOption {
+        public final String rel;
+        public final String name;
+        public final String mime;
+
+        SubtitleOption(String rel, String name, String mime) {
+            this.rel = rel;
+            this.name = name;
+            this.mime = mime;
+        }
+    }
+
+    /** 3.5.134：字幕解析结果（error 非空表示 400 中文原因）。 */
+    private static final class SubtitlePick {
+        String mode = "none";
+        File file;
+        String name = "";
+        String mime = "";
+        String error;
     }
 
     public static final class TokenMedia {
@@ -135,8 +173,21 @@ public final class LanCastBridge {
         final String kind;
         final String udn;
         final int playlistIndex;
+        // 3.5.134：当前会话登记的唯一外挂字幕（可为 null）。
+        final String subtitleMode;
+        final File subtitleFile;
+        final String subtitleName;
+        final String subtitleMime;
+        final String subtitleLang;
+        final String subtitleToken;
+        String subtitleState;
+        String subtitleError;
+        boolean subtitleSupported;
+        long subtitleCheckedAt;
 
-        Active(TokenMedia media, String url, long startedAt, String path, String kind, String udn, int playlistIndex) {
+        Active(TokenMedia media, String url, long startedAt, String path, String kind, String udn, int playlistIndex,
+               String subtitleMode, File subtitleFile, String subtitleName, String subtitleMime,
+               String subtitleLang, String subtitleToken) {
             this.media = media;
             this.url = url;
             this.startedAt = startedAt;
@@ -144,6 +195,16 @@ public final class LanCastBridge {
             this.kind = kind == null ? "" : kind;
             this.udn = udn == null ? "" : udn;
             this.playlistIndex = playlistIndex;
+            this.subtitleMode = subtitleMode == null ? "none" : subtitleMode;
+            this.subtitleFile = subtitleFile;
+            this.subtitleName = subtitleName == null ? "" : subtitleName;
+            this.subtitleMime = subtitleMime == null ? "" : subtitleMime;
+            this.subtitleLang = subtitleLang == null || subtitleLang.isEmpty() ? "zh-CN" : subtitleLang;
+            this.subtitleToken = subtitleToken == null ? "" : subtitleToken;
+            this.subtitleState = "none";
+            this.subtitleError = "";
+            this.subtitleSupported = true;
+            this.subtitleCheckedAt = 0;
         }
     }
 
@@ -489,7 +550,8 @@ public final class LanCastBridge {
     }
 
     static StartResult startCast(Context ctx, File file, String rel, String mime, String kind,
-                                 long startMs, String udn, String lanIp, int portalPort, int playlistIndex) {
+                                 long startMs, String udn, String lanIp, int portalPort, int playlistIndex,
+                                 String subtitleRaw) {
         StartResult r = new StartResult();
         r.filename = file == null ? "" : file.getName();
         r.mime = mime == null ? "" : mime;
@@ -504,6 +566,15 @@ public final class LanCastBridge {
                 || kind == null || kind.isEmpty() || udn == null || udn.isEmpty()) {
             r.httpStatus = 400;
             r.error = "投屏参数不完整";
+            return r;
+        }
+        // 3.5.134：解析外挂字幕（图片/音频强制 none；非法/越界/超限返回 400 中文原因）。
+        SubtitlePick pick = resolveSubtitle(file, rel, r.kind, subtitleRaw);
+        if (pick.error != null) {
+            r.httpStatus = 400;
+            r.error = pick.error;
+            r.subtitleMode = "none";
+            recordLanFail(ctx, histId, r, "", "", udn, histStartAt, "failed", r.error);
             return r;
         }
         if (PowerGuard.castBlockedByPower(ctx)) {
@@ -557,8 +628,17 @@ public final class LanCastBridge {
         String url = "http://" + ip + ":" + portalPort + "/castmedia/" + token + "/" + urlEncPath(r.filename);
         long expiresAt = System.currentTimeMillis() + TOKEN_TTL_MS;
         TokenMedia tm = new TokenMedia(file, r.filename, r.mime, token, expiresAt);
+        String subToken = "";
+        String subUrl = "";
+        if (pick.file != null) {
+            subToken = randomHex(16);
+            subUrl = "http://" + ip + ":" + portalPort + "/castmedia/" + token + "/subtitle/"
+                    + subToken + "/" + urlEncPath(pick.name);
+        }
         synchronized (LOCK) {
-            active = new Active(tm, url, System.currentTimeMillis(), rel, r.kind, udn, r.playlistIndex);
+            active = new Active(tm, url, System.currentTimeMillis(), rel, r.kind, udn, r.playlistIndex,
+                    pick.mode, pick.file, pick.name, pick.mime, "zh-CN", subToken);
+            active.subtitleState = pick.file != null ? "loading" : "none";
             lastEnd = null;
         }
         ensureEndListener();
@@ -569,6 +649,11 @@ public final class LanCastBridge {
         info.pageUrl = PAGE_URL;
         info.currentMs = r.startMs;
         info.durationMs = 0;
+        info.subtitleUrl = subUrl;
+        info.subtitleName = pick.name;
+        info.subtitleMime = pick.mime;
+        info.subtitleLang = "zh-CN";
+        info.subtitleEncoding = "auto";
         boolean started = CastService.startCastDirect(ctx, info, dev, r.mime, PAGE_URL, r.filename,
                 "lanportal", r.path, histId);
         if (!started) {
@@ -590,6 +675,11 @@ public final class LanCastBridge {
         r.token = token;
         r.url = url;
         r.udn = udn;
+        r.subtitleMode = pick.mode;
+        r.subtitleName = pick.name;
+        r.subtitleState = pick.file != null ? "loading" : "none";
+        r.subtitleError = "";
+        r.subtitleSupported = true;
         r.deviceName = CastManualStore.viewName(ctx, dev);
         r.deviceIp = dev.ip == null ? "" : dev.ip;
         try {
@@ -728,6 +818,185 @@ public final class LanCastBridge {
         return null;
     }
 
+    /** 3.5.134：字幕 token 端点校验：仅返回当前会话登记的唯一字幕文件，三 token/文件名/扩展名/active/过期全匹配。 */
+    static TokenMedia lookupSubtitleToken(String mediaToken, String subToken, String filename) {
+        Active a;
+        synchronized (LOCK) {
+            a = active;
+        }
+        if (a == null || a.subtitleFile == null || subToken == null || filename == null) return null;
+        if (a.subtitleToken.isEmpty() || !a.subtitleToken.equals(subToken)) return null;
+        if (!a.media.token.equals(mediaToken)) return null;
+        if (!a.subtitleName.equals(filename)) return null;
+        long now = System.currentTimeMillis();
+        if (now > a.media.expiresAt) {
+            clearIfSame(a);
+            return null;
+        }
+        CastService.Snapshot s = CastService.currentSnapshot();
+        if (s != null && s.active) {
+            if (!s.direct || !PAGE_URL.equals(s.pageUrl)) {
+                clearIfSame(a);
+                return null;
+            }
+            return new TokenMedia(a.subtitleFile, a.subtitleName, a.subtitleMime, subToken, a.media.expiresAt);
+        }
+        if (now - a.startedAt <= START_GRACE_MS
+                && (s == null || s.title == null || s.title.isEmpty())) {
+            return new TokenMedia(a.subtitleFile, a.subtitleName, a.subtitleMime, subToken, a.media.expiresAt);
+        }
+        clearIfSame(a);
+        return null;
+    }
+
+    /** 3.5.134：投屏面板可选的同目录字幕候选（与 §4 排序一致）。 */
+    static List<SubtitleOption> subtitleCandidates(File video, String videoRel) {
+        List<SubtitleOption> out = new ArrayList<>();
+        List<File> files = matchedSubtitleFiles(video);
+        String dir = videoRel == null ? "" : videoRel;
+        int slash = dir.lastIndexOf('/');
+        String dirRel = slash >= 0 ? dir.substring(0, slash) : "";
+        for (File s : files) {
+            String rel = dirRel.isEmpty() ? s.getName() : dirRel + "/" + s.getName();
+            out.add(new SubtitleOption(rel, s.getName(), subtitleMimeFor(s.getName())));
+        }
+        return out;
+    }
+
+    private static SubtitlePick resolveSubtitle(File video, String videoRel, String kind, String raw) {
+        SubtitlePick p = new SubtitlePick();
+        if (!"video".equals(kind)) {
+            p.mode = "none";
+            return p;
+        }
+        String mode = raw == null ? "" : raw.trim().toLowerCase(Locale.ROOT);
+        if (mode.isEmpty() || "auto".equals(mode)) {
+            p.mode = "auto";
+            List<File> c = matchedSubtitleFiles(video);
+            if (!c.isEmpty()) {
+                p.file = c.get(0);
+                p.name = c.get(0).getName();
+                p.mime = subtitleMimeFor(p.name);
+            }
+            return p;
+        }
+        if ("none".equals(mode)) {
+            p.mode = "none";
+            return p;
+        }
+        p.mode = "file";
+        if (raw.contains("..") || raw.startsWith("/") || raw.startsWith("\\")) {
+            p.error = "字幕文件路径不允许";
+            return p;
+        }
+        // 面板候选 rel 可能带同目录前缀（dir/name.srt），只保留文件名做扩展名与同目录校验。
+        String baseName = raw;
+        int slashIdx = Math.max(raw.lastIndexOf('/'), raw.lastIndexOf('\\'));
+        if (slashIdx >= 0) baseName = raw.substring(slashIdx + 1);
+        if (!SUBTITLE_EXTS.contains(extOf(baseName))) {
+            p.error = "不支持的字幕格式（仅支持 SRT/VTT/ASS/SSA）";
+            return p;
+        }
+        File parent = video == null ? null : video.getParentFile();
+        if (parent == null) {
+            p.error = "字幕文件必须与视频在同一目录";
+            return p;
+        }
+        File sub = new File(parent, baseName);
+        try {
+            String pc = parent.getCanonicalPath();
+            String sc = sub.getCanonicalPath();
+            if (!sc.startsWith(pc + File.separator)) {
+                p.error = "字幕文件必须与视频在同一目录";
+                return p;
+            }
+        } catch (Throwable e) {
+            p.error = "字幕文件路径不允许";
+            return p;
+        }
+        if (!sub.isFile()) {
+            p.error = "字幕文件不存在：" + raw;
+            return p;
+        }
+        if (sub.length() > SUBTITLE_MAX_BYTES) {
+            p.error = "字幕文件超过 2 MiB，已跳过";
+            return p;
+        }
+        p.file = sub;
+        p.name = sub.getName();
+        p.mime = subtitleMimeFor(p.name);
+        return p;
+    }
+
+    private static List<File> matchedSubtitleFiles(File video) {
+        List<File> res = new ArrayList<>();
+        if (video == null) return res;
+        File parent = video.getParentFile();
+        if (parent == null) return res;
+        String base = stripSubExt(video.getName()).toLowerCase(Locale.ROOT);
+        File[] arr = parent.listFiles();
+        if (arr == null) return res;
+        Pattern pat = Pattern.compile("^" + Pattern.quote(base) + "(?:\\.[^.]+)?\\.(srt|vtt|ass|ssa)$",
+                Pattern.CASE_INSENSITIVE);
+        for (File s : arr) {
+            if (!s.isFile() || s.getName().startsWith(".")) continue;
+            String full = s.getName().toLowerCase(Locale.ROOT);
+            if (!pat.matcher(full).matches()) continue;
+            if (s.length() > SUBTITLE_MAX_BYTES) continue;
+            res.add(s);
+        }
+        final String b = base;
+        Collections.sort(res, new Comparator<File>() {
+            @Override public int compare(File a, File b2) {
+                int ga = subGroup(stripSubExt(a.getName()).toLowerCase(Locale.ROOT), b);
+                int gb = subGroup(stripSubExt(b2.getName()).toLowerCase(Locale.ROOT), b);
+                if (ga != gb) return Integer.compare(ga, gb);
+                int ea = extOrder(a.getName());
+                int eb = extOrder(b2.getName());
+                if (ea != eb) return Integer.compare(ea, eb);
+                return a.getName().toLowerCase(Locale.ROOT).compareTo(b2.getName().toLowerCase(Locale.ROOT));
+            }
+        });
+        return res;
+    }
+
+    private static int subGroup(String stem, String base) {
+        if (stem.equals(base)) return 1; // 无 tag 同名
+        String tag = stem.startsWith(base + ".") ? stem.substring(base.length() + 1) : "";
+        for (String zh : ZH_TAGS) if (tag.equals(zh)) return 0;
+        return 2;
+    }
+
+    private static int extOrder(String name) {
+        String e = extOf(name);
+        if ("srt".equals(e)) return 0;
+        if ("vtt".equals(e)) return 1;
+        if ("ass".equals(e)) return 2;
+        return 3; // ssa
+    }
+
+    private static String extOf(String name) {
+        if (name == null) return "";
+        int i = name.lastIndexOf('.');
+        return i < 0 ? "" : name.substring(i + 1).toLowerCase(Locale.ROOT);
+    }
+
+    private static String stripSubExt(String name) {
+        int i = name == null ? -1 : name.lastIndexOf('.');
+        return i < 0 ? (name == null ? "" : name) : name.substring(0, i);
+    }
+
+    static String subtitleMimeFor(String name) {
+        String e = extOf(name);
+        if ("srt".equals(e)) return "application/x-subrip";
+        if ("vtt".equals(e)) return "text/vtt";
+        if ("ass".equals(e) || "ssa".equals(e)) return "text/x-ssa";
+        return "";
+    }
+
+    private static final String[] ZH_TAGS =
+            {"zh", "zh-cn", "zh-hans", "zh-hant", "chs", "cht", "chi", "cn", "中文", "简体", "繁体"};
+
     private static void clearIfSame(Active a) {
         synchronized (LOCK) {
             if (active == a) active = null;
@@ -772,6 +1041,33 @@ public final class LanCastBridge {
                 && (s == null || s.title == null || s.title.isEmpty())) {
             // 启动宽限内 Service 还没起来：视为 owned 的过渡态
             if (now - a.startedAt <= START_GRACE_MS) owned = true;
+        }
+        // 3.5.134：字幕状态短缓存查询（≤800ms 超时，非阻塞；旧接收端降级 unknown）。
+        if (a != null) {
+            if (a.subtitleFile != null) {
+                if (now - a.subtitleCheckedAt > SUBTITLE_STATUS_CACHE_MS) {
+                    a.subtitleCheckedAt = now;
+                    DlnaSender.Device dev;
+                    synchronized (LOCK) {
+                        dev = cacheDevices.get(a.udn);
+                    }
+                    DlnaSender.SubtitleStatus ss = dev == null ? null : DlnaSender.subtitleStatus(dev);
+                    if (ss == null) {
+                        a.subtitleSupported = false;
+                        a.subtitleState = "unknown";
+                        a.subtitleError = "";
+                    } else {
+                        a.subtitleSupported = true;
+                        a.subtitleState = ss.state;
+                        a.subtitleError = ss.error;
+                    }
+                }
+            } else {
+                // 无字幕文件：保留原始 mode（auto 无候选时仍标 auto），状态 none / supported true。
+                a.subtitleState = "none";
+                a.subtitleSupported = true;
+                a.subtitleError = "";
+            }
         }
         StringBuilder sb = new StringBuilder(512);
         sb.append("{\"ok\":true");
@@ -818,6 +1114,17 @@ public final class LanCastBridge {
         sb.append(",\"playlistIndex\":").append(curIndex);
         sb.append(",\"currentKind\":\"").append(js(curKind)).append("\"");
         sb.append(",\"udn\":\"").append(js(curUdn)).append("\"");
+        // 3.5.134：外挂字幕状态回显（不返回字幕 URL/token）。
+        String subMode = a == null ? "none" : a.subtitleMode;
+        String subName = a == null ? "" : a.subtitleName;
+        String subState = a == null ? "none" : a.subtitleState;
+        String subErr = a == null ? "" : a.subtitleError;
+        boolean subSup = a == null || a.subtitleSupported;
+        sb.append(",\"subtitleMode\":\"").append(js(subMode)).append("\"")
+                .append(",\"subtitleName\":\"").append(js(subName)).append("\"")
+                .append(",\"subtitleState\":\"").append(js(subState)).append("\"")
+                .append(",\"subtitleError\":\"").append(js(subErr)).append("\"")
+                .append(",\"subtitleSupported\":").append(subSup);
         LastEnd le;
         synchronized (LOCK) {
             le = lastEnd;
