@@ -1,0 +1,163 @@
+package com.agentos.vmprobe;
+
+import android.content.Context;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.text.TextUtils;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+/**
+ * 3.5.140：全局迷你投屏控制条。
+ *
+ * <p>附着在 MainActivity 主界面容器顶部，只要 {@link CastService} 有活动会话就显示；
+ * 会话结束立即隐藏。文案随 {@link CastService.Snapshot} 实时刷新：正在投屏 · 设备名 · 标题 ·
+ * 状态/进度；提供暂停/继续、下一集（仅可切换时可用）、停止、打开控制。离开页面/切 Tab 不影响会话。
+ */
+public class CastMiniBar extends LinearLayout {
+
+    /** 控制回调（由 MainActivity 接到 CastService 现有方法）。 */
+    public interface Callbacks {
+        void onPauseToggle();
+        void onNext();
+        void onStop();
+        void onOpen();
+    }
+
+    private final TextView line1;
+    private final TextView line2;
+    private final TextView btnPause;
+    private final TextView btnNext;
+    private final TextView btnStop;
+    private final TextView btnOpen;
+    private final Callbacks callbacks;
+    private final int dimColor;
+    private final int accentColor;
+
+    public CastMiniBar(Context c, int bg, int textColor, int dimColor, int accentColor, Callbacks cb) {
+        super(c);
+        this.callbacks = cb;
+        this.dimColor = dimColor;
+        this.accentColor = accentColor;
+        setOrientation(HORIZONTAL);
+        setGravity(Gravity.CENTER_VERTICAL);
+        int padH = dp(12);
+        int padV = dp(8);
+        setPadding(padH, padV, padH, padV);
+        GradientDrawable bgDraw = new GradientDrawable();
+        bgDraw.setColor(bg);
+        bgDraw.setCornerRadius(dp(12));
+        setBackground(bgDraw);
+        setElevation(dp(4));
+
+        LinearLayout textCol = new LinearLayout(c);
+        textCol.setOrientation(VERTICAL);
+        LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
+        line1 = makeLabel(textColor, sp(13), Typeface.BOLD);
+        line2 = makeLabel(dimColor, sp(11), Typeface.NORMAL);
+        textCol.addView(line1, new LinearLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        textCol.addView(line2, new LinearLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        addView(textCol, colLp);
+
+        btnPause = makeButton("暂停", accentColor, v -> { if (callbacks != null) callbacks.onPauseToggle(); });
+        btnNext = makeButton("下一集", accentColor, v -> { if (callbacks != null) callbacks.onNext(); });
+        btnStop = makeButton("停止", Color.parseColor("#F2555A"), v -> { if (callbacks != null) callbacks.onStop(); });
+        btnOpen = makeButton("打开", accentColor, v -> { if (callbacks != null) callbacks.onOpen(); });
+        addView(btnPause);
+        addView(btnNext);
+        addView(btnOpen);
+        addView(btnStop);
+
+        setVisibility(GONE);
+    }
+
+    private TextView makeLabel(int color, float sp, int style) {
+        TextView t = new TextView(getContext());
+        t.setTextColor(color);
+        t.setTextSize(sp);
+        t.setTypeface(Typeface.DEFAULT, style);
+        t.setSingleLine(true);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        return t;
+    }
+
+    private TextView makeButton(String label, int color, OnClickListener l) {
+        TextView b = new TextView(getContext());
+        b.setText(label);
+        b.setTextSize(sp(12));
+        b.setTextColor(color);
+        b.setGravity(Gravity.CENTER);
+        int padX = dp(10);
+        int padY = dp(6);
+        b.setPadding(padX, padY, padX, padY);
+        b.setOnClickListener(l);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = dp(6);
+        b.setLayoutParams(lp);
+        return b;
+    }
+
+    /** 用最新快照刷新；snapshot 为 null / 非活动时隐藏整条浮条。 */
+    public void apply(CastService.Snapshot s) {
+        if (s == null || !s.active) {
+            setVisibility(GONE);
+            return;
+        }
+        setVisibility(VISIBLE);
+        String dev = TextUtils.isEmpty(s.deviceName) ? "" : s.deviceName;
+        String title = TextUtils.isEmpty(s.title) ? "投屏中" : s.title;
+        line1.setText((TextUtils.isEmpty(dev) ? "正在投屏" : "正在投屏 · " + dev) + " · " + title);
+
+        if (s.reconnecting) {
+            long remain = s.reconnectRemainMs / 1000;
+            line2.setText("连接中断，正在重连…" + (remain > 0 ? "（约 " + remain + "s）" : ""));
+            line2.setTextColor(Color.parseColor("#F0B429"));
+        } else {
+            line2.setText(statusText(s));
+            line2.setTextColor(dimColor);
+        }
+
+        boolean paused = "PAUSED_PLAYBACK".equals(upper(s.state));
+        btnPause.setText(paused ? "继续" : "暂停");
+        btnPause.setAlpha(s.canPause ? 1f : 0.4f);
+        btnNext.setVisibility(s.hasNext ? VISIBLE : GONE);
+        btnNext.setAlpha(s.hasNext ? 1f : 0.4f);
+        btnOpen.setTextColor(accentColor);
+    }
+
+    private String statusText(CastService.Snapshot s) {
+        String st = upper(s.state);
+        String base;
+        switch (st) {
+            case "PLAYING": base = "正在播放"; break;
+            case "PAUSED_PLAYBACK": base = "已暂停"; break;
+            case "TRANSITIONING": base = "切换中"; break;
+            case "STOPPED": base = "已停止"; break;
+            case "NO_MEDIA_PRESENT": base = "无媒体"; break;
+            default: base = TextUtils.isEmpty(s.state) ? "投屏中" : s.state;
+        }
+        if (s.durMs > 0 && s.posMs >= 0) {
+            int pct = (int) Math.min(100, Math.max(0, 100 * s.posMs / s.durMs));
+            return base + " " + pct + "%";
+        }
+        return base;
+    }
+
+    private static String upper(String v) {
+        return v == null ? "" : v.toUpperCase(java.util.Locale.ROOT);
+    }
+
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    private int sp(float v) {
+        return Math.round(v * getResources().getDisplayMetrics().scaledDensity);
+    }
+}

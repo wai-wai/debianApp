@@ -1090,6 +1090,22 @@ public final class LanCastBridge {
 
             @Override public void onNextRequested() {
             }
+
+            /** 3.5.140：断线重连成功后重新下发预载下一项（SetNextAVTransportURI）。 */
+            @Override public void onCastReconnected() {
+                Active a;
+                DlnaSender.Device dev;
+                synchronized (LOCK) {
+                    a = active;
+                    dev = a == null ? null : cacheDevices.get(a.udn);
+                }
+                if (dev != null && a != null && a.nextMedia != null) {
+                    final Active snap = a;
+                    Thread pf = new Thread(() -> firePrefetch(dev, snap));
+                    pf.setDaemon(true);
+                    pf.start();
+                }
+            }
         });
     }
 
@@ -1623,6 +1639,10 @@ public final class LanCastBridge {
         sb.append(",\"posMs\":").append(s == null ? 0 : Math.max(0, s.posMs));
         sb.append(",\"durMs\":").append(s == null ? 0 : Math.max(0, s.durMs));
         sb.append(",\"lastError\":\"").append(js(s == null ? "" : s.lastError)).append("\"");
+        // 3.5.140：断线重连状态回显。
+        sb.append(",\"reconnecting\":").append(s != null && s.reconnecting);
+        sb.append(",\"retryCount\":").append(s == null ? 0 : s.retryCount);
+        sb.append(",\"reconnectRemainMs\":").append(s == null ? 0 : s.reconnectRemainMs);
         sb.append(",\"tokenValid\":").append(a != null);
         // 3.5.119：完整控制面板所需状态
         String mime = s == null ? "" : (s.mime == null ? "" : s.mime);

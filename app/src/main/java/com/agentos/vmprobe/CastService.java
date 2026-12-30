@@ -92,6 +92,11 @@ public class CastService extends Service {
     static final String PREF_NAME = "cast_prefs";
     static final String PREF_AUTO_NEXT = "autoNext";
 
+    /** 3.5.140：断线自动恢复 —— 重连窗口（毫秒）、首次退避、退避上限。 */
+    static final long RECONNECT_WINDOW_MS = 25_000L;
+    static final long RECONNECT_BASE_MS = 1_000L;
+    static final long RECONNECT_MAX_MS = 8_000L;
+
     /** 3.5.116：播完自动连播下一集，默认开启。 */
     static boolean isAutoNextEnabled(Context c) {
         if (c == null) return true;
@@ -133,6 +138,8 @@ public class CastService extends Service {
         void onAutoNextRequested(int gen);
         /** 3.5.117：通知栏「下一集」，由 Activity 复用现有手动下一集链路调用 __agentosGoNext()。 */
         void onNextRequested();
+        /** 3.5.140：断线重连成功后回调（用于 LanCastBridge 重新下发预载等）。 */
+        default void onCastReconnected() {}
     }
 
     public static final class Snapshot {
@@ -164,6 +171,11 @@ public class CastService extends Service {
         public boolean canSeek;
         public boolean canPause;
         public boolean canVolume;
+        /** 3.5.140：当前处于断线重连中（代理/会话/通知/进度/预载保持，未结束会话）。 */
+        public boolean reconnecting;
+        public int retryCount;
+        public long reconnectWindowMs;
+        public long reconnectRemainMs;
     }
 
     /** 3.5.119：LanPortal 同步控制结果。 */
@@ -264,6 +276,14 @@ public class CastService extends Service {
     private String histUdn = "";
     private long histStartAt;
     private boolean historyRecorded;
+
+    // 3.5.140：断线自动恢复状态机（main 线程口径）。
+    private volatile boolean reconnecting;
+    private int retryCount;
+    private long reconnectStartedAt;
+    private Runnable reconnectRunnable;
+    /** 断线前的播放状态，恢复后据此回到 PLAYING/PAUSED_PLAYBACK。 */
+    private String rememberedState = "PLAYING";
 
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
@@ -851,6 +871,132 @@ public class CastService extends Service {
         finishTeardownIfInactive();
     }
 
+    /**
+     * 3.5.140：进入断线重连。保留当前代理/会话/通知/进度缓存/预载/字幕状态，不结束会话、不写失败历史、
+     * 不切回本地；按指数退避在窗口内尝试恢复。
+     */
+    private void enterReconnect(String reason, int g) {
+        if (!active || reconnecting) return;
+        reconnecting = true;
+        retryCount = 0;
+        reconnectStartedAt = System.currentTimeMillis();
+        rememberedState = state == null || state.isEmpty() ? "PLAYING" : state;
+        lastError = safe(reason);
+        state = "RECONNECTING";
+        Log.i(TAG, "enter reconnect gen=" + g + " reason=" + lastError + " pos=" + posMs);
+        notifyState();
+        updateNotification(true);
+        scheduleReconnect(RECONNECT_BASE_MS, g);
+    }
+
+    private void scheduleReconnect(long delayMs, int g) {
+        clearReconnectRunnable();
+        final int gg = g;
+        reconnectRunnable = new Runnable() {
+            @Override public void run() {
+                if (!active || reconnectRunnable == null || gg != gen) return;
+                attemptReconnect(gg);
+            }
+        };
+        main.postDelayed(reconnectRunnable, delayMs);
+    }
+
+    /** 3.5.140：异步探活接收端；可达则恢复，不可达则按退避继续重试或在超窗后中断。 */
+    private void attemptReconnect(final int g) {
+        if (!active || !reconnecting || g != gen) return;
+        final DlnaSender.Device d = device;
+        if (d == null) {
+            endSession("interrupted", "投屏连接中断，已停止");
+            return;
+        }
+        try {
+            exec.execute(() -> {
+                DlnaSender.TransportStatus st = DlnaSender.status(d);
+                main.post(() -> {
+                    if (!active || g != gen || !reconnecting) return;
+                    if (st != null && st.ok) {
+                        recoverFromReconnect(g);
+                    } else {
+        retryCount++;
+        long elapsed = System.currentTimeMillis() - reconnectStartedAt;
+        if (elapsed >= RECONNECT_WINDOW_MS) {
+            endSession("interrupted", "投屏连接中断，已停止");
+            return;
+        }
+        long delay = Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS << Math.min(retryCount, 6));
+        Log.i(TAG, "reconnect retry=" + retryCount + " elapsed=" + elapsed + " next=" + delay);
+        notifyState();
+        updateNotification(false);
+        scheduleReconnect(delay, g);
+                    }
+                });
+            });
+        } catch (Throwable e) {
+            // 线程派发失败：直接按窗口口径在主线程稍后再试一次。
+            scheduleReconnect(RECONNECT_BASE_MS, g);
+        }
+    }
+
+    /** 3.5.140：重连成功——重新订阅 GENA、按缓存进度 Seek、恢复播放/暂停状态、刷新通知与快照。 */
+    private void recoverFromReconnect(final int g) {
+        if (!active || g != gen) return;
+        Log.i(TAG, "reconnect recovered gen=" + g + " pos=" + posMs + " remembered=" + rememberedState);
+        clearReconnectRunnable();
+        reconnecting = false;
+        retryCount = 0;
+        lastError = "";
+        final DlnaSender.Device d = device;
+        // 先重订事件，再按缓存进度回到断线前位置。
+        attachEvents(g);
+        if (d != null && posMs > 0) {
+            exec.execute(() -> {
+                DlnaSender.seek(d, posMs);
+                main.post(() -> {
+                    if (!active || g != gen) return;
+                    boolean resume = !"PAUSED_PLAYBACK".equals(upper(rememberedState));
+                    if (resume) {
+                        DlnaSender.play(d);
+                        state = "PLAYING";
+                    } else {
+                        DlnaSender.pause(d);
+                        state = "PAUSED_PLAYBACK";
+                    }
+                    notifyState();
+                    updateNotification(true);
+                });
+            });
+        } else {
+            state = "PLAYING".equals(upper(rememberedState)) ? "PLAYING" : rememberedState;
+            notifyState();
+            updateNotification(true);
+        }
+        // 通知 LanCastBridge 等附着方重新下发预载（SetNextAVTransportURI）。
+        for (Listener l : new ArrayList<>(listeners)) {
+            try { l.onCastReconnected(); } catch (Throwable ignored) {}
+        }
+        startPolling(g);
+    }
+
+    private void clearReconnectRunnable() {
+        if (reconnectRunnable != null) {
+            main.removeCallbacks(reconnectRunnable);
+            reconnectRunnable = null;
+        }
+    }
+
+    private void clearReconnect() {
+        clearReconnectRunnable();
+        reconnecting = false;
+        retryCount = 0;
+        reconnectStartedAt = 0;
+    }
+
+    private long reconnectRemainSeconds() {
+        if (!reconnecting) return 0;
+        long remain = RECONNECT_WINDOW_MS - (System.currentTimeMillis() - reconnectStartedAt);
+        return Math.max(0, remain / 1000);
+    }
+
     private void fail(String reason) {
         String r = safe(reason);
         lastError = r;
@@ -864,6 +1010,8 @@ public class CastService extends Service {
     }
 
     private void endSession(String kind, String reason) {
+        // 3.5.140：结束会话前取消未决的重连重试，避免窗口过后误收尾。
+        clearReconnect();
         if (!active && session == null && device == null) {
             if (!"navigation".equals(kind)) {
                 // Still make sure the foreground notification goes away.
@@ -1196,6 +1344,11 @@ public class CastService extends Service {
             });
         } catch (Throwable ignored) {
         }
+    }
+
+    /** 3.5.140：全局迷你控制条「下一集」复用现有通知栏下一集链路。 */
+    void requestManualNext() {
+        handleNotificationNext();
     }
 
     void seekTo(long ms) {
@@ -1909,13 +2062,19 @@ public class CastService extends Service {
             stopForLowBattery("低电量已停止投屏，已回到本地播放");
             return;
         }
+        // 3.5.140：重连期间轮询结果由重连状态机处理；轮询率先探活成功也直接进入恢复。
+        if (reconnecting) {
+            if (st != null && st.ok) recoverFromReconnect(g);
+            return;
+        }
         if (session != null) {
             try { proxy.touchSession(session.sessionId); } catch (Throwable ignored) {}
         }
         if (st == null || !st.ok) {
             pollFailures++;
             if (pollFailures >= 3) {
-                fail("设备无响应（" + (st == null ? "超时" : safe(st.error)) + "）");
+                // 3.5.140：连续不可达进入断线重连，不立即失败回退本地；会话/代理/通知/进度/预载保持。
+                enterReconnect("设备无响应（" + (st == null ? "超时" : safe(st.error)) + "）", g);
             }
             return;
         }
@@ -2035,6 +2194,16 @@ public class CastService extends Service {
         s.canPause = active && device != null && !directImageMode();
         s.canVolume = active && device != null && !directImageMode()
                 && device.rcControlUrl != null && !device.rcControlUrl.isEmpty();
+        // 3.5.140：断线重连状态回显。
+        s.reconnecting = reconnecting;
+        s.retryCount = retryCount;
+        s.reconnectWindowMs = RECONNECT_WINDOW_MS;
+        if (reconnecting) {
+            long elapsed = System.currentTimeMillis() - reconnectStartedAt;
+            s.reconnectRemainMs = Math.max(0, RECONNECT_WINDOW_MS - elapsed);
+        } else {
+            s.reconnectRemainMs = 0;
+        }
         if (s.active) {
             lastDeviceName = s.deviceName;
             lastDeviceIp = s.deviceIp;
@@ -2168,8 +2337,13 @@ public class CastService extends Service {
         if (port > 0) text += " · 代理 :" + port;
         String stateKey = upper(state);
         boolean canNext = canNextAction();
+        // 3.5.140：断线重连期间通知栏显示重连提示，不显示本地进度。
+        if (reconnecting) {
+            long remain = reconnectRemainSeconds();
+            text = "连接中断，正在重连…" + (remain > 0 ? "（约 " + remain + "s）" : "");
+        }
         // 3.5.117：状态/进度/下一集按钮可见性变化必须同步刷新，不受 1.5s 节流阻挡
-        boolean structural = !stateKey.equals(lastNotifState) || canNext != lastNotifCanNext;
+        boolean structural = !stateKey.equals(lastNotifState) || canNext != lastNotifCanNext || reconnecting;
         if (!force && !structural && t.equals(lastNotifTitle) && text.equals(lastNotifText)) {
             return;
         }

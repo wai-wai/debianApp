@@ -203,6 +203,8 @@ public class MainActivity extends Activity {
     /** 0.15.0 新增：概览与功能两页，索引 6 / 7，原六页索引不动 */
     private View pageHome, pageFunc;
     private android.widget.FrameLayout contentHost;
+    /** 3.5.140：全局迷你投屏控制条（有活动会话时附着在主界面顶部）。 */
+    private CastMiniBar miniBar;
     private LinearLayout homeRecent, funcList, homeSvcBox;
     /* 1.0.0：概览「最占地方」Top 5（rootfs 第一层目录），10 分钟算一次 */
     private LinearLayout homeTopBox;
@@ -555,6 +557,9 @@ public class MainActivity extends Activity {
         /* 3.5.28：内网电脑访问中心（默认开启，给同 WiFi 电脑一个服务台 + 共享文件夹） */
         lanPortalBoot();
         setContentView(buildUi());
+        // 3.5.140：订阅迷你投屏控制条状态，先按当前快照回填一次。
+        CastService.addListener(castMiniListener);
+        if (miniBar != null) miniBar.apply(CastService.currentSnapshot());
         try {
             registerReceiver(watchNetR, new android.content.IntentFilter("android.net.conn.CONNECTIVITY_CHANGE"));
         } catch (Throwable ignored) {
@@ -612,6 +617,10 @@ public class MainActivity extends Activity {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.addView(headerBar = buildHeader());
+        // 3.5.140：全局迷你投屏控制条，置于内容区之上、避让底部导航；无会话时 GONE 零高度。
+        miniBar = buildCastMiniBar();
+        col.addView(miniBar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         FrameLayout content = new FrameLayout(this);
         contentHost = content;
@@ -652,6 +661,44 @@ public class MainActivity extends Activity {
         }
         if (tab == TAB_STORE) renderStore();
     }
+
+    /** 3.5.140：构造全局迷你投屏控制条，回调接到 CastService 现有会话方法。 */
+    private CastMiniBar buildCastMiniBar() {
+        return new CastMiniBar(this, PANEL, TEXT, DIM, ACCENT, new CastMiniBar.Callbacks() {
+            @Override public void onPauseToggle() {
+                CastService s = CastService.peek();
+                if (s != null) s.togglePause();
+            }
+            @Override public void onNext() {
+                CastService s = CastService.peek();
+                if (s != null) s.requestManualNext();
+            }
+            @Override public void onStop() {
+                CastService s = CastService.peek();
+                if (s != null) s.stopForUser();
+            }
+            @Override public void onOpen() {
+                CastService.Snapshot snap = CastService.currentSnapshot();
+                if (snap != null && !snap.pageUrl.isEmpty()) {
+                    openSiteView(snap.pageUrl);
+                }
+            }
+        });
+    }
+
+    /** 3.5.140：把迷你控制条挂到 CastService 状态监听，随快照实时刷新/结束隐藏。 */
+    private final CastService.Listener castMiniListener = new CastService.Listener() {
+        @Override public void onCastState(CastService.Snapshot snapshot) {
+            if (miniBar != null) ui.post(() -> miniBar.apply(snapshot));
+        }
+        @Override public void onCastEnded(CastService.EndInfo end) {
+            if (miniBar != null) ui.post(() -> miniBar.apply(null));
+        }
+        @Override public void onCastNotice(String message) { }
+        @Override public void onAutoNextRequested(int gen) { }
+        @Override public void onNextRequested() { }
+    };
+
 
     @Override
     public void onConfigurationChanged(android.content.res.Configuration cfg) {
@@ -4504,6 +4551,8 @@ public class MainActivity extends Activity {
         KeepAliveService.stop(this);
         /* 3.5.28：界面销毁时收掉内网服务台监听（重新打开 App 会自动拉起） */
         try { LanPortal.stop(); } catch (Throwable ignored) { }
+        // 3.5.140：界面销毁时摘掉迷你控制条监听（会话由 CastService 前台服务继续持有）。
+        try { CastService.removeListener(castMiniListener); } catch (Throwable ignored) { }
         // 终端是「常驻会话」，不主动收掉的话监督器一直被占着，
         // 下次进来会看到「[繁忙] 另一个会话还在」，所以退出界面时直接断开
         if (termRunning) {
