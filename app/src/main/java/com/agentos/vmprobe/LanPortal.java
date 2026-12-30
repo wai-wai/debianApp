@@ -5150,28 +5150,8 @@ public final class LanPortal {
 
     /** 3.5.62：按视频文件名匹配同目录字幕：同名 .srt/.vtt/.ass/.ssa 或 同名前缀.语言.*；vtt 与完全同名优先 */
     private static List<java.io.File> matchedSubtitles(java.io.File video) {
-        List<java.io.File> res = new ArrayList<>();
-        java.io.File parent = video.getParentFile();
-        if (parent == null) return res;
-        String base = stripExt(video.getName()).toLowerCase(Locale.ROOT);
-        java.io.File[] arr = parent.listFiles();
-        if (arr == null) return res;
-        for (java.io.File s : arr) {
-            if (!s.isFile() || s.getName().startsWith(".") || !isSubtitleFile(s.getName())) continue;
-            String stem = stripExt(s.getName()).toLowerCase(Locale.ROOT);
-            if (stem.equals(base) || stem.startsWith(base + ".")) res.add(s);
-        }
-        Collections.sort(res, new java.util.Comparator<java.io.File>() {
-            @Override public int compare(java.io.File a, java.io.File b) {
-                String sa = stripExt(a.getName()).toLowerCase(Locale.ROOT), sb = stripExt(b.getName()).toLowerCase(Locale.ROOT);
-                boolean ea = sa.equals(base), eb = sb.equals(base);
-                if (ea != eb) return ea ? -1 : 1;
-                int ra = subtitleRank(a.getName().toLowerCase(Locale.ROOT)), rb = subtitleRank(b.getName().toLowerCase(Locale.ROOT));
-                if (ra != rb) return ra - rb;
-                return a.getName().compareToIgnoreCase(b.getName());
-            }
-        });
-        return res;
+        // 3.5.136：浏览器 <track> 与投屏面板复用同一套大小写不敏感/语言后缀/剧集编号匹配与排序。
+        return LanCastBridge.matchSubtitleFiles(video);
     }
 
     /** 3.5.62：同名字幕优先级 VTT < SRT < ASS/SSA */
@@ -5184,7 +5164,17 @@ public final class LanPortal {
     private static String subtitleLabel(String videoName, java.io.File sub, List<String> used) {
         String base = stripExt(videoName).toLowerCase(Locale.ROOT);
         String stem = stripExt(sub.getName());
-        String suffix = stem.length() > base.length() ? stem.substring(base.length() + 1) : "";
+        String lowerStem = stem.toLowerCase(Locale.ROOT);
+        String suffix = "";
+        if (lowerStem.equals(base)) {
+            suffix = "";
+        } else if (lowerStem.startsWith(base) && lowerStem.length() > base.length()
+                && lowerStem.charAt(base.length()) == '.') {
+            suffix = stem.substring(base.length() + 1);
+        } else {
+            // 3.5.136：ep01/e01/01 等价集号候选显示实际文件名，避免截取出错标签
+            suffix = sub.getName();
+        }
         String label = suffix.isEmpty() ? "字幕" : "字幕 · " + suffix;
         if (used.contains(label)) {
             String n = sub.getName().toLowerCase(Locale.ROOT);
@@ -5639,7 +5629,7 @@ public final class LanPortal {
                 .append("var btnOpen=document.getElementById('castOpen'),devSel=document.getElementById('castDev'),btnStart=document.getElementById('castStart'),msg=document.getElementById('castMsg'),stateBox=document.getElementById('castState'),ctl=document.getElementById('castCtl'),imgTip=document.getElementById('castImgTip'),progRow=document.getElementById('castProgRow'),seek=document.getElementById('castSeek'),timeLabel=document.getElementById('castTime'),btnPause=document.getElementById('castPause'),btnStop=document.getElementById('castStop'),btnVolDown=document.getElementById('castVolDown'),btnMute=document.getElementById('castMute'),btnVolUp=document.getElementById('castVolUp'),volLabel=document.getElementById('castVol'),switchSel=document.getElementById('castSwitchDev'),switchGo=document.getElementById('castSwitchGo'),btnAddManual=document.getElementById('castAddManual'),btnDelManual=document.getElementById('castDelManual'),manualForm=document.getElementById('castManualForm'),manualAddr=document.getElementById('castManualAddr'),manualGo=document.getElementById('castManualGo'),manualCancel=document.getElementById('castManualCancel'),delRow=document.getElementById('castDelRow'),delSel=document.getElementById('castDelSel'),delGo=document.getElementById('castDelGo'),delCancel=document.getElementById('castDelCancel'),renameBtn=document.getElementById('castRenameBtn'),editManualBtn=document.getElementById('castEditManualBtn'),probeBtn=document.getElementById('castProbeBtn'),renameRow=document.getElementById('castRenameRow'),renameSel=document.getElementById('castRenameSel'),renameInput=document.getElementById('castRenameInput'),renameGo=document.getElementById('castRenameGo'),renameCancel=document.getElementById('castRenameCancel'),editRow=document.getElementById('castEditRow'),editSel=document.getElementById('castEditSel'),editAddr=document.getElementById('castEditAddr'),editGo=document.getElementById('castEditGo'),editCancel=document.getElementById('castEditCancel');")
                 .append("var subSel=document.getElementById('castSubSel'),subState=document.getElementById('castSubState');")
                 .append("function subSelVal(){if(isImage||isAudio)return 'none';return subSel?(subSel.value||'auto'):'auto';}")
-                .append("function renderSub(s){if(!subState)return;if(!s){subState.textContent='';return;}var nm=s.subtitleName||'';var st=s.subtitleState||'none';var map={none:'无字幕',loading:'加载中',ready:'已加载',failed:'加载失败',unknown:'状态未知'};var label=map[st]||st;var txt=nm?(nm+' · '+label):((st==='failed'?'字幕':'')+label);if(st==='failed'){txt=txt+(s.subtitleError?('：'+s.subtitleError):'（未返回失败原因）');}if(st==='unknown'&&s.subtitleSupported===false){txt='状态未知（接收端不支持字幕状态，请升级到 1.0.7+）';}subState.textContent=txt;}")
+                .append("function renderSub(s){if(!subState)return;if(!s){subState.textContent='';return;}var nm=s.subtitleName||'';var st=s.subtitleState||'none';var map={none:'无字幕',loading:'加载中',ready:'已加载',failed:'加载失败',unknown:'状态未知'};var label=map[st]||st;var txt=nm?(nm+' · '+label):((st==='failed'?'字幕':'')+label);if(st==='none'&&!nm&&(s.subtitleMode||'')==='auto'){txt='自动匹配未找到字幕（可手动选择或无字幕）';}if(st==='failed'){txt=txt+(s.subtitleError?('：'+s.subtitleError):'（未返回失败原因）');}if(st==='unknown'&&s.subtitleSupported===false){txt='状态未知（接收端不支持字幕状态，请升级到 1.0.7+）';}subState.textContent=txt;}")
                 .append("if(isImage&&imgTip)imgTip.style.display='block';")
                 .append("var slideSel=document.getElementById('castSlideSel'),slideSecSel=document.getElementById('castSlideSec'),slideOrderSel=document.getElementById('castSlideOrder'),slideCtl=document.getElementById('castSlideCtl'),btnSlidePrev=document.getElementById('castSlidePrev'),btnSlidePause=document.getElementById('castSlidePause'),btnSlideNext=document.getElementById('castSlideNext'),slideInfo=document.getElementById('castSlideInfo'),qInfo=document.getElementById('castQueueInfo'),qPlay=document.getElementById('castQueuePlay'),qClear=document.getElementById('castQueueClear');")
                 .append("var K_SLIDE='agentos.cast.slide.cfg',K_SLIDE_PAUSE='agentos.cast.slide.paused',slideOrder='seq',slideHadQuery=false;")

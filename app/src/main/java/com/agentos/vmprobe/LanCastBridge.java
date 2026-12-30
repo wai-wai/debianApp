@@ -852,7 +852,7 @@ public final class LanCastBridge {
     /** 3.5.134：投屏面板可选的同目录字幕候选（与 §4 排序一致）。 */
     static List<SubtitleOption> subtitleCandidates(File video, String videoRel) {
         List<SubtitleOption> out = new ArrayList<>();
-        List<File> files = matchedSubtitleFiles(video);
+        List<File> files = matchSubtitleFiles(video);
         String dir = videoRel == null ? "" : videoRel;
         int slash = dir.lastIndexOf('/');
         String dirRel = slash >= 0 ? dir.substring(0, slash) : "";
@@ -872,7 +872,7 @@ public final class LanCastBridge {
         String mode = raw == null ? "" : raw.trim().toLowerCase(Locale.ROOT);
         if (mode.isEmpty() || "auto".equals(mode)) {
             p.mode = "auto";
-            List<File> c = matchedSubtitleFiles(video);
+            List<File> c = matchSubtitleFiles(video);
             if (!c.isEmpty()) {
                 p.file = c.get(0);
                 p.name = c.get(0).getName();
@@ -928,29 +928,34 @@ public final class LanCastBridge {
         return p;
     }
 
-    private static List<File> matchedSubtitleFiles(File video) {
+/** 3.5.136：同目录字幕匹配（大小写不敏感；支持语言/同集后缀与 ep01/e01/01/S01E01/第01集 等价）。 */
+    static List<File> matchSubtitleFiles(File video) {
         List<File> res = new ArrayList<>();
         if (video == null) return res;
         File parent = video.getParentFile();
         if (parent == null) return res;
-        String base = stripSubExt(video.getName()).toLowerCase(Locale.ROOT);
+        final String videoStem = stripSubExt(video.getName()).toLowerCase(Locale.ROOT);
+        final EpisodeName vEp = parseEpisodeStem(videoStem);
         File[] arr = parent.listFiles();
         if (arr == null) return res;
-        Pattern pat = Pattern.compile("^" + Pattern.quote(base) + "(?:\\.[^.]+)?\\.(srt|vtt|ass|ssa)$",
-                Pattern.CASE_INSENSITIVE);
         for (File s : arr) {
             if (!s.isFile() || s.getName().startsWith(".")) continue;
-            String full = s.getName().toLowerCase(Locale.ROOT);
-            if (!pat.matcher(full).matches()) continue;
+            if (!SUBTITLE_EXTS.contains(extOf(s.getName()))) continue;
             if (s.length() > SUBTITLE_MAX_BYTES) continue;
-            res.add(s);
+            String subStem = stripSubExt(s.getName()).toLowerCase(Locale.ROOT);
+            if (subtitleMatches(videoStem, vEp, subStem)) res.add(s);
         }
-        final String b = base;
         Collections.sort(res, new Comparator<File>() {
             @Override public int compare(File a, File b2) {
-                int ga = subGroup(stripSubExt(a.getName()).toLowerCase(Locale.ROOT), b);
-                int gb = subGroup(stripSubExt(b2.getName()).toLowerCase(Locale.ROOT), b);
+                String sa = stripSubExt(a.getName()).toLowerCase(Locale.ROOT);
+                String sb = stripSubExt(b2.getName()).toLowerCase(Locale.ROOT);
+                int ga = subtitleGroup(videoStem, vEp, sa);
+                int gb = subtitleGroup(videoStem, vEp, sb);
                 if (ga != gb) return Integer.compare(ga, gb);
+                // 同组内「同名（原名+标签）」优先于「ep01/e01/01 等价集号」候选
+                boolean da = subtitleDirect(videoStem, sa);
+                boolean db = subtitleDirect(videoStem, sb);
+                if (da != db) return da ? -1 : 1;
                 int ea = extOrder(a.getName());
                 int eb = extOrder(b2.getName());
                 if (ea != eb) return Integer.compare(ea, eb);
@@ -960,12 +965,163 @@ public final class LanCastBridge {
         return res;
     }
 
-    private static int subGroup(String stem, String base) {
-        if (stem.equals(base)) return 1; // 无 tag 同名
-        String tag = stem.startsWith(base + ".") ? stem.substring(base.length() + 1) : "";
-        for (String zh : ZH_TAGS) if (tag.equals(zh)) return 0;
-        return 2;
+    private static final class EpisodeName {
+        final String series;
+        final int ep; // -1 表示无剧集编号
+        final String tail; // 剧集编号后的剩余标签
+        EpisodeName(String series, int ep, String tail) {
+            this.series = series == null ? "" : series;
+            this.ep = ep;
+            this.tail = tail == null ? "" : tail;
+        }
     }
+
+    private static final Pattern P_S_E = Pattern.compile(
+            "(?:^|[._\\-\\s])s(\\d{1,2})[._\\-\\s]*e(\\d{1,3})(?=$|[._\\-\\s])", Pattern.CASE_INSENSITIVE);
+    private static final Pattern P_CN_EP = Pattern.compile("第\\s*0*(\\d{1,4})\\s*[集话話]");
+    private static final Pattern P_EP = Pattern.compile(
+            "(?:^|[._\\-\\s])(?:ep|e)[._\\-\\s]*0*(\\d{1,4})(?=$|[._\\-\\s])", Pattern.CASE_INSENSITIVE);
+    private static final Pattern P_BARE = Pattern.compile(
+            "(?:^|[._\\-\\s])0*(\\d{1,3})(?=$|[._\\-\\s])");
+
+    /** 解析「剧集系列 + 集号 + 尾部标签」，支持 S01E01、EP01、E01、第01集 及独立数字集号。 */
+    private static EpisodeName parseEpisodeStem(String stem) {
+        String raw = stem == null ? "" : stem.toLowerCase(Locale.ROOT).trim();
+        Matcher m = P_S_E.matcher(raw);
+        if (m.find()) {
+            int ep = parseIntSafe(m.group(2));
+            return new EpisodeName(normSeries(raw.substring(0, m.start())), ep, trimTail(raw.substring(m.end())));
+        }
+        m = P_CN_EP.matcher(raw);
+        if (m.find()) {
+            int ep = parseIntSafe(m.group(1));
+            return new EpisodeName(normSeries(raw.substring(0, m.start())), ep, trimTail(raw.substring(m.end())));
+        }
+        m = P_EP.matcher(raw);
+        if (m.find()) {
+            int ep = parseIntSafe(m.group(1));
+            return new EpisodeName(normSeries(raw.substring(0, m.start())), ep, trimTail(raw.substring(m.end())));
+        }
+        Matcher bm = P_BARE.matcher(raw);
+        int lastStart = -1, lastEnd = -1, lastVal = -1;
+        while (bm.find()) {
+            lastStart = bm.start();
+            lastEnd = bm.end();
+            lastVal = parseIntSafe(bm.group(1));
+        }
+        if (lastStart >= 0) {
+            return new EpisodeName(normSeries(raw.substring(0, lastStart)), lastVal, trimTail(raw.substring(lastEnd)));
+        }
+        return new EpisodeName(raw, -1, "");
+    }
+
+    private static int parseIntSafe(String s) {
+        try {
+            return Integer.parseInt(s);
+        } catch (Throwable e) {
+            return -1;
+        }
+    }
+
+    private static String trimTail(String s) {
+        return s == null ? "" : s.replaceAll("^[._\\-\\s]+|[._\\-\\s]+$", "");
+    }
+
+    private static String normSeries(String s) {
+        return trimTail(s).replaceAll("[._\\-\\s]+", ".");
+    }
+
+    private static int sepLen(String subStem, String videoStem) {
+        if (subStem == null || videoStem == null || !subStem.startsWith(videoStem)) return 0;
+        if (subStem.length() == videoStem.length()) return 0;
+        char c = subStem.charAt(videoStem.length());
+        return (c == '.' || c == '_' || c == '-' || Character.isWhitespace(c)) ? 1 : -1;
+    }
+
+    private static boolean subtitleDirect(String videoStem, String subStem) {
+        if (subStem == null || videoStem == null) return false;
+        return subStem.equals(videoStem) || sepLen(subStem, videoStem) == 1;
+    }
+
+    private static boolean subtitleMatches(String videoStem, EpisodeName vEp, String subStem) {
+        // 1) 与视频原名完全一致，或原名 + 分隔符 + 标签（语言/编码/任意单后缀，兼容 1.0.7 既有行为）
+        if (subStem.equals(videoStem)) return true;
+        int sl = sepLen(subStem, videoStem);
+        if (sl == 1) {
+            String tail = subStem.substring(videoStem.length() + 1);
+            if (isTagTail(tail)) return true;
+        }
+        // 2) 剧集编号等价：show.ep01.mp4 可匹配 show.e01.zh.srt / show.01.chs.srt / show.s01e01.*，不同集拒绝
+        if (vEp != null && vEp.ep >= 0) {
+            EpisodeName sEp = parseEpisodeStem(subStem);
+            if (sEp.ep >= 0 && sEp.ep == vEp.ep && normSeries(vEp.series).equals(normSeries(sEp.series))) {
+                return isTagTail(sEp.tail);
+            }
+        }
+        return false;
+    }
+
+    private static boolean isTagTail(String tail) {
+        if (tail == null || tail.isEmpty()) return true;
+        String t = trimTail(tail);
+        if (t.isEmpty() || t.contains("/") || t.contains("\\") || t.length() > 64) return false;
+        String[] parts = t.split("[._\\s]+");
+        if (parts.length <= 1) return t.length() <= 24;
+        for (String p : parts) {
+            if (!isKnownTailToken(p)) return false;
+        }
+        return true;
+    }
+
+    private static boolean isKnownTailToken(String p) {
+        if (p == null || p.isEmpty()) return false;
+        if (isZhTail(p)) return true;
+        if (LANG_TAGS.contains(p)) return true;
+        if (p.matches("[a-z]{2,3}")) return true; // en/fr/de/es/ja/ko 等两三位语言码
+        if (p.matches("(?:480p|720p|1080p|2160p|4k|web|web-dl|webrip|bluray|brrip|hdtv|x264|x265|hevc|aac|hdr|10bit|proper|repack)")) return true;
+        return false;
+    }
+
+    private static boolean isZhTail(String tail) {
+        if (tail == null) return false;
+        String t = trimTail(tail).toLowerCase(Locale.ROOT);
+        if (t.isEmpty()) return false;
+        String first = t.split("[._\\s]+")[0];
+        if (isZhTag(first)) return true;
+        return t.contains("中文") || t.contains("简体") || t.contains("繁体");
+    }
+
+    private static boolean isZhTag(String tag) {
+        if (tag == null) return false;
+        String t = tag.toLowerCase(Locale.ROOT);
+        if (ZH_TAGS_SET.contains(t)) return true;
+        return t.startsWith("zh-") || t.startsWith("zh_") || t.startsWith("chinese");
+    }
+
+    private static int subtitleGroup(String videoStem, EpisodeName vEp, String subStem) {
+        String tail = "";
+        if (subStem.equals(videoStem)) return 1; // 无 tag 同名（中文/同名列第二优先，位于中文语言之后）
+        int sl = sepLen(subStem, videoStem);
+        if (sl == 1) {
+            tail = subStem.substring(videoStem.length() + 1);
+        } else if (vEp != null && vEp.ep >= 0) {
+            EpisodeName sEp = parseEpisodeStem(subStem);
+            if (sEp.ep >= 0 && sEp.ep == vEp.ep && normSeries(vEp.series).equals(normSeries(sEp.series))) {
+                tail = sEp.tail;
+            }
+        }
+        if (isZhTail(tail)) return 0; // 中文语言优先
+        if (trimTail(tail).isEmpty()) return 1; // 同名无 tag
+        return 2; // 其他语言/标签
+    }
+
+    private static final Set<String> ZH_TAGS_SET = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            "zh", "zh-cn", "zh-hans", "zh-hant", "zh-tw", "zh-hk", "zh-sg", "zho", "chi", "chs", "cht",
+            "cn", "sc", "tc", "gb", "big5", "chinese", "中文", "简体", "繁体", "简", "繁")));
+    private static final Set<String> LANG_TAGS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            "en", "eng", "english", "ja", "jpn", "jp", "ko", "kor", "fr", "fra", "fre", "de", "deu", "ger",
+            "es", "spa", "ru", "rus", "pt", "por", "it", "ita", "ar", "ara", "th", "tha", "vi", "vie",
+            "default", "sdh", "forced", "cc", "comment", "comments", "full", "sub", "subs")));
 
     private static int extOrder(String name) {
         String e = extOf(name);
@@ -993,9 +1149,6 @@ public final class LanCastBridge {
         if ("ass".equals(e) || "ssa".equals(e)) return "text/x-ssa";
         return "";
     }
-
-    private static final String[] ZH_TAGS =
-            {"zh", "zh-cn", "zh-hans", "zh-hant", "chs", "cht", "chi", "cn", "中文", "简体", "繁体"};
 
     private static void clearIfSame(Active a) {
         synchronized (LOCK) {
