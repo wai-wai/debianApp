@@ -159,7 +159,7 @@ public final class CastHistoryStore {
 
     public static String normalizeResult(String value) {
         String k = safe(value).trim().toLowerCase(Locale.ROOT);
-        if ("completed".equals(k) || "complete".equals(k)) return "completed";
+        if ("completed".equals(k) || "complete".equals(k) || "page_gone".equals(k)) return "completed";
         if ("stopped".equals(k) || "manual".equals(k) || "notification".equals(k)
                 || "navigation".equals(k) || "auto_next_end".equals(k)) return "stopped";
         if ("failed".equals(k) || "start_failed".equals(k) || "fail".equals(k)) return "failed";

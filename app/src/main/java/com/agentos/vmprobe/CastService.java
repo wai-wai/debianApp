@@ -1129,6 +1129,12 @@ public class CastService extends Service {
             endSession("completed", "播放结束，已停止投屏，回到本地播放");
             return;
         }
+        // 3.5.139：页面已销毁（无 UI 监听器附着）无法调用 __agentosGoNext：当前集正常播完即收尾，
+        // 不误报失败、不卡死；提示「已播完，离开播放页未自动连播」。页面仍在（仅切 Tab 未销毁）则继续自动下一集。
+        if (listeners.isEmpty()) {
+            endSession("page_gone", "已播完，离开播放页未自动连播");
+            return;
+        }
         final int g = ++gen;
         autoNextRequestGen = g;
         autoNextWaiting = true;

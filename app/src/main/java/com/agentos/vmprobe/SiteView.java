@@ -1053,15 +1053,9 @@ public class SiteView extends Activity {
                 }
                 // 换页了就把全屏态收回来，免得工具栏一直藏着
                 applyImmersive(false);
-                // 3.5.111：主框架离开当前播放页（返回详情/跳转新页面）时停掉投屏并回收代理会话
-                // 3.5.127：自动连播兜底跳转到下一集页面时保留会话，由 onPageFinished 捕获新媒体后再切换
-                if ((casting || CastService.isCasting()) && url != null && !url.equals(castPageUrl)) {
-                    if (castAutoNextInFlight && castAutoNextNavPending) {
-                        Log.i("SiteView", "auto-next fallback navigation allowed: " + url);
-                    } else {
-                        stopCastForNavigation();
-                    }
-                }
+                // 3.5.139：主框架跳转别的页面不再停止投屏；会话由 CastService 前台服务持有，
+                // 导航离开只解绑本地 UI，代理/轮询/GENA/通知/历史保持存活。自动连播换源由
+                // onPageFinished 捕获新媒体后再切换，未捕获前不动会话。
             }
 
             /* 打不开时把真实原因写在标题栏上，别再只显示网页错误页 */
@@ -1304,7 +1298,10 @@ public class SiteView extends Activity {
     }
 
     private void goBackOrFinish() {
-        if (casting || CastService.isCasting()) stopCastForNavigation();
+        // 3.5.139：导航离开不再停止投屏；会话由 CastService 前台服务持有，这里只解绑本地 UI 镜像，
+        // 不触碰 CastService/代理/通知。本地播放器暂停随页面销毁自然结束。
+        clearCastLocalUi();
+        if (web == null) return;
         if (web.canGoBack()) {
             web.goBack();
             /* 3.4.33：从播放页后退回详情页时，WebView 常把上一页直接交给 bfcache，
@@ -1512,6 +1509,12 @@ public class SiteView extends Activity {
             toast(msg);
             return;
         }
+        if ("page_gone".equals(kind)) {
+            resumeLocalAt(e.posMs);
+            String msg = e.reason == null || e.reason.trim().isEmpty() ? "已播完，离开播放页未自动连播" : e.reason;
+            toast(msg);
+            return;
+        }
         if ("auto_next_end".equals(kind)) {
             resumeLocalAt(e.posMs);
             String msg = e.reason == null || e.reason.trim().isEmpty()
@@ -1537,7 +1540,9 @@ public class SiteView extends Activity {
         // 系统回收后台 Activity 或返回 App 时改为重新连接当前会话。
         castLeaving = true;
         try {
-            if (isFinishing()) stopCastForNavigation();
+            // 3.5.139：Activity 销毁/退出页面不再停止投屏；会话由 CastService 前台服务持有。
+            // 这里只解绑监听器与本地 UI，代理/轮询/GENA/通知/历史继续存活；页面销毁后自然播完
+            // 由 CastService 按「无 UI 附着」分支收尾（离开播放页未自动连播）。
             CastService.removeListener(castListener);
             castUi.removeCallbacksAndMessages(null);
             if (deviceDialog != null) {
@@ -2875,10 +2880,7 @@ private void startCasting(DlnaSender.Device d) {
     }
 
     private void stopCastForNavigation() {
-        CastService svc = CastService.peek();
-        if (svc != null && CastService.isCasting()) {
-            svc.stopForNavigation();
-        }
+        // 3.5.139：导航离开不再停 CastService；仅清理本地投屏 UI 镜像（会话/代理/通知保持存活）。
         clearCastLocalUi();
     }
 
