@@ -15,6 +15,11 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URL;
 import java.net.URLDecoder;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.Charset;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
@@ -86,6 +91,10 @@ final class CastMediaProxy {
         String lanIp = "";
         String referer = "";
         String userAgent = "";
+        String subtitleUrl = "";
+        String subtitleName = "";
+        String subtitleMime = "";
+        String subtitleLang = "zh-CN";
     }
 
     private static final class Session {
@@ -295,6 +304,27 @@ final class CastMediaProxy {
         s.mainRid = rid;
         String url = proxyUrl(s, info.url, extForKind(kind));
         s.resources.putIfAbsent(rid, info.url);
+        // 3.5.135：maccms / SiteView 代理路径也转发外挂字幕，字幕走同一会话的受控资源 URL，
+        // 结束会话即失效；只登记创建会话时页面捕获到的字幕源，不接受客户端传入任意 URL。
+        String subProxyUrl = "";
+        String subName = "";
+        String subMime = "";
+        String subLang = "zh-CN";
+        if (info.subtitleUrl != null && !info.subtitleUrl.isEmpty() && isHttpUrl(info.subtitleUrl)) {
+            String subExt = subtitleExtFor(info.subtitleUrl, info.subtitleMime);
+            String subRid = ridFor(s, info.subtitleUrl);
+            s.resources.putIfAbsent(subRid, info.subtitleUrl);
+            // proxyUrl 内部复用同一 ridFor，因此生成的字幕地址与登记的 rid 一致
+            subProxyUrl = proxyUrl(s, info.subtitleUrl, subExt);
+            String fallbackName = safeName(info.subtitleUrl, subExt);
+            subName = info.subtitleName == null ? "" : info.subtitleName.trim();
+            if (subName.isEmpty()) subName = fallbackName;
+            if (subName.length() > 120) subName = subName.substring(0, 120);
+            subMime = info.subtitleMime == null ? "" : info.subtitleMime.trim();
+            if (subMime.isEmpty()) subMime = subtitleMimeForName(fallbackName);
+            subLang = info.subtitleLang == null || info.subtitleLang.trim().isEmpty()
+                    ? "zh-CN" : info.subtitleLang.trim();
+        }
         sessions.put(sid, s);
         SessionInfo out = new SessionInfo();
         out.sessionId = sid;
@@ -305,7 +335,12 @@ final class CastMediaProxy {
         out.lanIp = lanIp;
         out.referer = ref;
         out.userAgent = ua;
-        Log.i(TAG, "session " + s.shortId() + " created kind=" + kind + " resources=1");
+        out.subtitleUrl = subProxyUrl;
+        out.subtitleName = subName;
+        out.subtitleMime = subMime;
+        out.subtitleLang = subLang;
+        Log.i(TAG, "session " + s.shortId() + " created kind=" + kind + " resources=" + s.resources.size()
+                + " subtitle=" + (subProxyUrl.isEmpty() ? "none" : "yes"));
         return out;
     }
 
@@ -704,10 +739,29 @@ final class CastMediaProxy {
             if (looksSubtitle(target, ct)) {
                 byte[] raw = readLimited(o.stream, MAX_SUBTITLE_BYTES);
                 byte[] plain = maybeGunzip(raw, o.contentEncoding);
-                boolean srt = target.toLowerCase(Locale.US).contains(".srt")
-                        || ct.contains("subrip") || !new String(plain, StandardCharsets.UTF_8).trim().startsWith("WEBVTT");
-                byte[] body = srt ? srtToVtt(plain) : plain;
-                sendFixed(out, 200, "OK", "text/vtt; charset=utf-8", body, headOnly, true, "", "");
+                String lowTarget = target.toLowerCase(Locale.US);
+                int tq = lowTarget.indexOf('?');
+                if (tq >= 0) lowTarget = lowTarget.substring(0, tq);
+                String lowCt = ct.toLowerCase(Locale.US);
+                boolean ass = lowTarget.endsWith(".ass") || lowTarget.endsWith(".ssa")
+                        || lowCt.contains("x-ssa") || lowCt.contains("x-ass") || lowCt.contains("application/ass");
+                boolean vtt = lowTarget.endsWith(".vtt") || lowCt.contains("text/vtt");
+                byte[] body;
+                String subOutCt;
+                if (ass) {
+                    // ASS/SSA 规范化为 UTF-8，保留脚本正文（接收端 1.0.7+ 可直接挂载）
+                    String text = decodeSubtitleText(plain);
+                    body = text.getBytes(StandardCharsets.UTF_8);
+                    subOutCt = "text/x-ssa; charset=utf-8";
+                } else if (vtt) {
+                    String text = decodeSubtitleText(plain);
+                    body = text.getBytes(StandardCharsets.UTF_8);
+                    subOutCt = "text/vtt; charset=utf-8";
+                } else {
+                    body = srtToVtt(plain);
+                    subOutCt = "text/vtt; charset=utf-8";
+                }
+                sendFixed(out, 200, "OK", subOutCt, body, headOnly, true, "", "");
                 s.bytesOut.addAndGet(body.length);
                 return;
             }
@@ -1014,13 +1068,98 @@ final class CastMediaProxy {
         String low = target.toLowerCase(Locale.US);
         int q = low.indexOf('?');
         if (q >= 0) low = low.substring(0, q);
+        String lc = ct == null ? "" : ct.toLowerCase(Locale.US);
         return low.endsWith(".vtt") || low.endsWith(".srt")
-                || ct.contains("text/vtt") || ct.contains("subrip") || ct.contains("x-subtitle");
+                || low.endsWith(".ass") || low.endsWith(".ssa")
+                || lc.contains("text/vtt") || lc.contains("subrip") || lc.contains("x-subtitle")
+                || lc.contains("x-ssa") || lc.contains("x-ass");
+    }
+
+    private static String subtitleExtFor(String url, String mime) {
+        String low = url == null ? "" : url.toLowerCase(Locale.US);
+        int q = low.indexOf('?');
+        if (q >= 0) low = low.substring(0, q);
+        if (low.endsWith(".vtt")) return ".vtt";
+        if (low.endsWith(".srt")) return ".srt";
+        if (low.endsWith(".ass")) return ".ass";
+        if (low.endsWith(".ssa")) return ".ssa";
+        String m = mime == null ? "" : mime.toLowerCase(Locale.US);
+        if (m.contains("vtt")) return ".vtt";
+        if (m.contains("ssa") || m.contains("ass")) return ".ass";
+        return ".srt";
+    }
+
+    private static String subtitleMimeForName(String name) {
+        String low = name == null ? "" : name.toLowerCase(Locale.US);
+        int q = low.indexOf('?');
+        if (q >= 0) low = low.substring(0, q);
+        if (low.endsWith(".vtt")) return "text/vtt";
+        if (low.endsWith(".ass") || low.endsWith(".ssa")) return "text/x-ssa";
+        return "application/x-subrip";
+    }
+
+    /**
+     * 外挂字幕字节解码：UTF-8 BOM → 严格 UTF-8 → GB18030/GBK → Big5 容错；
+     * 对 GB18030 与 Big5 做常见汉字打分，避免 Big5 被误按 GBK 解成乱码。
+     */
+    static String decodeSubtitleText(byte[] raw) {
+        if (raw == null || raw.length == 0) return "";
+        int off = 0;
+        int len = raw.length;
+        if (len >= 3 && (raw[0] & 0xFF) == 0xEF && (raw[1] & 0xFF) == 0xBB && (raw[2] & 0xFF) == 0xBF) {
+            off = 3;
+        } else if (len >= 2 && (raw[0] & 0xFF) == 0xFF && (raw[1] & 0xFF) == 0xFE) {
+            return stripBom(new String(raw, 2, len - 2, StandardCharsets.UTF_16LE));
+        } else if (len >= 2 && (raw[0] & 0xFF) == 0xFE && (raw[1] & 0xFF) == 0xFF) {
+            return stripBom(new String(raw, 2, len - 2, StandardCharsets.UTF_16BE));
+        }
+        byte[] data = (off == 0) ? raw : java.util.Arrays.copyOfRange(raw, off, raw.length);
+        String utf8 = strictDecode(data, StandardCharsets.UTF_8);
+        if (utf8 != null) return stripBom(utf8);
+        String gb = strictDecode(data, Charset.forName("GB18030"));
+        String big5 = strictDecode(data, Charset.forName("Big5"));
+        if (gb == null && big5 == null) {
+            return stripBom(new String(data, Charset.forName("GB18030")));
+        }
+        if (gb == null) return stripBom(big5);
+        if (big5 == null) return stripBom(gb);
+        return stripBom(scoreDecodedChinese(big5) > scoreDecodedChinese(gb) + 4 ? big5 : gb);
+    }
+
+    private static String strictDecode(byte[] data, Charset cs) {
+        try {
+            CharsetDecoder dec = cs.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT);
+            CharBuffer cb = dec.decode(ByteBuffer.wrap(data));
+            return cb.toString();
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    private static String stripBom(String s) {
+        if (s == null) return "";
+        return s.startsWith("\uFEFF") ? s.substring(1) : s;
+    }
+
+    private static int scoreDecodedChinese(String s) {
+        if (s == null || s.isEmpty()) return Integer.MIN_VALUE;
+        int score = 0;
+        String common = "的一是不了在人有我他这个们中来上大为和国地到以说时要就出会可也你对生能而子那得于着下自之年过发后作里用道行所然家种事成方多经么去法学如都同现当没动面起看定天分还进好小部其些主样理心她本前开但因只从想实日军者意无力它与长把机十民第公此已工使情明性知全三又关点正业外将两高间由问很最重并物手应战向头文体政美相见被利什二等产或新己制身果加西斯月话合回特代内信表化老给世位次度门任常先海通教儿原东声提立及比员解水名真论处走义各入几口认条平系气题活尔更别打女变四神总何电数安少报才结反受目太量再感建务做接必场件计管期市直德资命山金指克许统区保至队形社便空决治展马科司五基眼书非则听白却界达光放强即像难且权思王象完设式色路记南品住告类求据程北边死张该交规万取拉格望觉术领共确传师观清今切院让识候带导争运笑飞风步改收根干造言联持组每济车亲极林服快办议往元英士证近失转夫令准布始怎呢存未远叫台单影具罗字爱击流备兵连调深商算质团集百需价花党华城石级整府离况亚请技际约示复病息究线似官火断精满支视消越器容照须九增研写称企八功吗包片史委乎查轻易早曾除农找装广显吧阿李标谈吃图念六引历首医局突专费号尽另周较注语仅考落青随选列武红响虽推势参希古众构房半节土投某案黑维革划敌致陈律足态护七兴派孩验责营星够章音跟志底站严巴例防族供效续施留讲型料终答紧黄绝奇察母京段依批群项故按河米围江织害斗双境客纪采举杀攻父苏密低朝友诉止细愿千值仍男钱破网热助倒育属坐帝限船脸职速刻乐否刚威毛状率甚独球般普怕弹校苦创假久错承印晚兰试股拿脑预谁益阳若哪微尼继送急血惊伤素药适波夜省初喜卫源食险待述陆习置居劳财环排福纳欢雷警获模充负云停木游龙树疑层冷洲冲射略范竟句室异激汉村哈策演简卡罪判担州静退既衣您宗积余痛检差富灵协角占配征修皮挥胜降阶审沉坚善妈刘读啊超免压银买皇养伊怀执副乱抗犯追帮宣佛岁航优怪香著田铁控税左右份穿艺背阵草脚概恶块顿敢守酒岛托央户烈洋哥索胡款靠评版宝座释景顾弟登货互付伯慢欧换闻危忙核暗姐介坏讨丽良序升监临亮露永呼味野架域沙掉括舰鱼杂误湾吉减编楚肯测败屋跑梦散温困剑渐封救贵枪缺楼县尚毫移娘朋画班智亦耳恩短掌恐遗固席松秘谢鲁遇康虑幸均销钟诗藏赶剧票损忽巨炮旧端探湖录叶春乡附吸予礼港雨呀板庭妇归睛饭额含顺输摇招婚脱补谓督毒油疗旅泽材灭逐莫笔亡鲜词圣择寻厂睡博勒烟授诺伦岸奥唐卖俄炸载洛健堂旁宫喝借君禁阴园谋避抓荣姑孙逃牙束跳顶玉镇雪午练迫爷篇肉嘴馆遍凡础洞卷坦牛宁纸诸训私庄祖丝翻暴森塔默握戏隐熟骨访弱蒙歌店鬼软典欲萨伙遭盘爸扩盖弄雄稳忘亿刺拥徒姆杨齐赛趣曲刀床迎冰虚玩析窗醒妻透购替塞努休虎扬途侵刑绿兄迅套贸毕唯谷轮库迹尤竞街促延震弃甲伟麻川申缓潜闪售灯针哲络抵朱埃抱鼓植纯夏忍页杰筑折郑贝尊吴秀混臣雅振染盛怒舞圆搞狂措姓残秋培迷诚宽宇猛摆梅毁伸摩盟末乃悲拍丁赵硬麦蒋操耶阻订彩抽赞魔纷沿喊违妹浪汇币丰蓝殊献桌啦瓦莱援译夺汽烧距裁偏符勇触课敬哭懂墙召罚侠厅拜巧侧韩冒债曼融惯享戴童犹乘挂奖绍厚纵障讯涉彻刊丈爆乌役描洗玛患妙镜唱烦签仙彼弗症仿倾牌陷鸟轰咱菜闭奋庆撤泪茶疾缘播朗杜奶季丹狗尾仪偷奔珠虫驻孔宜艾桥淡翼恨繁寒伴叹旦愈潮粮缩罢聚径恰挑袋灰";
+        java.util.Set<Character> commonSet = new java.util.HashSet<>();
+        for (int i = 0; i < common.length(); i++) commonSet.add(common.charAt(i));
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '\uFFFD') score -= 12;
+            else if (c >= 0x4E00 && c <= 0x9FFF) score++;
+            if (commonSet.contains(c)) score += 3;
+        }
+        return score;
     }
 
     private static byte[] srtToVtt(byte[] raw) {
-        String s = new String(raw, StandardCharsets.UTF_8);
-        if (s.startsWith("\uFEFF")) s = s.substring(1);
+        String s = decodeSubtitleText(raw);
         s = s.replace("\r\n", "\n").replace('\r', '\n');
         // SRT 的 HH:MM:SS,mmm --> HH:MM:SS,mmm 转成 WebVTT
         s = s.replaceAll("(?m)^(\\d{1,2}:\\d{2}:\\d{2}),(\\d{3})\\s*-->\\s*(\\d{1,2}:\\d{2}:\\d{2}),(\\d{3})(.*)$",

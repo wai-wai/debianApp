@@ -292,14 +292,31 @@ public class SiteView extends Activity {
                     }
                     try{
                       var tr=v.querySelectorAll?v.querySelectorAll('track'):[];
+                      var best=null, bestScore=-1;
                       for(var i=0;i<tr.length;i++){
                         var ts=tr[i].src||tr[i].getAttribute('src')||'';
-                        if(ts){
-                          try{
-                            var abs=new URL(ts,(d&&d.baseURI)||location.href).href;
-                            if(abs.indexOf('blob:')!==0) out.subtitleUrl=abs;
-                          }catch(e){}
-                        }
+                        if(!ts) continue;
+                        try{
+                          var abs=new URL(ts,(d&&d.baseURI)||location.href).href;
+                          if(abs.indexOf('blob:')===0 || abs.indexOf('data:')===0) continue;
+                          var lab=String(tr[i].label||tr[i].getAttribute('label')||'');
+                          var lang=String(tr[i].srclang||tr[i].getAttribute('srclang')||'');
+                          var low=(lab+' '+lang).toLowerCase();
+                          var sc=1;
+                          if(tr[i].default || tr[i].getAttribute('default')!==null) sc+=8;
+                          if(low.indexOf('zh')>=0 || low.indexOf('chi')>=0 || low.indexOf('中文')>=0 || low.indexOf('简')>=0 || low.indexOf('繁')>=0) sc+=20;
+                          else if(low.indexOf('en')>=0) sc+=3;
+                          if(!out.subtitleUrl) sc+=2;
+                          if(sc>bestScore){ bestScore=sc; best={url:abs,label:lab,lang:lang}; }
+                        }catch(e){}
+                      }
+                      if(best){
+                        out.subtitleUrl=best.url;
+                        var fn=best.url.split('?')[0].split('#')[0]; fn=fn.substring(fn.lastIndexOf('/')+1);
+                        try{ fn=decodeURIComponent(fn); }catch(e){}
+                        out.subtitleName=best.label||fn||'外挂字幕';
+                        out.subtitleLang=best.lang||'zh-CN';
+                        var ex=fn.toLowerCase(); out.subtitleMime=(ex.indexOf('.vtt')>=0?'text/vtt':(ex.indexOf('.ass')>=0||ex.indexOf('.ssa')>=0?'text/x-ssa':'application/x-subrip'));
                       }
                     }catch(e){}
                   }catch(e){}
@@ -1731,6 +1748,10 @@ public class SiteView extends Activity {
         info.durationMs = o.optLong("durationMs", 0);
         info.paused = o.optBoolean("paused", true);
         info.subtitleUrl = o.optString("subtitleUrl", "");
+        info.subtitleName = o.optString("subtitleName", "");
+        info.subtitleMime = o.optString("subtitleMime", "");
+        String subLang = o.optString("subtitleLang", "");
+        if (subLang != null && !subLang.trim().isEmpty()) info.subtitleLang = subLang.trim();
         JSONArray arr = o.optJSONArray("candidates");
         if (arr != null) {
             for (int i = 0; i < arr.length(); i++) {

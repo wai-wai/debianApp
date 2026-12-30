@@ -732,12 +732,28 @@ public class CastService extends Service {
         final CastMediaProxy.SessionInfo ss = sess;
         final String castTitle = title;
         final long castStart = info.currentMs;
+        final DlnaSender.MediaInfo proxyInfo = proxyCastInfo(ss, castTitle);
         try {
-            exec.execute(() -> DlnaSender.cast(d, ss.url, castTitle, ss.mime, castStart,
+            exec.execute(() -> DlnaSender.cast(d, proxyInfo, castStart,
                     out -> main.post(() -> onCastStarted(g, d, out, "代理"))));
         } catch (Throwable e) {
             fail("投递任务启动失败：" + safe(e.getMessage()));
         }
+    }
+
+    /** 3.5.135：代理路径投递时同时携带字幕代理 URL / 名称 / MIME / 语言。 */
+    private static DlnaSender.MediaInfo proxyCastInfo(CastMediaProxy.SessionInfo sess, String title) {
+        DlnaSender.MediaInfo info = new DlnaSender.MediaInfo();
+        info.url = sess.url;
+        info.kind = sess.mime;
+        info.title = title == null ? "" : title;
+        info.subtitleUrl = sess.subtitleUrl == null ? "" : sess.subtitleUrl;
+        info.subtitleName = sess.subtitleName == null ? "" : sess.subtitleName;
+        info.subtitleMime = sess.subtitleMime == null ? "" : sess.subtitleMime;
+        info.subtitleLang = sess.subtitleLang == null || sess.subtitleLang.isEmpty()
+                ? "zh-CN" : sess.subtitleLang;
+        info.subtitleEncoding = "auto";
+        return info;
     }
 
     private void onCastStarted(int g, DlnaSender.Device d, DlnaSender.CastOutcome out, String label) {
@@ -1618,12 +1634,13 @@ public class CastService extends Service {
         Log.i(TAG, "switchDevice gen=" + g + " -> " + newDev.displayName());
         notifyState();
         updateNotification(true);
+        final DlnaSender.MediaInfo proxyInfo = proxyCastInfo(newSess, title);
         try {
             exec.execute(() -> {
                 try { DlnaSender.stop(oldDev); } catch (Throwable ignored) {}
                 main.post(() -> {
                     if (g != gen || !active) return;
-                    DlnaSender.cast(newDev, newSess.url, title, newSess.mime, startPos, out -> main.post(() -> {
+                    DlnaSender.cast(newDev, proxyInfo, startPos, out -> main.post(() -> {
                         if (g != gen || !active) return;
                         if (!out.ok) {
                             fail("接收端投递失败：" + (out.error == null ? "接收端未响应" : out.error));
@@ -1711,12 +1728,13 @@ public class CastService extends Service {
         notifyState();
         updateNotification(true);
         final String castTitle = title;
+        final DlnaSender.MediaInfo proxyInfo = proxyCastInfo(newSess, castTitle);
         try {
             exec.execute(() -> {
                 try { DlnaSender.stop(dev); } catch (Throwable ignored) {}
                 main.post(() -> {
                     if (g != gen || !active) return;
-                    DlnaSender.cast(dev, newSess.url, castTitle, newSess.mime, 0, out -> main.post(() -> {
+                    DlnaSender.cast(dev, proxyInfo, 0, out -> main.post(() -> {
                         if (g != gen || !active) return;
                         if (!out.ok) {
                             fail("接收端投递失败：" + (out.error == null ? "接收端未响应" : out.error));
