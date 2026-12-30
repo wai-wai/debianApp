@@ -120,6 +120,12 @@ public final class LanCastBridge {
         public String udn = "";
         public long startMs;
         public boolean imageHint;
+        /** 3.5.142：起始进度被忽略/修正标记与中文提示。 */
+        public boolean startMsIgnored;
+        public String startMsNote = "";
+        /** 3.5.142：起始进度是否已在接收端落地 / 续播起始进度。 */
+        public boolean startMsApplied;
+        public long resumedFromMs;
         /** 3.5.120：当前投屏项路径与播放列表下标（-1 表示未知）。 */
         public String path = "";
         public int playlistIndex = -1;
@@ -594,10 +600,14 @@ public final class LanCastBridge {
         r.filename = file == null ? "" : file.getName();
         r.mime = mime == null ? "" : mime;
         r.kind = kind == null ? "" : kind;
-        r.startMs = Math.max(0, startMs);
         r.imageHint = "image".equals(r.kind);
         r.path = rel == null ? "" : rel;
         r.playlistIndex = playlistIndex < 0 ? -1 : playlistIndex;
+        // 3.5.142：校验/夹取起始进度（负数忽略、超上限夹取、图片强制 0），非法值不抛错、给中文提示。
+        CastResumePolicy.StartSpec spec = CastResumePolicy.normalizeStartMs(startMs, r.kind);
+        r.startMs = spec.startMs;
+        r.startMsIgnored = spec.ignored;
+        r.startMsNote = spec.note;
         final String histId = CastHistoryStore.newId("lp");
         final long histStartAt = System.currentTimeMillis();
         if (ctx == null || file == null || !file.isFile() || mime == null || mime.isEmpty()
@@ -791,6 +801,15 @@ public final class LanCastBridge {
         r.subtitleSupported = true;
         r.deviceName = CastManualStore.viewName(ctx, dev);
         r.deviceIp = dev.ip == null ? "" : dev.ip;
+        // 3.5.142：回填续播起始进度与落地状态（落地状态随后由状态轮询刷新）。
+        CastService.Snapshot csSnap = CastService.currentSnapshot();
+        if (csSnap != null) {
+            r.resumedFromMs = csSnap.resumedFromMs > 0 ? csSnap.resumedFromMs : r.startMs;
+            r.startMsApplied = csSnap.startMsApplied;
+        } else {
+            r.resumedFromMs = r.startMs;
+            r.startMsApplied = false;
+        }
         try {
             CastManualStore.markUsed(ctx, dev);
         } catch (Throwable ignored) {
@@ -1646,6 +1665,11 @@ public final class LanCastBridge {
         // 3.5.141：下一集线索 / 后台续投状态回显。
         sb.append(",\"nextPageUrl\":\"").append(js(s == null ? "" : s.nextPageUrl)).append("\"");
         sb.append(",\"backgroundNext\":").append(s != null && s.backgroundNext);
+        // 3.5.142：断点续播起始进度 / 落地状态 / 修正提示。
+        sb.append(",\"resumedFromMs\":").append(s == null ? 0 : Math.max(0, s.resumedFromMs));
+        sb.append(",\"startMsApplied\":").append(s != null && s.startMsApplied);
+        sb.append(",\"startMsIgnored\":").append(s != null && s.startMsIgnored);
+        sb.append(",\"startMsNote\":\"").append(js(s == null ? "" : s.startMsNote)).append("\"");
         sb.append(",\"tokenValid\":").append(a != null);
         // 3.5.119：完整控制面板所需状态
         String mime = s == null ? "" : (s.mime == null ? "" : s.mime);

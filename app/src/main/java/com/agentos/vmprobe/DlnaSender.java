@@ -913,19 +913,10 @@ final class DlnaSender {
                 }
                 out.ok = true;
                 if (startMs > 1500) {
-                    try {
-                        Thread.sleep(300);
-                    } catch (InterruptedException ignored) {
-                    }
-                    Result sk = seek(d, startMs);
-                    if (!sk.ok) {
-                        try {
-                            Thread.sleep(700);
-                        } catch (InterruptedException ignored) {
-                        }
-                        sk = seek(d, startMs);
-                    }
-                    out.seekOk = sk.ok;
+                    // 3.5.142：等待接收端进入 PLAYING/已暂停（媒体就绪）再 Seek；失败按短退避有限重试，
+                    // 仍失败不阻断投屏，降级从头播放。
+                    waitTransportReady(d);
+                    out.seekOk = seekWithRetry(d, startMs);
                 } else {
                     out.seekOk = true;
                 }
@@ -942,6 +933,43 @@ final class DlnaSender {
         }, "dlna-cast");
         t.setDaemon(true);
         t.start();
+    }
+
+    /** 3.5.142：等待接收端进入 PLAYING/已暂停（媒体就绪），超时即放行（不再阻塞起播）。 */
+    private static void waitTransportReady(Device d) {
+        long deadline = System.currentTimeMillis() + CastResumePolicy.SEEK_READY_TIMEOUT_MS;
+        while (System.currentTimeMillis() < deadline) {
+            try {
+                TransportStatus st = status(d);
+                String u = st.state == null ? "" : st.state.toUpperCase(Locale.US);
+                if ("PLAYING".equals(u) || "PAUSED_PLAYBACK".equals(u)) return;
+            } catch (Throwable ignored) {
+            }
+            try {
+                Thread.sleep(250);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
+    /** 3.5.142：起始进度 Seek 短退避有限重试；全部失败返回 false（降级从头，不阻断投屏）。 */
+    private static boolean seekWithRetry(Device d, long ms) {
+        long[] backoff = {300, 700, 1200};
+        for (int i = 0; i < CastResumePolicy.SEEK_MAX_RETRIES; i++) {
+            Result sk = seek(d, ms);
+            if (sk.ok) return true;
+            if (i < backoff.length) {
+                try {
+                    Thread.sleep(backoff[i]);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    return false;
+                }
+            }
+        }
+        return false;
     }
 
     /**

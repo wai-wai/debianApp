@@ -185,6 +185,14 @@ public class CastService extends Service {
         public String nextPageUrl = "";
         /** 3.5.141：后台正在抓取/续投下一集。 */
         public boolean backgroundNext;
+        /** 3.5.142：断点续播起始进度（已落地时）；0 表示从头播放。 */
+        public long resumedFromMs;
+        /** 3.5.142：起始进度是否已成功 Seek 到接收端。 */
+        public boolean startMsApplied;
+        /** 3.5.142：传入起始进度被忽略/修正。 */
+        public boolean startMsIgnored;
+        /** 3.5.142：起始进度修正/忽略的中文提示。 */
+        public String startMsNote = "";
     }
 
     /** 3.5.119：LanPortal 同步控制结果。 */
@@ -285,6 +293,13 @@ public class CastService extends Service {
     private String histUdn = "";
     private long histStartAt;
     private boolean historyRecorded;
+
+    // 3.5.142：断点续播起始进度（快照/面板回显用；失败降级从头，不阻断投屏）。
+    private long startPosMs;
+    private long resumedFromMs;
+    private boolean startMsApplied;
+    private boolean startMsIgnored;
+    private String startMsNote = "";
 
     // 3.5.140：断线自动恢复状态机（main 线程口径）。
     private volatile boolean reconnecting;
@@ -674,6 +689,11 @@ public class CastService extends Service {
         currentInfo.subtitleEncoding = "auto";
         currentInfo.currentMs = startPos;
         currentInfo.durationMs = startDur;
+        startPosMs = startPos;
+        resumedFromMs = 0;
+        startMsApplied = false;
+        startMsIgnored = false;
+        startMsNote = "";
         sourceUrl = url;
         pageUrl = pg;
         title = t;
@@ -822,11 +842,14 @@ public class CastService extends Service {
         startWall = System.currentTimeMillis();
         seenActive = true;
         lastError = "";
+        // 3.5.142：记录起始进度 Seek 是否落地（≤1.5s 视为无需 Seek，记为已应用）。
+        startMsApplied = out.seekOk || startPosMs <= 1_500L;
+        resumedFromMs = startMsApplied ? startPosMs : 0;
         saveLastDevice(d);
         updateNotification(true);
         notifyState();
         if (!out.seekOk) {
-            notifyNotice(directMode ? "已投屏，但起始进度未能同步" : "已投屏，但起始进度未能同步");
+            notifyNotice(directMode ? "已投屏，但起始进度未能同步，已从头播放" : "已投屏，但起始进度未能同步，已从头播放");
         }
         attachEvents(g);
         startPolling(g);
@@ -2449,6 +2472,10 @@ public class CastService extends Service {
         }
         s.nextPageUrl = nextClueUrl == null ? "" : nextClueUrl;
         s.backgroundNext = backgroundNextActive;
+        s.resumedFromMs = Math.max(0, resumedFromMs);
+        s.startMsApplied = startMsApplied;
+        s.startMsIgnored = startMsIgnored;
+        s.startMsNote = startMsNote == null ? "" : startMsNote;
         if (s.active) {
             lastDeviceName = s.deviceName;
             lastDeviceIp = s.deviceIp;

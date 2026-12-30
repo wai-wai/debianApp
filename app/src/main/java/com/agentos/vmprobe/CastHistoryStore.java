@@ -497,6 +497,10 @@ public final class CastHistoryStore {
                 o.put("resultLabel", resultLabel(e.result));
                 o.put("exists", exists);
                 o.put("replayable", replayable);
+                // 3.5.142：有效断点续播进度（≥5s、时长>60s、未到 90% 末尾），供再投卡片「接着看 / 从头播放」。
+                boolean resumeable = CastResumePolicy.isResumeable("", e.positionMs, e.mediaDurationMs);
+                o.put("resumeable", resumeable);
+                o.put("resumeMs", resumeable ? Math.max(0, e.positionMs) : 0);
                 arr.put(o);
                 n++;
             }
