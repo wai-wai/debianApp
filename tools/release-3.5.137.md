@@ -37,7 +37,7 @@
 
 ## 发版（待主控执行）
 - 本任务**未执行** Gitee Release 创建/网页上传/附件操作，未删除旧附件；`dist/app-update.json` 的 `apkUrl` 指向待发布 tag `v3.5.137`。
-- Git：代码 commit `712eeb8a6d078b84ebb8be1b88bd9b87dbe9b688`，annotated tag `v3.5.137`（master 与 tag 推送到 origin）。
+- Git：代码 commit `ceb020287201a559013db162e56a15c4f3443b0d`，annotated tag `v3.5.137`（master 与 tag 推送到 origin）。
 - 主控发布时需上传 `apk-manifest.json` + `apk.part0`~`apk.part11` 并匿名逐卷/整包重组校验，复核 SHA-256 `138250fb…c9d3ff0`。
 
 ## 待办（夜间统一清单）
