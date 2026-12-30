@@ -1,6 +1,6 @@
 # Release 说明 — 主 App 3.5.141（versionCode 432）
 
-> 本轮按用户指示：只做软件/构建/主机侧验证，**未操作任何真机/adb/模拟器**；Gitee Release/网页附件由主控发布，本轮未操作网页、未清理附件、未碰 9333/_edge-gitee、未改 cast-receiver 仓库。真机项见 `tools/night-regression-3.5.141.md`。
+> 本轮按用户指示：只做软件/构建/主机侧验证，**未操作任何真机/adb/模拟器**；软件与主机验证完成后由主控发布 Gitee Release（13 附件匿名逐卷校验、清理旧版附件），真机项见 `tools/night-regression-3.5.141.md` 与 `artifacts/3.5.141-receiver-night-items.md`。
 
 ## 1. 本版目标
 
@@ -23,6 +23,11 @@ maccms 播放页把下一集线索随投屏会话交给 CastService 持久保存
   - Snapshot 新增 `nextPageUrl`、`backgroundNext`。
 - `LanCastBridge.java`：状态 JSON 新增 `nextPageUrl`、`backgroundNext`（紧跟 `reconnectRemainMs` 之后）。
 - 未改动：3.5.140 断线重连/迷你条、3.5.139 导航保活/page_gone、3.5.138 预载队列与自动推进同步、字幕链路、图片轮播、接收端仓库。
+
+### 接收端 1.0.13（versionCode 14，独立仓库 `cast-receiver`）
+- 播放加载网络抖动自动重试：`PlaybackRetryPolicy`（domain 纯 Kotlin）对瞬态网络错误（HTTP 5xx、连接重置/拒绝/不可达、超时、通用 IO/网络）最多重试 3 次、指数退避 800/1600/3200ms（封顶 4s）；404/403/4xx、格式/编码、TLS、DNS 快速失败。
+- `RetryLoadErrorPolicy` 实现 Media3 `LoadErrorHandlingPolicy`，挂 Progressive/HLS/DASH 与默认 `DefaultMediaSourceFactory`；重试中 OSD「网络波动，正在重试 n/3」，保留位置/队列/字幕/轨道偏好；耗尽沿用失败 OSD 并停止；DLNA 控制响应不变。
+- `:domain:test` **73 tests / 0 failures / 0 errors**（新增 `PlaybackRetryPolicyTest` 6）；clean release APK **5,609,072 B**，SHA-256 `da254f33…fefe5b`，vc14/1.0.13；commit `92d0e35`，tag `castreceiver-v1.0.13`。
 
 ## 3. 主机侧验证（JVM harness，无真机）
 
@@ -51,6 +56,7 @@ maccms 播放页把下一集线索随投屏会话交给 CastService 持久保存
 
 ## 6. 发版
 
-- Gitee Release `v3.5.141` 待主控发布：https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.141 ；本轮未上传附件、未做旧版本附件清理。
+- Gitee Release `v3.5.141`（id `1544055`）：https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.141 ；13 附件（manifest `4451178` + parts `4451226/4451229/4451233/4451237/4451240/4451243/4451250/4451252/4451256/4451257/4451259/4451260`）匿名逐卷/整包重组校验 `total 192161080 full_sha_ok True all_ok True`（`artifacts/3.5.141-real/release-verify.log`）；旧 `v3.5.140` 的 13 个附件已清理（`artifacts/3.5.141-real/cleanup-35140.log`，left 0）。
+- 接收端 Gitee Release `castreceiver-v1.0.13`（id `1544019`，commit `92d0e35`，tag `castreceiver-v1.0.13`，attach `4451063` / `4451067`）：https://gitee.com/smalleryuan/debian-app-cast-receiver/releases/tag/castreceiver-v1.0.13 ；匿名无 cookie 下载 5,609,072 B / SHA-256 `da254f33…fefe5b` 逐字节一致。
 - 已回填 `dist/app-update.json`（3.5.141/432/apkUrl/notes）、README P257、roadmap 113、本 release 文档与 `tools/night-regression-3.5.141.md`。
 - commit + annotated tag `v3.5.141` + push master 与 tag；harness/integration/build 产物 gitignored 不入库。
