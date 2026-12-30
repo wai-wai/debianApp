@@ -39,8 +39,9 @@
 - 覆盖：LanPortal 视频/音频队列投屏、自动推进同步、快速推进不漏检、末集清空、停止/切设备清空重载、旧端降级、错误/超时隔离、策略预测、状态 API/页面文案、3.5.137 回归。
 - 未覆盖（如实标注）：真机/AVD 安装运行；真实接收端自动推进闭环与音频队列连播；接收端 1.0.11 可选自定义状态动作闭环；上述列入夜间清单。
 
-## 6. 发版待办（主控执行）
+## 6. 发版
 
-- [ ] Gitee Release `v3.5.138`：上传 `apk-manifest.json` + 12 卷分卷，匿名逐卷/整包重组校验；按配额清理上一版旧 APK 分卷附件（标题/说明/tag 与本地备份保留）。
+- Gitee Release `v3.5.138`（id `1543323`）：https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.138 ；13 附件（manifest `4448645` + parts `4448648/4448651/4448653/4448664/4448666/4448667/4448669/4448672/4448673/4448674/4448675/4448677`）；匿名逐卷/整包重组校验 `total 192144700 full_sha_ok True all_ok True`（`artifacts/3.5.138-real/release-verify.log`）；旧 `v3.5.137` 13 附件已清理 left 0（`artifacts/3.5.138-real/cleanup-35137.log`）。
+- 接收端 1.0.11 Gitee Release `castreceiver-v1.0.11`（id `1543305`，commit `27bba1a`，attach id `4448579`）：https://gitee.com/smalleryuan/debian-app-cast-receiver/releases/tag/castreceiver-v1.0.11 ；匿名额下载 5,603,075 B / SHA-256 `06942fff…ccc4df` 逐字节一致。
 - [ ] 回填 `dist/app-update.json`（本版已预填 3.5.138/429/apkUrl/notes）、README/roadmap 本版行。
 - [ ] commit + annotated tag `v3.5.138` + push master 与 tag（本轮已由主仓流程完成本地提交与推送）。
