@@ -1,5 +1,5 @@
 <?php
-/* AGENTOS-VOD-SEARCH-INDEX v1 — 影视站站内搜索倒排索引构建器
+/* AGENTOS-VOD-SEARCH-INDEX v2 (InnoDB 防 MyISAM 崩溃) — 影视站站内搜索倒排索引构建器
    动作: action=init 建表/建触发器/排队全量; action=step 处理一小批队列; action=status 查看进度
    表: mac_agentos_search_postings(gram_hash,vod_id,vod_time,vod_status) / mac_agentos_search_queue / mac_agentos_search_meta
    用法: 后台线程反复请求 /vod-search-index.php?action=step&limit=400，直到 done=true；之后新片由 mac_vod 触发器自动入队。 */
@@ -67,17 +67,17 @@ try {
             PRIMARY KEY (gram_hash, vod_id),
             KEY idx_gst (gram_hash, vod_status, vod_time),
             KEY idx_vod (vod_id)
-        ) ENGINE=MyISAM DEFAULT CHARSET=utf8mb4");
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         $pdo->exec("CREATE TABLE IF NOT EXISTS `$queue` (
             vod_id INT NOT NULL,
             queued_at INT NOT NULL DEFAULT 0,
             PRIMARY KEY (vod_id)
-        ) ENGINE=MyISAM DEFAULT CHARSET=utf8mb4");
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         $pdo->exec("CREATE TABLE IF NOT EXISTS `$meta` (
             k VARCHAR(32) NOT NULL,
             v VARCHAR(255) NOT NULL DEFAULT '',
             PRIMARY KEY (k)
-        ) ENGINE=MyISAM DEFAULT CHARSET=utf8mb4");
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
     };
     $metaGet = function ($k) use ($pdo, $meta) {
         $st = $pdo->prepare("SELECT v FROM `$meta` WHERE k = ? LIMIT 1");

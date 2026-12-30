@@ -3,13 +3,17 @@ package com.agentos.vmprobe;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.RandomAccessFile;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -39,7 +43,7 @@ import org.json.JSONArray;
  *   - 前端守卫脚本 + CSS 作为最后一道保险，WebView 每次打开影视站清缓存并重新注入。
  */
 final class MaccmsSiteGuard {
-    static final String VERSION = "2026122902";
+    static final String VERSION = "2026123001";
     private static final String PREFS = "maccms_site_guard";
     private static final int MAX_LOG_LINES = 60;
     private static final String LOG_REL = "rootfs/var/log/agentos-site-guard.log";
@@ -941,6 +945,9 @@ final class MaccmsSiteGuard {
         boolean dbQuery = false;
         int dbG1 = -1, dbG = 0, dbT = 0, dbLenT = 0, dbLenP = 0;
         String routeCode = "";
+        boolean tblParsed = false;
+        int tblGood = 0, tblBad = 0, tblMissing = 0;
+        String tblBadNames = "none", tblEngines = "unknown";
         if (rt != null && !rt.isEmpty()) {
             for (String raw : rt.replace("\r", "").split("\n")) {
                 String line = raw.trim();
@@ -959,6 +966,21 @@ final class MaccmsSiteGuard {
                     }
                 } else if (line.startsWith("SITE-GUARD-CHECK-ROUTE ")) {
                     routeCode = line.substring("SITE-GUARD-CHECK-ROUTE ".length()).trim();
+                } else if (line.startsWith("SITE-GUARD-CHECK-TABLES ")) {
+                    try {
+                        for (String kv : line.substring("SITE-GUARD-CHECK-TABLES ".length()).trim().split("\\s+")) {
+                            int eq = kv.indexOf('=');
+                            if (eq <= 0) continue;
+                            String k = kv.substring(0, eq), v = kv.substring(eq + 1);
+                            if ("good".equals(k)) tblGood = Integer.parseInt(v);
+                            else if ("bad".equals(k)) tblBad = Integer.parseInt(v);
+                            else if ("missing".equals(k)) tblMissing = Integer.parseInt(v);
+                            else if ("badnames".equals(k)) tblBadNames = v;
+                            else if ("engines".equals(k)) tblEngines = v;
+                        }
+                        tblParsed = true;
+                    } catch (Throwable ignored) {
+                    }
                 }
             }
         }
@@ -1007,6 +1029,20 @@ final class MaccmsSiteGuard {
             addCheck(st, nginxUp, !nginxUp, "nginx 状态", nginxUp
                     ? "运行中（8091 端口可连接）"
                     : "未运行（8091 端口未监听，启动影视站后重新体检）");
+            /* 3.5.145：搜索索引表健康（CHECK TABLE） */
+            if (!dbUp) {
+                addCheck(st, false, true, "索引表健康", "数据库未运行（3306 未监听），启动影视站后重新体检");
+            } else if (!tblParsed) {
+                addCheck(st, false, false, "索引表健康", "未取得 CHECK TABLE 结果" + (rt == null || rt.trim().isEmpty() ? "（体检脚本无输出）" : "：" + tail(rt, 1)));
+            } else if (tblBad > 0) {
+                addCheck(st, false, false, "索引表健康", "检测到 " + tblBad + " 张搜索索引表异常：" + tblBadNames + "（引擎 " + tblEngines + "）；一键修复会先 REPAIR TABLE，仍失败则安全重建搜索索引并后台重新构建（保留片库/配置）");
+            } else if (tblGood == 0 && tblMissing >= 3) {
+                addCheck(st, true, false, "索引表健康", "搜索索引表尚未建立（首次打开站内搜索时自动创建，重建表引擎为 InnoDB）");
+            } else if (tblMissing > 0) {
+                addCheck(st, true, false, "索引表健康", "CHECK TABLE：" + tblGood + " 张正常，" + tblMissing + " 张尚未建立（首次构建自动创建）· 引擎 " + tblEngines);
+            } else {
+                addCheck(st, true, false, "索引表健康", "3 张搜索索引表 CHECK TABLE 均正常（引擎 " + tblEngines + "）");
+            }
         }
 
         if (deep) {
@@ -1055,8 +1091,10 @@ final class MaccmsSiteGuard {
             /* 0) 把 SQL/脚本写入站点目录（供 guest 执行） */
             File sqlF = new File(dir, "agentos-site-guard.sql");
             File shF = new File(dir, "agentos-site-guard.sh");
+            File ajaxFixF = new File(dir, "agentos-fix-ajax-date.php");
             if (writeAssetIfChanged(c, "tpl/maccms-site-guard.sql", sqlF, false)) changes++;
             if (writeAssetIfChanged(c, "tpl/maccms-site-guard.sh", shF, false)) changes++;
+            if (writeAssetIfChanged(c, "tpl/maccms-fix-ajax-date.php", ajaxFixF, false)) changes++;
             //noinspection ResultOfMethodCallIgnored
             shF.setExecutable(true, false);
             /* 1) 所有皮肤目录 */
@@ -1088,10 +1126,24 @@ final class MaccmsSiteGuard {
             }
         }
         boolean dbFail = shellOut.contains("SITE-GUARD-DB-FAIL") || shellOut.contains("SITE-GUARD-NGINX-TEST-FAIL");
+        boolean tblRepaired = shellOut.contains("SITE-GUARD-TABLE-REPAIR ");
+        boolean tblRebuilt = shellOut.contains("SITE-GUARD-TABLE-REBUILD ");
+        boolean ajaxDateFixed = shellOut.contains("SITE-GUARD-AJAX-DATE-FIXED");
+        if (tblRebuilt) {
+            /* 3.5.145：索引表被安全删除重建后，后台重新构建倒排索引（init + step，仅动搜索索引，不动片库/配置） */
+            scheduleSearchReindex(c);
+        }
         r.pendingDb = runShell && !dbFail
                 && (shellOut.contains("SITE-GUARD-DB-SKIP-NOT-RUNNING") || shellOut.contains("SITE-GUARD-NGINX-SKIP-NOT-RUNNING"));
         if (runShell) r.ok = r.ok && !dbFail;
-        r.changed = changes > 0;
+        r.changed = changes > 0 || tblRepaired || tblRebuilt || ajaxDateFixed;
+        String tableNote = "";
+        if (ajaxDateFixed) tableNote += "；已修复 ajax/data 时间格式化（PHP 8 兼容）";
+        if (tblRebuilt) {
+            tableNote = "；搜索索引表 CHECK 异常且 REPAIR 后仍失败，已安全删除并重建（原始片库/配置未动），搜索索引正在后台重新构建（新表 InnoDB）";
+        } else if (tblRepaired) {
+            tableNote = "；搜索索引表 CHECK 异常已 REPAIR 修复恢复正常";
+        }
         if (r.message == null || r.message.isEmpty()) {
             if (!runShell) {
                 r.message = changes > 0 ? "网站会员入口已修复（" + changes + " 项文件/缓存）" : "网站会员入口已是最新";
@@ -1100,10 +1152,15 @@ final class MaccmsSiteGuard {
                         + "；影视站服务尚未启动，数据库用户组/路由待服务就绪后自动补齐";
             } else if (r.ok) {
                 r.message = (changes > 0 ? "网站会员入口已修复（" + changes + " 项文件/缓存）" : "网站会员入口已是最新")
-                        + "；用户组/分类授权已恢复，路由已重载，缓存已清";
+                        + "；用户组/分类授权已恢复，路由已重载，缓存已清" + tableNote;
             } else {
                 r.message = "网站会员入口文件已处理，但数据库/路由自愈未完成：" + tail(shellOut, 4);
             }
+        }
+        if (tblRepaired || tblRebuilt) {
+            String ts = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date());
+            appendLog(c, ts + " [table-health] " + (tblRebuilt ? "搜索索引表损坏：已安全 DROP 并重建（片库/配置保留），后台重新构建倒排索引" : "搜索索引表损坏：REPAIR TABLE 修复成功"));
+            LogUtil.log("maccmsTableHealth " + (tblRebuilt ? "rebuild" : "repair"));
         }
         r.status = inspect(c);
         try {
@@ -1127,5 +1184,70 @@ final class MaccmsSiteGuard {
         } catch (Throwable ignored) {
         }
         return r;
+    }
+
+    /* 3.5.145：搜索索引表损坏重建后，后台用站内搜索索引接口重新 init + step 构建倒排索引。 */
+    private static final java.util.concurrent.atomic.AtomicBoolean SEARCH_REINDEX_RUNNING =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    private static void scheduleSearchReindex(final Context c) {
+        if (!SEARCH_REINDEX_RUNNING.compareAndSet(false, true)) return;
+        new Thread(() -> {
+            try {
+                boolean inited = false;
+                for (int attempt = 0; attempt < 25 && !inited; attempt++) {
+                    if (attempt > 0) Thread.sleep(3000);
+                    String r = httpGetLocal("http://127.0.0.1:8091/vod-search-index.php?action=init", 8000);
+                    if (r != null && r.contains("\"code\":1")) inited = true;
+                }
+                if (!inited) {
+                    appendLog(c, "搜索索引重建：初始化未完成（影视站服务未就绪），下次打开继续");
+                    return;
+                }
+                int steps = 0;
+                boolean done = false;
+                for (int i = 0; i < 900; i++) {
+                    String r = httpGetLocal("http://127.0.0.1:8091/vod-search-index.php?action=step&limit=800", 25000);
+                    if (r == null) { Thread.sleep(1200); continue; }
+                    if (r.contains("\"busy\":true")) { Thread.sleep(800); continue; }
+                    if (r.contains("\"done\":true")) { done = true; break; }
+                    steps++;
+                    Thread.sleep(60);
+                }
+                if (done) {
+                    appendLog(c, "搜索索引重建完成（处理 " + steps + " 批，索引表 InnoDB，片库/配置保留）");
+                } else {
+                    appendLog(c, "搜索索引重建仍在后台构建，下次打开继续");
+                }
+            } catch (Throwable e) {
+                appendLog(c, "搜索索引重建异常：" + e);
+            } finally {
+                SEARCH_REINDEX_RUNNING.set(false);
+            }
+        }, "maccms-search-reindex").start();
+    }
+
+    private static String httpGetLocal(String urlStr, int timeoutMs) {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setConnectTimeout(Math.min(timeoutMs, 6000));
+            conn.setReadTimeout(timeoutMs);
+            conn.setRequestMethod("GET");
+            int code = conn.getResponseCode();
+            InputStream in = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+            if (in == null) return null;
+            StringBuilder sb = new StringBuilder();
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(in, "UTF-8"))) {
+                char[] buf = new char[2048];
+                int n;
+                while ((n = br.read(buf)) > 0) sb.append(buf, 0, n);
+            }
+            return sb.toString();
+        } catch (Throwable e) {
+            return null;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
     }
 }
