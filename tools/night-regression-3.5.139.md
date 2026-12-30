@@ -50,3 +50,11 @@
 - [ ] 86 项协议回归 + 字幕专项 16/16 + Big5 清晰帧 + 1.0.9 面板真实按键/跨源偏好闭环（最终包）。
 - [ ] 1.0.10 队列连播：SetNext 200、GetMediaInfo 回显 NextURI/NextURIMetaData、自然播完自动推进继续 PLAYING 不落 STOPPED、下一集字幕/音轨偏好恢复、Next 切换、Stop/新 SetAVTransportURI 清空、非法 URI 402、待播失败不死循环、旧发送端零回归。
 - [ ] 1.0.11（若在位）：预载 OSD、可选自定义状态动作；与主 App 3.5.139 联合验证导航离开期间接收端侧播放不被发送端中断；主 App 对缺失动作静默降级。
+
+## 接收端 1.0.11（CastReceiver，vc12）夜间真机项（累积）
+- 详细清单：`artifacts/3.5.138-receiver-night-items.md`（A 1.0.11 队列体验 10 项 / B 最终 release 包全量回归 / C 1.0.10+1.0.9 carry-over / D 基线纪律）。
+- [ ] X500（`ZSSWOR59U8TCSKNF`，只碰 `com.agentos.castreceiver`，严禁触碰 `com.agentos.vmprobe`）与 d803a8e7 覆盖安装最终 release 1.0.11 APK（vc12，SHA-256 `06942fff…ccc4df`）。
+- [ ] 预载 OSD 像素帧：「下一项已就绪 · <标题>」短暂显示约 2.5s 自动消失，不打断播放/不遮挡轨道面板；重复覆盖刷新；非法 URI/失败不显示成功提示。
+- [ ] `GetAgentOSNextStatus` 真机回读 NextReady/NextTitle/NextUri/NextURIMetaData；标准 `GetMediaInfo` 继续回显 Next*。
+- [ ] 自然播完/`Next` 跳过后 GENA LastChange、GetMediaInfo、GetPositionInfo、当前标题/状态指向新项；连续覆盖、非法 URI 402 不动现有、空队列 Next 701、待播加载失败停止不死循环不误弹 OSD。
+- [ ] 86 项协议回归 + 字幕专项 16/16 + 轨道面板/跨源偏好、1.0.9/1.0.10 遗留全部补测；与主 App 3.5.138/3.5.139 联合验证自动推进同步与离开页面保活。
