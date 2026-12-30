@@ -33,8 +33,9 @@
 
 ## 发布
 
-- Commit/Tag：`3.5.143: fix LanPortal replay toast condition for resume (startMsApplied async) + real-device regression results`；tag `v3.5.143`（已 push；Gitee Release 状态见提交后回填）。
+- Commit/Tag：`3.5.143: fix LanPortal replay toast condition for resume (startMsApplied async) + real-device regression results`（commit `0b7a062`）；annotated tag `v3.5.143` 已推送。
 - `dist/app-update.json`：434 / 3.5.143，apkUrl `https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.143`。
+- Gitee Release `v3.5.143` 已发布（2026-12-30 20:55）：13 个附件已校验（`apk-manifest.json` + `apk.part0`~`apk.part11`，下载链接 13 个），目标 commit `0b7a062`；为释放 1GB 配额已清理旧 `v3.5.142` 附件（13→0，仅保留 3.5.143 与 3.5.141 两版附件）；日志 `artifacts/3.5.143-real/gitee-submit.log`、`gitee-upload*.log`、`gitee-bind.log`、`gitee-cleanup-35142.log`、`gitee-update-ref.log`。
 
 ## 已知局限
 
