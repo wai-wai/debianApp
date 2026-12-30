@@ -46,3 +46,6 @@
 - Gitee Release `v3.5.140` 待主控发布：https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.140 ；本轮未上传附件、未做旧版本附件清理。
 - [ ] 回填 `dist/app-update.json`（本版已预填 3.5.140/431/apkUrl/notes）、README/roadmap 本版行。
 - [ ] commit + annotated tag `v3.5.140` + push master 与 tag。
+
+- Gitee Release `v3.5.140`（id `1543769`）：https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.140 ；13 附件（manifest `4450175` + parts `4450187/4450190/4450201/4450203/4450207/4450209/4450212/4450215/4450221/4450222/4450232/4450238`）；匿名逐卷/整包重组校验 `total 192161084 full_sha_ok True all_ok True`（`artifacts/3.5.140-real/release-verify.log`）；旧 `v3.5.139` 13 附件已清理 left 0（`artifacts/3.5.140-real/cleanup-35139.log`）。
+- 接收端 1.0.12 Gitee Release `castreceiver-v1.0.12`（id `1543709`，commit `95868cf`，attach id `4449959`）：https://gitee.com/smalleryuan/debian-app-cast-receiver/releases/tag/castreceiver-v1.0.12 ；匿名无 cookie 下载 5,605,345 B / SHA-256 `e6ae4ae5…df70f9` 逐字节一致。

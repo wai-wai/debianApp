@@ -48,3 +48,8 @@
 - [ ] 1.0.10 队列连播：SetNext 200、GetMediaInfo 回显 NextURI/NextURIMetaData、自然播完自动推进继续 PLAYING、下一集字幕/音轨偏好恢复、Next 切换、Stop/新 SetAVTransportURI 清空、非法 URI 402、待播失败不死循环、旧发送端零回归。
 - [ ] 1.0.11（在位）：预载 OSD、可选自定义状态动作；与主 App 3.5.140 联合验证离开页面期间接收端侧播放不被中断。
 - [ ] 1.0.12（若发布）：新增动作/状态上报；与主 App 断线自动恢复联合验证——接收端被杀/重启/离线后重连，媒体恢复到断点；主 App 对缺失动作静默降级。
+
+## 接收端 1.0.12（CastReceiver，vc13）夜间真机项（累积）
+- 详细清单：`artifacts/3.5.140-receiver-night-items.md`（A 网络恢复 8 项 / B 最终 release 包全量回归 / C 1.0.9~1.0.11 carry-over / D 基线纪律）。
+- [ ] X500（只碰 `com.agentos.castreceiver`，严禁触碰 `com.agentos.vmprobe`）与 d803 覆盖安装最终 release 1.0.12 APK（vc13，SHA-256 `e6ae4ae5…df70f9`）。
+- [ ] WiFi 开关/AP 切换/断网恢复：当前播放不中断、SSDP 可重新发现、控制接口正常、GENA 订阅继续收事件；中文诊断日志；86 项+字幕 16 项+面板/偏好/队列回归。
