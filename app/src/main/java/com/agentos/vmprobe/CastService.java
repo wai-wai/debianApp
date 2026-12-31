@@ -150,6 +150,13 @@ public class CastService extends Service {
         void onNextRequested();
         /** 3.5.140：断线重连成功后回调（用于 LanCastBridge 重新下发预载等）。 */
         default void onCastReconnected() {}
+        /**
+         * 3.5.151：接收端会话丢失重下时，在 SetAVTransportURI 之后同步重新下发 SetNextAVTransportURI 预载。
+         * 返回 true 表示已下发（成功或已优雅降级）；无预载/不支持返回 false。默认无附着方返回 false。
+         */
+        default boolean onCastSessionReloaded(DlnaSender.Device device) {
+            return false;
+        }
     }
 
     public static final class Snapshot {
@@ -338,6 +345,9 @@ public class CastService extends Service {
     private Runnable reconnectRunnable;
     /** 断线前的播放状态，恢复后据此回到 PLAYING/PAUSED_PLAYBACK。 */
     private String rememberedState = "PLAYING";
+    /** 3.5.151：最近一次会话恢复诊断信息（重下/仅同步）与重下失败标记。 */
+    private String lastRecoveryInfo = "";
+    private boolean sessionReloadFailed;
 
     // 3.5.141：后台自动续投下一集（页面已销毁、无法调用页面 JS 时由 CastService 纯 HTTP 抓取解析）。
     private static final long BACKGROUND_FETCH_TIMEOUT_MS = 10_000L;
@@ -836,6 +846,7 @@ public class CastService extends Service {
             eventsLastAt = 0;
             lastError = "";
             lastEndReason = "";
+            lastRecoveryInfo = "";
             state = "TRANSITIONING";
             Log.i(TAG, "session start direct gen=" + g + " device=" + dev.displayName()
                     + " mime=" + directMime + " source=lanportal");
@@ -1021,6 +1032,7 @@ public class CastService extends Service {
         if (!active || reconnecting) return;
         reconnecting = true;
         retryCount = 0;
+        sessionReloadFailed = false;
         reconnectStartedAt = System.currentTimeMillis();
         rememberedState = state == null || state.isEmpty() ? "PLAYING" : state;
         lastError = safe(reason);
@@ -1043,7 +1055,32 @@ public class CastService extends Service {
         main.postDelayed(reconnectRunnable, delayMs);
     }
 
-    /** 3.5.140：异步探活接收端；可达则恢复，不可达则按退避继续重试或在超窗后中断。 */
+    /** 3.5.151：当前代理投递 URL（用于会话丢失比对；直连模式为当前 URL）。 */
+    private String expectedCastUri() {
+        if (!directMode && session != null && session.url != null) return session.url;
+        if (currentInfo != null && currentInfo.url != null) return currentInfo.url;
+        return "";
+    }
+
+    /** 3.5.151：构造重下所需的当前项 MediaInfo（代理 URL+字幕元数据；直连模式为当前源）。 */
+    private DlnaSender.MediaInfo reloadMediaInfo() {
+        if (!directMode && session != null) {
+            return proxyCastInfo(session, title);
+        }
+        if (currentInfo == null) return null;
+        DlnaSender.MediaInfo c = new DlnaSender.MediaInfo();
+        c.url = currentInfo.url;
+        c.kind = currentInfo.kind;
+        c.title = title == null || title.isEmpty() ? currentInfo.title : title;
+        c.subtitleUrl = currentInfo.subtitleUrl;
+        c.subtitleName = currentInfo.subtitleName;
+        c.subtitleMime = currentInfo.subtitleMime;
+        c.subtitleLang = currentInfo.subtitleLang;
+        c.subtitleEncoding = currentInfo.subtitleEncoding;
+        return c;
+    }
+
+    /** 3.5.140：异步探活接收端；3.5.151 探测三接口判定会话丢失并按需重下，不可达/重下失败按退避重试，超窗中断。 */
     private void attemptReconnect(final int g) {
         if (!active || !reconnecting || g != gen) return;
         final DlnaSender.Device d = device;
@@ -1051,25 +1088,51 @@ public class CastService extends Service {
             endSession("interrupted", "投屏连接中断，已停止");
             return;
         }
+        final String expectedUri = expectedCastUri();
+        final DlnaSender.MediaInfo reloadInfo = reloadMediaInfo();
+        final long cachedPos = posMs;
+        final long cachedDur = durMs;
+        final boolean paused = CastSessionRecoveryPolicy.targetPaused(rememberedState);
+        final int vol = volume;
+        final boolean volKnown = volumeKnown && !volumeUnsupported;
+        final boolean mute = muted;
         try {
             exec.execute(() -> {
-                DlnaSender.TransportStatus st = DlnaSender.status(d);
+                DlnaSender.TransportStatus probed;
+                try {
+                    probed = DlnaSender.probeSession(d);
+                } catch (Throwable t) {
+                    probed = null;
+                }
+                final DlnaSender.TransportStatus st = probed;
+                if (st == null || !st.ok) {
+                    main.post(() -> onReconnectAttemptFailed(g));
+                    return;
+                }
+                final String decision = CastSessionRecoveryPolicy.classify(st.state, st.currentUri, expectedUri,
+                        cachedPos, st.positionMs, st.positionOk, st.durationMs > 0 ? st.durationMs : cachedDur);
+                Log.i(TAG, "reconnect probe decision=" + decision + " state=" + st.state
+                        + " uriMatched=" + CastSessionRecoveryPolicy.uriMatchesSession(st.currentUri, expectedUri)
+                        + " pos=" + st.positionMs + " cachedPos=" + cachedPos);
+                if (!CastSessionRecoveryPolicy.shouldReload(decision)) {
+                    main.post(() -> {
+                        if (!active || g != gen || !reconnecting) return;
+                        recoverFromReconnect(g, st, decision);
+                    });
+                    return;
+                }
+                // 接收端进程重启/会话丢失：保留代理会话/预载/字幕/进度，按固定顺序重新下发。
+                final String reason = CastSessionRecoveryPolicy.chineseReason(decision);
+                Log.i(TAG, "reconnect session lost decision=" + decision + " reason=" + reason);
+                boolean ok = performSessionReload(d, reloadInfo, cachedPos, paused, vol, volKnown, mute, decision);
                 main.post(() -> {
                     if (!active || g != gen || !reconnecting) return;
-                    if (st != null && st.ok) {
-                        recoverFromReconnect(g);
+                    if (ok) {
+                        recoverAfterSessionReload(g, d, decision, reason);
                     } else {
-        retryCount++;
-        long elapsed = System.currentTimeMillis() - reconnectStartedAt;
-        if (elapsed >= RECONNECT_WINDOW_MS) {
-            endSession("interrupted", "投屏连接中断，已停止");
-            return;
-        }
-        long delay = Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS << Math.min(retryCount, 6));
-        Log.i(TAG, "reconnect retry=" + retryCount + " elapsed=" + elapsed + " next=" + delay);
-        notifyState();
-        updateNotification(false);
-        scheduleReconnect(delay, g);
+                        sessionReloadFailed = true;
+                        lastRecoveryInfo = "重新下发失败：" + reason;
+                        onReconnectAttemptFailed(g);
                     }
                 });
             });
@@ -1079,46 +1142,198 @@ public class CastService extends Service {
         }
     }
 
-    /** 3.5.140：重连成功——重新订阅 GENA、按缓存进度 Seek、恢复播放/暂停状态、刷新通知与快照。 */
-    private void recoverFromReconnect(final int g) {
+    /** 重连单次尝试失败：计数、超窗中文 interrupted 收尾，否则指数退避再试。 */
+    private void onReconnectAttemptFailed(final int g) {
+        if (!active || g != gen || !reconnecting) return;
+        retryCount++;
+        long elapsed = System.currentTimeMillis() - reconnectStartedAt;
+        if (elapsed >= RECONNECT_WINDOW_MS) {
+            endSession("interrupted", sessionReloadFailed
+                    ? "接收端会话丢失且重新下发失败，投屏已中断" : "投屏连接中断，已停止");
+            return;
+        }
+        long delay = Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS << Math.min(retryCount, 6));
+        Log.i(TAG, "reconnect retry=" + retryCount + " elapsed=" + elapsed + " next=" + delay
+                + " reloadFailed=" + sessionReloadFailed);
+        notifyState();
+        updateNotification(false);
+        scheduleReconnect(delay, g);
+    }
+
+    /**
+     * 3.5.151：接收端会话丢失重下序列（后台线程）：
+     * SetAVTransportURI(当前代理 URL/元数据) → SetNextAVTransportURI(重新预载) → 缓存进度 Seek →
+     * 恢复音量/静音 → 回补 PLAYING/PAUSED_PLAYBACK；任一步关键动作失败返回 false 交给外层退避重试。
+     */
+    private boolean performSessionReload(final DlnaSender.Device d, final DlnaSender.MediaInfo info,
+                                         final long targetPos, final boolean paused,
+                                         final int vol, final boolean volKnown, final boolean mute,
+                                         final String decision) {
+        if (d == null || info == null || info.url == null || info.url.isEmpty()) {
+            Log.w(TAG, "session reload skipped: missing device or current media info");
+            return false;
+        }
+        try {
+            // 1) 当前项：重新下发代理 URL + 完整 DIDL（含字幕元数据）。
+            DlnaSender.Result set = DlnaSender.setCurrentAVTransportURI(d, info);
+            if (set == null || !set.ok) {
+                Log.w(TAG, "session reload SetAVTransportURI failed: " + (set == null ? "null" : safe(set.error)));
+                return false;
+            }
+            // 2) 预载：同步重新下发 SetNextAVTransportURI（旧接收端不支持则静默降级）。
+            boolean nextSent = false;
+            for (Listener l : new ArrayList<>(listeners)) {
+                try {
+                    if (l.onCastSessionReloaded(d)) nextSent = true;
+                } catch (Throwable ignored) {
+                }
+            }
+            // 3) 缓存进度 Seek（接收端 1.0.22 缓冲/TRANSITIONING 期间由 PendingSeek 落点）。
+            if (targetPos > 0) {
+                boolean seekOk = DlnaSender.seekWithRetry(d, targetPos);
+                if (!seekOk) {
+                    Log.w(TAG, "session reload Seek failed pos=" + targetPos);
+                    return false;
+                }
+            }
+            // 4) 恢复音量/静音（仅在已知且接收端支持时；失败不阻断主恢复链路）。
+            if (volKnown) {
+                try {
+                    DlnaSender.Result sv = DlnaSender.setVolume(d, CastVolumePolicy.clamp(vol));
+                    DlnaSender.Result sm = DlnaSender.setMute(d, mute);
+                    Log.i(TAG, "session reload volume restor vol=" + CastVolumePolicy.clamp(vol)
+                            + " mute=" + mute + " ok=" + (sv != null && sv.ok) + "/" + (sm != null && sm.ok));
+                } catch (Throwable ignored) {
+                }
+            }
+            // 5) 回补播放/暂停状态；暂停目标在部分接收端需先 Play 进入可暂停态。
+            DlnaSender.Result pr = paused ? DlnaSender.pause(d) : DlnaSender.play(d);
+            if (pr == null || !pr.ok) {
+                if (paused) {
+                    try {
+                        DlnaSender.play(d);
+                        Thread.sleep(250);
+                        pr = DlnaSender.pause(d);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            if (pr == null || !pr.ok) {
+                Log.w(TAG, "session reload Play/Pause failed: " + (pr == null ? "null" : safe(pr.error)));
+                return false;
+            }
+            Log.i(TAG, "session reload ok decision=" + decision + " pos=" + targetPos + " paused=" + paused
+                    + " volRestored=" + volKnown + " nextSent=" + nextSent);
+            return true;
+        } catch (Throwable t) {
+            Log.w(TAG, "session reload exception: " + t.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    /** 重下成功后的收尾：状态回补、订阅 GENA、轮询与音量同步，不再重复下发当前项/不重复起播。 */
+    private void recoverAfterSessionReload(final int g, final DlnaSender.Device d,
+                                           final String decision, final String reason) {
         if (!active || g != gen) return;
-        Log.i(TAG, "reconnect recovered gen=" + g + " pos=" + posMs + " remembered=" + rememberedState);
         clearReconnectRunnable();
         reconnecting = false;
         retryCount = 0;
+        sessionReloadFailed = false;
         lastError = "";
-        final DlnaSender.Device d = device;
-        // 先重订事件，再按缓存进度回到断线前位置。
+        state = CastSessionRecoveryPolicy.targetState(rememberedState);
+        posMs = Math.max(0L, posMs);
+        lastRecoveryInfo = reason + "（已恢复至 " + fmtTime(posMs) + "，状态 " + stateLabel(state) + "）";
+        Log.i(TAG, "reconnect recovered via reload gen=" + g + " decision=" + decision
+                + " state=" + state + " pos=" + posMs);
         attachEvents(g);
-        if (d != null && posMs > 0) {
-            exec.execute(() -> {
-                DlnaSender.seek(d, posMs);
-                main.post(() -> {
-                    if (!active || g != gen) return;
-                    boolean resume = !"PAUSED_PLAYBACK".equals(upper(rememberedState));
-                    if (resume) {
-                        DlnaSender.play(d);
-                        state = "PLAYING";
-                    } else {
-                        DlnaSender.pause(d);
-                        state = "PAUSED_PLAYBACK";
-                    }
-                    notifyState();
-                    updateNotification(true);
-                });
-            });
-        } else {
-            state = "PLAYING".equals(upper(rememberedState)) ? "PLAYING" : rememberedState;
-            notifyState();
-            updateNotification(true);
+        startPolling(g);
+        if (d != null) refreshVolumeAsync(g, d);
+        notifyNotice(reason + "，已恢复播放");
+        notifyState();
+        updateNotification(true);
+        updateDiag();
+    }
+
+    /**
+     * 3.5.140/3.5.151：重连成功（接收端会话仍在）。
+     * 若同 URI 且位置接近，仅同步状态/位置、不重下当前项、不重复起播；按目标状态只补发必要的 Seek/Play/Pause。
+     */
+    private void recoverFromReconnect(final int g) {
+        recoverFromReconnect(g, null, CastSessionRecoveryPolicy.INTACT);
+    }
+
+    private void recoverFromReconnect(final int g, final DlnaSender.TransportStatus st, final String decision) {
+        if (!active || g != gen) return;
+        final DlnaSender.Device d = device;
+        final boolean useSt = st != null && st.ok;
+        final boolean paused = CastSessionRecoveryPolicy.targetPaused(rememberedState);
+        final String target = CastSessionRecoveryPolicy.targetState(rememberedState);
+        final long cachedPos = posMs;
+        if (useSt) {
+            posMs = CastSessionRecoveryPolicy.syncPosition(cachedPos, st.positionMs, st.positionOk);
         }
-        // 通知 LanCastBridge 等附着方重新下发预载（SetNextAVTransportURI）。
+        final boolean needSeek = useSt
+                ? CastSessionRecoveryPolicy.needSeekForSync(cachedPos, st.positionMs, st.positionOk)
+                : cachedPos > 0;
+        final boolean needPlay = useSt
+                ? CastSessionRecoveryPolicy.needSendPlay(st.state, rememberedState)
+                : !paused;
+        final boolean needPause = useSt && CastSessionRecoveryPolicy.needSendPause(st.state, rememberedState);
+        Log.i(TAG, "reconnect recovered gen=" + g + " decision=" + decision
+                + (useSt ? " receiverState=" + st.state + " receiverPos=" + st.positionMs : "")
+                + " pos=" + posMs + " remembered=" + rememberedState
+                + " needSeek=" + needSeek + " needPlay=" + needPlay + " needPause=" + needPause);
+        clearReconnectRunnable();
+        reconnecting = false;
+        retryCount = 0;
+        sessionReloadFailed = false;
+        lastError = "";
+        lastRecoveryInfo = useSt
+                ? ("接收端会话仍在（" + safe(st.state) + "），仅同步位置 " + fmtTime(posMs))
+                : "重连成功";
+        // 先重订事件，再按需补齐进度/播放状态（同 URI 且位置接近时不重下、不重复起播）。
+        attachEvents(g);
+        startPolling(g);
+        // 通知 LanCastBridge 等附着方重新下发预载（SetNextAVTransportURI），不重下当前项。
         for (Listener l : new ArrayList<>(listeners)) {
             try { l.onCastReconnected(); } catch (Throwable ignored) {}
         }
-        startPolling(g);
         // 3.5.148：断线重连恢复后重新读取接收端真实音量/静音。
         if (d != null) refreshVolumeAsync(g, d);
+
+        final boolean noCommands = !needSeek && !needPlay && !needPause;
+        if (d == null || noCommands) {
+            state = useSt && "PAUSED_PLAYBACK".equals(upper(st.state)) && paused ? "PAUSED_PLAYBACK" : target;
+            notifyNotice("投屏已重新连接，已同步播放状态");
+            notifyState();
+            updateNotification(true);
+            updateDiag();
+            return;
+        }
+        try {
+            exec.execute(() -> {
+                if (needSeek && posMs > 0) {
+                    try { DlnaSender.seekWithRetry(d, posMs); } catch (Throwable ignored) {}
+                }
+                if (needPause) {
+                    try { DlnaSender.pause(d); } catch (Throwable ignored) {}
+                } else if (needPlay) {
+                    try { DlnaSender.play(d); } catch (Throwable ignored) {}
+                }
+                main.post(() -> {
+                    if (!active || g != gen) return;
+                    state = target;
+                    notifyState();
+                    updateNotification(true);
+                    updateDiag();
+                });
+            });
+        } catch (Throwable t) {
+            state = target;
+            notifyState();
+            updateNotification(true);
+            updateDiag();
+        }
     }
 
     private void clearReconnectRunnable() {
@@ -2768,9 +2983,12 @@ public class CastService extends Service {
             stopForLowBattery("低电量已停止投屏，已回到本地播放");
             return;
         }
-        // 3.5.140：重连期间轮询结果由重连状态机处理；轮询率先探活成功也直接进入恢复。
+        // 3.5.151：重连期间轮询探活成功也走 session probe 判定（会话丢失重下/仍在仅同步），不跳过。
         if (reconnecting) {
-            if (st != null && st.ok) recoverFromReconnect(g);
+            if (st != null && st.ok) {
+                clearReconnectRunnable();
+                attemptReconnect(g);
+            }
             return;
         }
         if (session != null) {
@@ -2956,6 +3174,7 @@ public class CastService extends Service {
         if (t != null && !t.isEmpty()) sb.append("\n片名：").append(t);
         sb.append("\n最近一次错误：").append(err == null || err.isEmpty() ? "无" : err);
         if (endReason != null && !endReason.isEmpty()) sb.append("\n最近结束原因：").append(endReason);
+        if (lastRecoveryInfo != null && !lastRecoveryInfo.isEmpty()) sb.append("\n会话恢复：").append(lastRecoveryInfo);
         return sb.toString();
     }
 

@@ -1159,6 +1159,66 @@ public final class LanCastBridge {
                 }
             }
 
+            /**
+             * 3.5.151：接收端会话丢失重下过程中，紧随 SetAVTransportURI 之后同步重新预载下一项。
+             * 取消排队中的旧预载代数，保证旧任务不会覆盖本次重下结果；旧接收端不支持时静默降级。
+             */
+            @Override public boolean onCastSessionReloaded(DlnaSender.Device dev) {
+                Active a;
+                File nf = null;
+                String nrel = "";
+                String nmime = "";
+                String nurl = "";
+                String ntitle = "";
+                String nsubUrl = "";
+                String nsubName = "";
+                String nsubMime = "";
+                int gen;
+                synchronized (LOCK) {
+                    a = active;
+                    if (a == null) return false;
+                    if (dev == null) dev = cacheDevices.get(a.udn);
+                    if (dev == null) return false;
+                    nf = a.nextMedia == null ? null : a.nextMedia.file;
+                    nrel = a.nextRel == null ? "" : a.nextRel;
+                    nmime = a.nextMedia == null ? "" : safeStr(a.nextMedia.mime);
+                    nurl = a.nextUrl == null ? "" : a.nextUrl;
+                    ntitle = a.nextMedia == null ? "" : (a.nextTitle.isEmpty() ? a.nextMedia.filename : a.nextTitle);
+                    nsubUrl = a.nextSubtitleUrl == null ? "" : a.nextSubtitleUrl;
+                    nsubName = a.nextSubtitleName == null ? "" : a.nextSubtitleName;
+                    nsubMime = a.nextSubtitleMime == null ? "" : a.nextSubtitleMime;
+                    a.prefetchGen++;
+                    gen = a.prefetchGen;
+                }
+                try {
+                    DlnaSender.Result pr;
+                    if (nf != null && nf.isFile() && !nurl.isEmpty()) {
+                        String didl = DlnaSender.buildDidlForNext(ntitle, nurl, nmime, nsubUrl, nsubName, nsubMime,
+                                "zh-CN", "auto");
+                        pr = DlnaSender.setNextAVTransportURI(dev, nurl, didl);
+                    } else {
+                        pr = DlnaSender.clearNextAVTransportURI(dev);
+                    }
+                    synchronized (LOCK) {
+                        if (active == a && a.prefetchGen == gen) {
+                            a.prefetchOk = pr.ok && nf != null;
+                            a.nextSupported = pr.ok || !pr.isFault();
+                        }
+                    }
+                    Log.i(TAG, "reload preload next ok=" + pr.ok + " rel=" + nrel + (pr.ok ? "" : " err=" + pr.error));
+                    return pr.ok || !pr.isFault();
+                } catch (Throwable t) {
+                    synchronized (LOCK) {
+                        if (active == a && a.prefetchGen == gen) {
+                            a.prefetchOk = false;
+                            a.nextSupported = false;
+                        }
+                    }
+                    Log.w(TAG, "reload preload next skipped: " + t.getClass().getSimpleName());
+                    return false;
+                }
+            }
+
             @Override public void onCastNotice(String message) {
             }
 

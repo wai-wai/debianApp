@@ -194,6 +194,9 @@ public final class DlnaSender {
         long positionMs;
         long durationMs;
         String currentUri = "";
+        /** 3.5.151：重连探测时 GetMediaInfo 的 CurrentURI / 成功标记。 */
+        String mediaUri = "";
+        boolean mediaOk;
         boolean positionOk;
         /** 3.5.116：STOPPED/NO_MEDIA_PRESENT 且位置已接近时长（自然播完） */
         boolean ended;
@@ -858,6 +861,57 @@ public final class DlnaSender {
         return setNextAVTransportURI(d, "", "");
     }
 
+    /** 3.5.151：仅下发当前项 SetAVTransportURI（携带完整 DIDL/字幕元数据），供接收端会话丢失后重下复用。 */
+    static Result setCurrentAVTransportURI(Device d, MediaInfo info) {
+        if (d == null || d.avControlUrl == null || d.avControlUrl.isEmpty()) {
+            return Result.fail("设备缺少服务控制地址");
+        }
+        if (info == null || info.url == null || info.url.isEmpty()) {
+            return Result.fail("缺少当前媒体地址");
+        }
+        String lang = info.subtitleLang == null || info.subtitleLang.isEmpty() ? "zh-CN" : info.subtitleLang;
+        String enc = info.subtitleEncoding == null || info.subtitleEncoding.isEmpty() ? "auto" : info.subtitleEncoding;
+        String metadata = buildDidl(info.title, info.url, info.kind,
+                info.subtitleUrl, info.subtitleName, info.subtitleMime, lang, enc);
+        return callAv(d, "SetAVTransportURI", "CurrentURI", info.url, "CurrentURIMetaData", metadata);
+    }
+
+    /** 3.5.151：重连阶段显式核对 GetTransportInfo + GetPositionInfo + GetMediaInfo。 */
+    static TransportStatus probeSession(Device d) {
+        TransportStatus st = new TransportStatus();
+        Result ti = getTransportInfo(d);
+        if (!ti.ok) {
+            st.error = ti.error;
+            return st;
+        }
+        st.ok = true;
+        st.state = tag(ti.body, "CurrentTransportState").toUpperCase(Locale.US);
+        Result pi = getPositionInfo(d);
+        String trackUri = "";
+        if (pi.ok) {
+            st.positionOk = true;
+            long pos = CastSeekPolicy.parsePositionMs(pi.body);
+            long dur = CastSeekPolicy.parsePositionDurationMs(pi.body);
+            st.positionMs = Math.max(0, pos);
+            st.durationMs = Math.max(0, dur);
+            trackUri = tag(pi.body, "TrackURI");
+        } else {
+            st.error = pi.error;
+        }
+        Result mi = getMediaInfo(d);
+        if (mi.ok) {
+            st.mediaOk = true;
+            st.mediaUri = tag(mi.body, "CurrentURI");
+            long md = CastSeekPolicy.parseMediaDurationMs(mi.body);
+            if (st.durationMs <= 0 && md > 0) st.durationMs = md;
+        }
+        st.currentUri = !trackUri.isEmpty() ? trackUri : st.mediaUri;
+        if ("STOPPED".equals(st.state) || "NO_MEDIA_PRESENT".equals(st.state)) {
+            st.ended = nearEnd(st.positionMs, st.durationMs);
+        }
+        return st;
+    }
+
     /** 3.5.137：供桥接层复用的 DIDL 构造（预载下一项元数据，字段与当前项口径一致）。 */
     static String buildDidlForNext(String title, String url, String mime, String subtitleUrl,
                                    String subtitleName, String subtitleMime, String lang, String encoding) {
@@ -988,7 +1042,7 @@ public final class DlnaSender {
     }
 
     /** 3.5.142：起始进度 Seek 短退避有限重试；全部失败返回 false（降级从头，不阻断投屏）。 */
-    private static boolean seekWithRetry(Device d, long ms) {
+    static boolean seekWithRetry(Device d, long ms) {
         long[] backoff = {300, 700, 1200};
         for (int i = 0; i < CastResumePolicy.SEEK_MAX_RETRIES; i++) {
             Result sk = seek(d, ms);
