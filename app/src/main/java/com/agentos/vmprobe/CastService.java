@@ -83,6 +83,11 @@ public class CastService extends Service {
     private static final String EXTRA_HIST_SOURCE = "hist_source";
     private static final String EXTRA_HIST_PATH = "hist_path";
     private static final String EXTRA_HIST_ID = "hist_id";
+    /** 3.5.147：音频投屏历史元数据（媒体类型/播放模式/队列/队列下标）。 */
+    private static final String EXTRA_HIST_KIND = "hist_kind";
+    private static final String EXTRA_HIST_MODE = "hist_mode";
+    private static final String EXTRA_HIST_QUEUE = "hist_queue";
+    private static final String EXTRA_HIST_INDEX = "hist_index";
 
     private static final Object LISTENER_LOCK = new Object();
     private static final List<Listener> listeners = new CopyOnWriteArrayList<>();
@@ -293,6 +298,13 @@ public class CastService extends Service {
     private String histUdn = "";
     private long histStartAt;
     private boolean historyRecorded;
+    /** 3.5.147：历史媒体类型/播放模式/队列/当前项下标（音频周期进度与队列推进共用）。 */
+    private String histKind = "";
+    private String histPlayMode = "seq";
+    private ArrayList<String> histQueue = new ArrayList<>();
+    private int histPlaylistIndex = -1;
+    private long lastProgressSaveAt;
+    private long lastProgressSavePos;
 
     // 3.5.142：断点续播起始进度（快照/面板回显用；失败降级从头，不阻断投屏）。
     private long startPosMs;
@@ -352,14 +364,33 @@ public class CastService extends Service {
     static boolean startCastDirect(Context ctx, DlnaSender.MediaInfo info, DlnaSender.Device dev,
                                    String mime, String page, String pageTitle,
                                    String histSource, String histPath, String histId) {
+        return startCastDirect(ctx, info, dev, mime, page, pageTitle, histSource, histPath, histId,
+                "", "seq", null, -1);
+    }
+
+    /** 3.5.147：音频投屏带媒体类型/队列/播放模式的历史元数据启动。 */
+    static boolean startCastDirect(Context ctx, DlnaSender.MediaInfo info, DlnaSender.Device dev,
+                                   String mime, String page, String pageTitle,
+                                   String histSource, String histPath, String histId,
+                                   String histKind, String histMode, List<String> histQueue, int histIndex) {
         return startCastInternal(ctx, info, dev, "", page, pageTitle, true, mime,
-                histSource, histPath, histId);
+                histSource, histPath, histId, histKind, histMode, histQueue, histIndex);
     }
 
     private static boolean startCastInternal(Context ctx, DlnaSender.MediaInfo info, DlnaSender.Device dev,
                                              String ua, String page, String pageTitle,
                                              boolean direct, String mime,
                                              String histSource, String histPath, String histId) {
+        return startCastInternal(ctx, info, dev, ua, page, pageTitle, direct, mime,
+                histSource, histPath, histId, "", "seq", null, -1);
+    }
+
+    private static boolean startCastInternal(Context ctx, DlnaSender.MediaInfo info, DlnaSender.Device dev,
+                                             String ua, String page, String pageTitle,
+                                             boolean direct, String mime,
+                                             String histSource, String histPath, String histId,
+                                             String histKind, String histMode, List<String> histQueue,
+                                             int histIndex) {
         if (ctx == null || info == null || dev == null || info.url == null || info.url.isEmpty()) {
             return false;
         }
@@ -375,6 +406,22 @@ public class CastService extends Service {
         i.putExtra(EXTRA_HIST_SOURCE, histSource == null ? "" : histSource);
         i.putExtra(EXTRA_HIST_PATH, histPath == null ? "" : histPath);
         i.putExtra(EXTRA_HIST_ID, histId == null ? "" : histId);
+        String hk = histKind == null ? "" : histKind.trim();
+        if (hk.isEmpty()) {
+            hk = AudioResumePolicy.isAudio(info.kind, direct ? mime : "") ? "audio"
+                    : ("image".equals(info.kind) ? "image" : "video");
+        }
+        i.putExtra(EXTRA_HIST_KIND, hk);
+        i.putExtra(EXTRA_HIST_MODE, CastHistoryStore.normalizePlayMode(histMode));
+        i.putExtra(EXTRA_HIST_INDEX, histIndex);
+        if (histQueue != null) {
+            ArrayList<String> q = new ArrayList<>();
+            for (String one : histQueue) {
+                String s = one == null ? "" : one.trim();
+                if (!s.isEmpty() && q.size() < 100) q.add(s);
+            }
+            i.putStringArrayListExtra(EXTRA_HIST_QUEUE, q);
+        }
         i.putExtra(EXTRA_KIND, info.kind == null ? "" : info.kind);
         i.putExtra(EXTRA_SUB_URL, info.subtitleUrl == null ? "" : info.subtitleUrl);
         i.putExtra(EXTRA_SUB_NAME, info.subtitleName == null ? "" : info.subtitleName);
@@ -623,6 +670,23 @@ public class CastService extends Service {
         histSource = hSource;
         histPath = hPath;
         histId = hId;
+        histKind = safe(intent.getStringExtra(EXTRA_HIST_KIND));
+        if (histKind.isEmpty()) {
+            histKind = AudioResumePolicy.isAudio(kind, wantDirect ? wantMime : "") ? "audio"
+                    : ("image".equals(kind) ? "image" : "video");
+        }
+        histPlayMode = CastHistoryStore.normalizePlayMode(intent.getStringExtra(EXTRA_HIST_MODE));
+        histPlaylistIndex = intent.getIntExtra(EXTRA_HIST_INDEX, -1);
+        ArrayList<String> hq = intent.getStringArrayListExtra(EXTRA_HIST_QUEUE);
+        histQueue = new ArrayList<>();
+        if (hq != null) {
+            for (String one : hq) {
+                String q = safe(one).trim();
+                if (!q.isEmpty() && histQueue.size() < 100) histQueue.add(q);
+            }
+        }
+        lastProgressSaveAt = 0;
+        lastProgressSavePos = 0;
         histTitle = t;
         histPageUrl = pg;
         histDeviceName = dev == null ? "" : dev.displayName();
@@ -634,10 +698,12 @@ public class CastService extends Service {
         if (PowerGuard.castBlockedByPower(this)) {
             Log.i(TAG, "start blocked: low battery protection");
             historyRecorded = true; // 低电禁止新建：直接记录 low_battery，避免 failStart 重复写入
-            CastHistoryStore.recordAsync(this, CastHistoryStore.makeEntry(histId, histSource, histTitle,
+            CastHistoryStore.Entry lowEntry = CastHistoryStore.makeEntry(histId, histSource, histTitle,
                     histPath, pg, histDeviceName, histDeviceIp, histUdn, histStartAt,
                     System.currentTimeMillis(), "low_battery",
-                    "低电保护中，已禁止新建投屏，请先充电或等电量恢复后再试", 0, 0));
+                    "低电保护中，已禁止新建投屏，请先充电或等电量恢复后再试", 0, 0);
+            lowEntry.kind = histKind;
+            CastHistoryStore.recordAsync(this, lowEntry);
             failStart("低电保护中，已禁止新建投屏，请先充电或等电量恢复后再试");
             return;
         }
@@ -1158,26 +1224,113 @@ public class CastService extends Service {
 
     /** 3.5.129：每个会话最多写一条历史；内存组装后交给后台单线程 commit，不阻塞主线程。 */
     private void recordHistoryOnce(String result, String reason) {
+        recordHistoryOnceAt(result, reason, posMs, durMs);
+    }
+
+    private void recordHistoryOnceAt(String result, String reason, long atPosMs, long atDurMs) {
         if (historyRecorded) return;
         historyRecorded = true;
         try {
             long now = System.currentTimeMillis();
-            long st = histStartAt > 0 ? histStartAt : now;
-            DlnaSender.Device d = device;
-            String dn = d != null ? d.displayName() : histDeviceName;
-            String dip = d != null && d.ip != null && !d.ip.isEmpty() ? d.ip : histDeviceIp;
-            String dudn = d != null && d.udn != null && !d.udn.isEmpty() ? d.udn : histUdn;
-            String t = histTitle.isEmpty() ? title : histTitle;
-            String src = histSource == null || histSource.isEmpty()
-                    ? CastHistoryStore.sourceFromPage(histPageUrl) : histSource;
-            String pg = histPageUrl == null || histPageUrl.isEmpty() ? pageUrl : histPageUrl;
-            String pth = "lanportal".equals(src) ? histPath : "";
-            CastHistoryStore.Entry e = CastHistoryStore.makeEntry(histId, src, t, pth, pg,
-                    dn, dip, dudn, st, now, result, safe(reason), posMs, durMs);
+            CastHistoryStore.Entry e = buildHistoryEntry(result, reason, atPosMs, atDurMs, now);
             CastHistoryStore.recordAsync(this, e);
         } catch (Throwable e) {
             Log.w(TAG, "record cast history failed: " + e.getClass().getSimpleName());
         }
+    }
+
+    /** 3.5.147：统一组装历史条目（携带媒体类型/播放模式/音频队列/当前下标）。 */
+    private CastHistoryStore.Entry buildHistoryEntry(String result, String reason, long atPosMs, long atDurMs, long now) {
+        long st = histStartAt > 0 ? histStartAt : now;
+        DlnaSender.Device d = device;
+        String dn = d != null ? d.displayName() : histDeviceName;
+        String dip = d != null && d.ip != null && !d.ip.isEmpty() ? d.ip : histDeviceIp;
+        String dudn = d != null && d.udn != null && !d.udn.isEmpty() ? d.udn : histUdn;
+        String t = histTitle.isEmpty() ? title : histTitle;
+        String src = histSource == null || histSource.isEmpty()
+                ? CastHistoryStore.sourceFromPage(histPageUrl) : histSource;
+        String pg = histPageUrl == null || histPageUrl.isEmpty() ? pageUrl : histPageUrl;
+        String pth = "lanportal".equals(src) ? histPath : "";
+        CastHistoryStore.Entry e = CastHistoryStore.makeEntry(histId, src, t, pth, pg,
+                dn, dip, dudn, st, now, result, safe(reason), atPosMs, atDurMs);
+        e.kind = histKind == null || histKind.isEmpty()
+                ? CastHistoryStore.normalizeKind("", pth) : histKind;
+        e.playMode = CastHistoryStore.normalizePlayMode(histPlayMode);
+        e.playlistIndex = histPlaylistIndex;
+        e.queue = new ArrayList<>(histQueue == null ? new ArrayList<String>() : histQueue);
+        return e;
+    }
+
+    /** 3.5.147：音频投屏期间按节流周期保存进度到 CastHistoryStore（同 histId 原地更新，不增加重复条目）。 */
+    private void saveAudioProgressIfDue() {
+        if (!active || historyRecorded) return;
+        if (!AudioResumePolicy.isAudio(histKind, directMode ? directMime : "")) return;
+        long now = System.currentTimeMillis();
+        if (!AudioResumePolicy.shouldPersistProgress(lastProgressSaveAt, now, lastProgressSavePos, posMs, durMs)) {
+            return;
+        }
+        lastProgressSaveAt = now;
+        lastProgressSavePos = posMs;
+        try {
+            CastHistoryStore.Entry e = buildHistoryEntry("playing", "", posMs, durMs, now);
+            CastHistoryStore.recordAsync(this, e);
+        } catch (Throwable e) {
+            Log.w(TAG, "save audio progress failed: " + e.getClass().getSimpleName());
+        }
+    }
+
+    /**
+     * 3.5.147：接收端预载队列自动推进到下一项。旧项按 completed + 结束位置落盘，随后把当前历史会话
+     * 轮换到新项（新 histId/新进度/队列下标+1），保证后续周期进度与最终收尾不会写错条目。
+     */
+    void onPlaylistPromoted(String nextTitle, String nextPath, String nextMime, String nextKind,
+                            String mode, List<String> queue, int nextIndex) {
+        if (!active) return;
+        long endDur = durMs;
+        long endPos = endDur > 0 ? endDur : posMs;
+        recordHistoryOnceAt("completed", "已播完，队列自动推进至下一项", endPos, endDur);
+        String nt = safe(nextTitle);
+        if (!nt.isEmpty()) {
+            histTitle = nt;
+            title = nt;
+        }
+        histPath = safe(nextPath);
+        histKind = safe(nextKind).isEmpty() ? CastHistoryStore.normalizeKind("", histPath) : nextKind;
+        histPlayMode = CastHistoryStore.normalizePlayMode(mode);
+        histPlaylistIndex = nextIndex;
+        histQueue = new ArrayList<>();
+        if (queue != null) {
+            for (String one : queue) {
+                String q = safe(one).trim();
+                if (!q.isEmpty() && histQueue.size() < 100) histQueue.add(q);
+            }
+        }
+        histId = CastHistoryStore.newId("lanportal".equals(histSource) ? "lp" : "mm");
+        histStartAt = System.currentTimeMillis();
+        histPageUrl = pageUrl;
+        historyRecorded = false;
+        lastProgressSaveAt = 0;
+        lastProgressSavePos = 0;
+        if (directMode && nextMime != null && !nextMime.isEmpty()) directMime = nextMime;
+        posMs = 0;
+        durMs = 0;
+        startPosMs = 0;
+        resumedFromMs = 0;
+        startMsApplied = false;
+        startMsIgnored = false;
+        startMsNote = "";
+        notifyState();
+        updateNotification(false);
+    }
+
+    /** 由 LanCastBridge 调用：把预载推进通知投递到主线程；服务实例不存在时返回 false 供调用方回退记录。 */
+    static boolean notifyPlaylistPromoted(String nextTitle, String nextPath, String nextMime, String nextKind,
+                                          String mode, List<String> queue, int nextIndex) {
+        final CastService s = instance;
+        if (s == null || !s.active) return false;
+        final ArrayList<String> q = queue == null ? new ArrayList<String>() : new ArrayList<>(queue);
+        s.main.post(() -> s.onPlaylistPromoted(nextTitle, nextPath, nextMime, nextKind, mode, q, nextIndex));
+        return true;
     }
 
     private void finishTeardownIfInactive() {
@@ -2375,6 +2528,7 @@ public class CastService extends Service {
             else posMs = Math.max(0, st.positionMs);
             if (st.durationMs > 0) durMs = st.durationMs;
         }
+        saveAudioProgressIfDue();
         notifyState();
         updateNotification(false);
     }
@@ -2422,6 +2576,7 @@ public class CastService extends Service {
             else posMs = Math.max(0, st.positionMs);
         }
         if (st.durationMs > 0) durMs = st.durationMs;
+        saveAudioProgressIfDue();
         notifyState();
         updateNotification(false);
     }

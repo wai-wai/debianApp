@@ -774,7 +774,7 @@ public final class LanCastBridge {
         info.subtitleLang = "zh-CN";
         info.subtitleEncoding = "auto";
         boolean started = CastService.startCastDirect(ctx, info, dev, r.mime, PAGE_URL, r.filename,
-                "lanportal", r.path, histId);
+                "lanportal", r.path, histId, r.kind, playMode, plRels, r.playlistIndex);
         if (!started) {
             String err = PowerGuard.castBlockedByPower(ctx)
                     ? "低电保护中，已禁止新建投屏，请先充电或等电量恢复后再试"
@@ -837,6 +837,8 @@ public final class LanCastBridge {
             long now = System.currentTimeMillis();
             CastHistoryStore.Entry e = CastHistoryStore.makeEntry(id, "lanportal", r.filename, r.path,
                     "", deviceName, deviceIp, udn, startAt, now, result, reason, 0, 0);
+            e.kind = r.kind;
+            e.playlistIndex = r.playlistIndex;
             CastHistoryStore.recordAsync(ctx, e);
         } catch (Throwable ignored) {
         }
@@ -849,13 +851,7 @@ public final class LanCastBridge {
      */
     static int nextIndex(List<String> rels, int idx, String mode) {
         if (rels == null || rels.isEmpty()) return -1;
-        int n = rels.size();
-        if (idx < 0 || idx >= n) return -1;
-        String m = mode == null ? "" : mode.trim().toLowerCase(Locale.ROOT);
-        if ("one".equals(m)) return idx;
-        if ("list".equals(m)) return (idx + 1) % n;
-        if ("shuffle".equals(m)) return n > 1 ? (idx + 1) % n : idx;
-        return idx + 1 < n ? idx + 1 : -1;
+        return AudioResumePolicy.nextQueueIndex(rels.size(), idx, mode);
     }
 
     /** 比对两个 token URL 是否指向同一媒体（精确相等优先；退化到 /castmedia/<token>/ 段匹配）。 */
@@ -929,12 +925,10 @@ public final class LanCastBridge {
 
     /** 接收端已推进到预载下一项：提升为当前项、记录上一项已完成、按策略登记再下一项并预载。调用方持 LOCK。 */
     private static void promoteToNextLocked(Active a, String uri) {
-        // 1) 上一项自然播完推进，记录一条 completed 历史（新 id，避免与会话收尾记录重复计数）。
-        recordItemHistory(a, "completed", "");
         final long now = System.currentTimeMillis();
         final int newIdx = a.playlistIndex >= 0 && a.playlistIndex + 1 < a.playlistRels.size()
                 ? a.playlistIndex + 1 : -1;
-        // 2) 预载项提升为当前项（字幕字段同步提升）。
+        // 2) 预载项提升为当前项（字幕字段同步提升，媒体类型按预载 MIME 重新判定）。
         TokenMedia cur = a.nextMedia;
         String curUrl = a.nextUrl;
         String curRel = a.nextRel;
@@ -943,7 +937,9 @@ public final class LanCastBridge {
         String curSubMime = a.nextSubtitleMime;
         String curSubToken = a.nextSubtitleToken;
         String curSubUrl = a.nextSubtitleUrl;
-        String curKind = a.kind;
+        String curMime = cur == null ? "" : (cur.mime == null ? "" : cur.mime);
+        String curKind = curMime.startsWith("audio/") ? "audio" : (curMime.startsWith("image/") ? "image" : "video");
+        if (curMime.isEmpty()) curKind = a.kind;
         // 3) 按策略计算再下一项。
         File afterFile = null;
         String afterRel = "";
@@ -995,6 +991,10 @@ public final class LanCastBridge {
             na.nextSubtitleUrl = afterSubUrl;
         }
         active = na;
+        // 3.5.147：旧项 completed + 结束进度/队列元数据由 CastService 落盘并轮换历史会话；服务不在时回退本地记录。
+        boolean rotated = CastService.notifyPlaylistPromoted(na.media.filename, curRel, curMime, curKind,
+                a.mode, a.playlistRels, newIdx);
+        if (!rotated) recordItemHistory(a, "completed", "已播完，队列自动推进至下一项", true);
         // 4) 后台预载再下一项（若有）。
         DlnaSender.Device dev = cacheDevices.get(a.udn);
         if (dev != null && na.nextMedia != null) {
@@ -1007,15 +1007,28 @@ public final class LanCastBridge {
                 + (na.nextMedia != null ? " next=" + na.nextTitle : " (no next)"));
     }
 
-    /** 记录一条 LanPortal 会话历史（推进/失败收尾共用）。 */
+    /** 记录一条 LanPortal 会话历史（推进/失败收尾共用）；3.5.147 补齐媒体类型/队列/进度以便音频续播。 */
     private static void recordItemHistory(Active a, String result, String reason) {
+        recordItemHistory(a, result, reason, "completed".equals(result));
+    }
+
+    private static void recordItemHistory(Active a, String result, String reason, boolean completedEnd) {
         try {
             Context ctx = appCtx;
             if (ctx == null || a == null) return;
+            CastService.Snapshot sn = CastService.currentSnapshot();
+            long dur = sn == null ? 0 : Math.max(0, sn.durMs);
+            long pos = sn == null ? 0 : Math.max(0, sn.posMs);
+            if (completedEnd && dur > 0) pos = dur;
+            if ("failed".equals(result) && sn != null && dur == 0) { pos = 0; }
             String id = CastHistoryStore.newId("lp");
             CastHistoryStore.Entry e = CastHistoryStore.makeEntry(id, "lanportal", a.media.filename, a.path,
                     PAGE_URL, "", "", a.udn, a.startedAt, System.currentTimeMillis(),
-                    result, reason, 0, 0);
+                    result, reason, pos, dur);
+            e.kind = a.kind;
+            e.playMode = a.mode;
+            e.playlistIndex = a.playlistIndex;
+            e.queue = new ArrayList<>(a.playlistRels == null ? new ArrayList<String>() : a.playlistRels);
             CastHistoryStore.recordAsync(ctx, e);
         } catch (Throwable ignored) {
         }

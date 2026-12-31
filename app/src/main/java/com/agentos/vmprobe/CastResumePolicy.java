@@ -26,6 +26,8 @@ public final class CastResumePolicy {
     public static final long SEEK_READY_TIMEOUT_MS = 2_500L;
     /** 起始进度 Seek 最大重试次数（短退避）。 */
     public static final int SEEK_MAX_RETRIES = 3;
+    /** 3.5.147：表单传入非数字起始进度的内部哨兵值（由 normalizeStartMs 转为中文非法提示）。 */
+    public static final long INVALID_START_MS = Long.MIN_VALUE;
 
     /** 归一化后的起始进度规格。 */
     public static final class StartSpec {
@@ -63,6 +65,9 @@ public final class CastResumePolicy {
         if ("image".equals(kind == null ? "" : kind.trim())) {
             return new StartSpec(0, false, "");
         }
+        if (raw == INVALID_START_MS) {
+            return new StartSpec(0, true, "起始进度格式无效，已忽略，从头播放");
+        }
         if (raw < 0) {
             return new StartSpec(0, true, "起始进度为负数，已忽略，从头播放");
         }
@@ -71,6 +76,17 @@ public final class CastResumePolicy {
                     "起始进度超出上限，已按 " + formatHms(MAX_START_MS) + " 处理");
         }
         return new StartSpec(raw, false, "");
+    }
+
+    /** 3.5.147：解析表单 startMs 文本为原始值；非数字返回 INVALID_START_MS，交给 normalizeStartMs 生成中文提示。 */
+    public static long parseStartText(String raw) {
+        String s = raw == null ? "" : raw.trim();
+        if (s.isEmpty()) return 0L;
+        try {
+            return Long.parseLong(s);
+        } catch (Throwable e) {
+            return INVALID_START_MS;
+        }
     }
 
     /** 按媒体时长夹取起始进度（时长未知时保持非负原值）；预留 1s 缓冲避免落在末尾。 */

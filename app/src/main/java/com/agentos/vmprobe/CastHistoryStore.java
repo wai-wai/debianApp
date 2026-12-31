@@ -61,6 +61,14 @@ public final class CastHistoryStore {
         public String reason = "";
         public long positionMs;
         public long mediaDurationMs;
+        /** 3.5.147：媒体类型 audio/video/image；历史卡片据此显示「上次听到/接着听」与队列信息。 */
+        public String kind = "";
+        /** 音频队列播放模式 seq/list/one/shuffle。 */
+        public String playMode = "seq";
+        /** 音频队列快照（相对路径，按播放顺序最多 100 项）。 */
+        public ArrayList<String> queue = new ArrayList<>();
+        /** 当前项在队列中的下标（未知 -1）。 */
+        public int playlistIndex = -1;
 
         JSONObject toJson() {
             JSONObject o = new JSONObject();
@@ -80,6 +88,19 @@ public final class CastHistoryStore {
                 o.put("reason", safe(reason));
                 o.put("positionMs", Math.max(0, positionMs));
                 o.put("mediaDurationMs", Math.max(0, mediaDurationMs));
+                String k = normalizeKind(kind, path);
+                o.put("kind", k);
+                o.put("isAudio", "audio".equals(k));
+                o.put("playMode", normalizePlayMode(playMode));
+                o.put("playlistIndex", playlistIndex);
+                JSONArray q = new JSONArray();
+                if (queue != null) {
+                    for (String qr : queue) {
+                        String one = safe(qr).trim();
+                        if (!one.isEmpty() && q.length() < 100) q.put(one);
+                    }
+                }
+                o.put("queue", q);
             } catch (Throwable ignored) {
             }
             return o;
@@ -103,6 +124,17 @@ public final class CastHistoryStore {
             e.reason = o.optString("reason", "");
             e.positionMs = o.optLong("positionMs", 0);
             e.mediaDurationMs = o.optLong("mediaDurationMs", 0);
+            e.kind = normalizeKind(o.optString("kind", ""), e.path);
+            e.playMode = normalizePlayMode(o.optString("playMode", "seq"));
+            e.playlistIndex = o.optInt("playlistIndex", -1);
+            e.queue = new ArrayList<>();
+            JSONArray qa = o.optJSONArray("queue");
+            if (qa != null) {
+                for (int i = 0; i < qa.length() && e.queue.size() < 100; i++) {
+                    String qr = safe(qa.optString(i, "")).trim();
+                    if (!qr.isEmpty()) e.queue.add(qr);
+                }
+            }
             return e;
         }
 
@@ -123,6 +155,10 @@ public final class CastHistoryStore {
             e.reason = reason;
             e.positionMs = positionMs;
             e.mediaDurationMs = mediaDurationMs;
+            e.kind = kind;
+            e.playMode = playMode;
+            e.playlistIndex = playlistIndex;
+            e.queue = queue == null ? new ArrayList<>() : new ArrayList<>(queue);
             return e;
         }
     }
@@ -152,13 +188,39 @@ public final class CastHistoryStore {
         return "其他";
     }
 
-    /** 结束类别归一化：completed / stopped / failed / interrupted / low_battery。 */
+    /** 3.5.147：媒体类型归一化；旧记录无 kind 时按共享路径扩展名推断（默认 video）。 */
+    public static String normalizeKind(String kind, String path) {
+        String k = safe(kind).trim().toLowerCase(Locale.ROOT);
+        if ("audio".equals(k) || "video".equals(k) || "image".equals(k)) return k;
+        String p = safe(path).trim().toLowerCase(Locale.ROOT);
+        int dot = p.lastIndexOf('.');
+        String ext = dot >= 0 ? p.substring(dot + 1) : "";
+        if (ext.equals("mp3") || ext.equals("m4a") || ext.equals("flac") || ext.equals("wav")
+                || ext.equals("aac") || ext.equals("ogg") || ext.equals("opus") || ext.equals("wma")) {
+            return "audio";
+        }
+        if (ext.equals("jpg") || ext.equals("jpeg") || ext.equals("png") || ext.equals("webp")
+                || ext.equals("gif") || ext.equals("bmp")) {
+            return "image";
+        }
+        return "video";
+    }
+
+    /** 3.5.147：音频队列播放模式归一化。 */
+    public static String normalizePlayMode(String mode) {
+        String m = safe(mode).trim().toLowerCase(Locale.ROOT);
+        if ("seq".equals(m) || "list".equals(m) || "one".equals(m) || "shuffle".equals(m)) return m;
+        return "seq";
+    }
+
+    /** 结束类别归一化：completed / stopped / failed / interrupted / low_battery / playing（投屏中进度快照）。 */
     public static String resultFromKind(String kind) {
         return normalizeResult(kind);
     }
 
     public static String normalizeResult(String value) {
         String k = safe(value).trim().toLowerCase(Locale.ROOT);
+        if ("playing".equals(k) || "in_progress".equals(k) || "active".equals(k)) return "playing";
         if ("completed".equals(k) || "complete".equals(k) || "page_gone".equals(k)) return "completed";
         if ("stopped".equals(k) || "manual".equals(k) || "notification".equals(k)
                 || "navigation".equals(k) || "auto_next_end".equals(k)) return "stopped";
@@ -170,6 +232,7 @@ public final class CastHistoryStore {
 
     public static String resultLabel(String result) {
         String r = normalizeResult(result);
+        if ("playing".equals(r)) return "投屏中";
         if ("completed".equals(r)) return "已完成";
         if ("failed".equals(r)) return "失败";
         if ("interrupted".equals(r)) return "已中断";
@@ -497,10 +560,15 @@ public final class CastHistoryStore {
                 o.put("resultLabel", resultLabel(e.result));
                 o.put("exists", exists);
                 o.put("replayable", replayable);
-                // 3.5.142：有效断点续播进度（≥5s、时长>60s、未到 90% 末尾），供再投卡片「接着看 / 从头播放」。
-                boolean resumeable = CastResumePolicy.isResumeable("", e.positionMs, e.mediaDurationMs);
+                // 3.5.147：按真实媒体类型判定续播（音频/视频可用，图片永不可续播；音频保留续播进度，不被强制归零）。
+                String kind = normalizeKind(e.kind, e.path);
+                boolean resumeable = CastResumePolicy.isResumeable(kind, e.positionMs, e.mediaDurationMs);
+                o.put("kind", kind);
+                o.put("isAudio", "audio".equals(kind));
                 o.put("resumeable", resumeable);
                 o.put("resumeMs", resumeable ? Math.max(0, e.positionMs) : 0);
+                o.put("resumeLabel", AudioResumePolicy.resumeActionLabel(kind));
+                if (resumeable) o.put("resumeText", AudioResumePolicy.historyResumeLine(kind, Math.max(0, e.positionMs)));
                 arr.put(o);
                 n++;
             }
