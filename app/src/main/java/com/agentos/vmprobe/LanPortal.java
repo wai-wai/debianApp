@@ -540,6 +540,11 @@ public final class LanPortal {
                 handleCastVolume(method, query, in, out, h, hd);
                 return;
             }
+            /* 3.5.149：远程进度/快进快退 API（targetMs 或 offsetMs，0~duration 夹取；中文错误/降级） */
+            if (("GET".equals(method) || "POST".equals(method)) && "/api/cast/seek".equals(path)) {
+                handleCastSeek(method, query, in, out, h, hd);
+                return;
+            }
             /* 3.5.129：投屏历史记录（同源持久化，Basic 鉴权） */
             if ("GET".equals(method) && "/api/cast/history".equals(path)) {
                 handleCastHistory(out, h, query);
@@ -3735,6 +3740,148 @@ public final class LanPortal {
         sendJson(out, 200, "OK", sb.toString());
     }
 
+    /**
+     * 3.5.149：发送端远程进度/快进快退 API。
+     * GET/POST /api/cast/seek?targetMs=123000 或 offsetMs=-30000|+10000（也支持 posMs 等价 targetMs）。
+     * 目标夹取到 0~duration；非法参数 400 中文；离线/旧接收端 502 中文；图片/未知时长 409 中文。
+     */
+    private static void handleCastSeek(String method, String query, InputStream in, OutputStream out,
+                                       Host h, Map<String, String> hd) throws IOException {
+        Map<String, String> form = "GET".equals(method) ? parseUrlEncoded(query) : readForm(in, hd);
+        String targetRaw = form.get("targetMs");
+        if (targetRaw == null || trim(targetRaw).isEmpty()) targetRaw = form.get("posMs");
+        String offsetRaw = form.get("offsetMs");
+        boolean hasTarget = targetRaw != null && !trim(targetRaw).isEmpty();
+        boolean hasOffset = offsetRaw != null && !trim(offsetRaw).isEmpty();
+        if (!hasTarget && !hasOffset) {
+            sendJson(out, 400, "Bad Request",
+                    castErr(400, "缺少进度参数（targetMs 或 offsetMs）"));
+            return;
+        }
+        long targetArg = 0;
+        long offsetArg = 0;
+        if (hasTarget) {
+            Long p = parseLongStrict(targetRaw);
+            if (p == null) {
+                sendJson(out, 400, "Bad Request",
+                        castErr(400, "进度参数格式不正确，targetMs 需为毫秒整数"));
+                return;
+            }
+            targetArg = p;
+        }
+        if (hasOffset) {
+            Long p = parseLongStrict(offsetRaw);
+            if (p == null) {
+                sendJson(out, 400, "Bad Request",
+                        castErr(400, "进度参数格式不正确，offsetMs 需为毫秒整数（如 -30000 或 10000）"));
+                return;
+            }
+            offsetArg = p;
+        }
+        String st;
+        try {
+            st = h.castStatusJson();
+        } catch (Throwable e) {
+            st = null;
+        }
+        if (st == null || st.isEmpty() || !st.trim().startsWith("{")) {
+            sendJson(out, 409, "Conflict", castErr(409, "当前未投屏，无法调整进度"));
+            return;
+        }
+        boolean active = jsonBoolField(st, "active");
+        boolean owned = jsonBoolField(st, "owned");
+        boolean image = jsonBoolField(st, "image");
+        boolean reconnecting = jsonBoolField(st, "reconnecting");
+        long durMs = Math.max(0, jsonLongField(st, "durMs", 0));
+        long posMs = Math.max(0, jsonLongField(st, "posMs", 0));
+        if (!active || !owned) {
+            sendJson(out, 409, "Conflict", castErr(409, "当前未投屏，无法调整进度"));
+            return;
+        }
+        if (image) {
+            sendJson(out, 409, "Conflict",
+                    castErr(409, CastSeekPolicy.classifyError("", true)));
+            return;
+        }
+        if (reconnecting) {
+            sendJson(out, 409, "Conflict", castErr(409, "设备重连中，请稍后再调整进度"));
+            return;
+        }
+        if (durMs <= 0) {
+            sendJson(out, 409, "Conflict", castErr(409, "未知总时长，暂不支持调整进度"));
+            return;
+        }
+        String mode = hasTarget ? "target" : "offset";
+        long target = hasTarget
+                ? CastSeekPolicy.clampTarget(targetArg, durMs)
+                : CastSeekPolicy.stepTarget(posMs, offsetArg, durMs);
+        LanCastBridge.ControlResult r;
+        try {
+            r = h.castControl("seek", true, target, -1, 0, -1);
+        } catch (Throwable e) {
+            sendJson(out, 500, "Internal Server Error", castErr(500, "远程进度调整失败，请稍后重试"));
+            return;
+        }
+        if (r == null) {
+            sendJson(out, 500, "Internal Server Error", castErr(500, "远程进度调整失败，请稍后重试"));
+            return;
+        }
+        if (!r.ok) {
+            int code = r.httpStatus > 0 ? r.httpStatus : 409;
+            String err = r.error == null ? "" : r.error;
+            if (code == 409 && (CastSeekPolicy.isOfflineError(err) || CastSeekPolicy.isUnsupportedError(err)
+                    || err.contains("离线") || err.contains("旧版接收端"))) {
+                code = 502;
+            }
+            sendJson(out, code, castStatusText(code), castErr(code, err));
+            return;
+        }
+        String st2;
+        try {
+            st2 = h.castStatusJson();
+        } catch (Throwable e) {
+            st2 = st;
+        }
+        StringBuilder sb = new StringBuilder(768);
+        sb.append("{\"ok\":true,\"action\":\"seek\",\"mode\":\"").append(mode)
+                .append("\",\"targetMs\":").append(target)
+                .append(",\"durationMs\":").append(durMs)
+                .append(",\"message\":\"").append(jsStr(r.message == null ? "" : r.message))
+                .append("\",\"status\":").append(st2 == null || st2.isEmpty() ? st : st2).append("}");
+        sendJson(out, 200, "OK", sb.toString());
+    }
+
+    private static Long parseLongStrict(String s) {
+        if (s == null) return null;
+        String t = s.trim();
+        if (t.isEmpty()) return null;
+        try {
+            return Long.parseLong(t);
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    private static long jsonLongField(String json, String key, long def) {
+        try {
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+                    "\"" + java.util.regex.Pattern.quote(key) + "\"\\s*:\\s*(-?\\d+)").matcher(json);
+            if (m.find()) return Long.parseLong(m.group(1));
+        } catch (Throwable ignored) {
+        }
+        return def;
+    }
+
+    private static boolean jsonBoolField(String json, String key) {
+        try {
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+                    "\"" + java.util.regex.Pattern.quote(key) + "\"\\s*:\\s*(true|false)").matcher(json);
+            if (m.find()) return "true".equals(m.group(1));
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
     private static boolean isLanClient(InetAddress a) {
         if (a == null) return false;
         if (a.isLoopbackAddress() || a.isSiteLocalAddress() || a.isLinkLocalAddress()) return true;
@@ -5820,6 +5967,7 @@ public final class LanPortal {
                 .append("<div id=\"castState\" class=\"caststate\"></div>")
                 .append("<div id=\"castCtl\" class=\"castctl\" style=\"display:none\">")
                 .append("<div class=\"castrow\" id=\"castProgRow\" style=\"display:none\"><input type=\"range\" id=\"castSeek\" class=\"castseek\" min=\"0\" max=\"0\" step=\"500\" value=\"0\" aria-label=\"投屏进度\"><span id=\"castTime\" class=\"casttime\">00:00 / 00:00</span></div>")
+                .append("<div class=\"castrow\" id=\"castSkipRow\" style=\"display:none\"><button type=\"button\" class=\"gray\" id=\"castBack30\" aria-label=\"快退30秒\">−30秒</button><button type=\"button\" class=\"gray\" id=\"castBack10\" aria-label=\"快退10秒\">−10秒</button><button type=\"button\" class=\"gray\" id=\"castFwd10\" aria-label=\"快进10秒\">+10秒</button><button type=\"button\" class=\"gray\" id=\"castFwd30\" aria-label=\"快进30秒\">+30秒</button><span id=\"castSeekInfo\" class=\"castvol\"></span></div>")
                 .append("<div class=\"castrow\" id=\"castBtns\"><button type=\"button\" id=\"castPause\" style=\"display:none\">暂停</button>")
                 .append("<button type=\"button\" class=\"gray\" id=\"castStop\">停止投屏</button></div>")
                 .append("<div class=\"castrow\" id=\"castVolRow\" style=\"display:none\"><span class=\"castlbl\">电视音量</span><button type=\"button\" class=\"gray\" id=\"castVolDown\" aria-label=\"降低电视音量\">−</button><input type=\"range\" id=\"castVolRange\" class=\"castseek\" style=\"max-width:220px\" min=\"0\" max=\"100\" step=\"1\" value=\"0\" aria-label=\"接收端音量\"><button type=\"button\" class=\"gray\" id=\"castVolUp\" aria-label=\"提高电视音量\">＋</button><button type=\"button\" id=\"castMute\">静音</button><span id=\"castVol\" class=\"castvol\"></span></div>")
@@ -5831,6 +5979,8 @@ public final class LanPortal {
         sb.append("<script>(function(){var card=document.getElementById('castCard');if(!card)return;")
                 .append("var rel=card.getAttribute('data-rel')||'',isImage=card.getAttribute('data-image')==='1',isAudio=card.getAttribute('data-audio')==='1';")
                 .append("var btnOpen=document.getElementById('castOpen'),devSel=document.getElementById('castDev'),btnStart=document.getElementById('castStart'),msg=document.getElementById('castMsg'),stateBox=document.getElementById('castState'),ctl=document.getElementById('castCtl'),imgTip=document.getElementById('castImgTip'),vivoTip=document.getElementById('castVivoTip'),progRow=document.getElementById('castProgRow'),seek=document.getElementById('castSeek'),timeLabel=document.getElementById('castTime'),btnPause=document.getElementById('castPause'),btnStop=document.getElementById('castStop'),btnVolDown=document.getElementById('castVolDown'),btnMute=document.getElementById('castMute'),btnVolUp=document.getElementById('castVolUp'),volLabel=document.getElementById('castVol'),volRow=document.getElementById('castVolRow'),volRange=document.getElementById('castVolRange'),switchSel=document.getElementById('castSwitchDev'),switchGo=document.getElementById('castSwitchGo'),btnAddManual=document.getElementById('castAddManual'),btnDelManual=document.getElementById('castDelManual'),manualForm=document.getElementById('castManualForm'),manualAddr=document.getElementById('castManualAddr'),manualGo=document.getElementById('castManualGo'),manualCancel=document.getElementById('castManualCancel'),delRow=document.getElementById('castDelRow'),delSel=document.getElementById('castDelSel'),delGo=document.getElementById('castDelGo'),delCancel=document.getElementById('castDelCancel'),renameBtn=document.getElementById('castRenameBtn'),editManualBtn=document.getElementById('castEditManualBtn'),probeBtn=document.getElementById('castProbeBtn'),renameRow=document.getElementById('castRenameRow'),renameSel=document.getElementById('castRenameSel'),renameInput=document.getElementById('castRenameInput'),renameGo=document.getElementById('castRenameGo'),renameCancel=document.getElementById('castRenameCancel'),editRow=document.getElementById('castEditRow'),editSel=document.getElementById('castEditSel'),editAddr=document.getElementById('castEditAddr'),editGo=document.getElementById('castEditGo'),editCancel=document.getElementById('castEditCancel');")
+                .append("var btnBack30=document.getElementById('castBack30'),btnBack10=document.getElementById('castBack10'),btnFwd10=document.getElementById('castFwd10'),btnFwd30=document.getElementById('castFwd30'),seekInfo=document.getElementById('castSeekInfo'),skipRow=document.getElementById('castSkipRow');")
+                .append("var skipBusy=false;")
                 .append("var subSel=document.getElementById('castSubSel'),subState=document.getElementById('castSubState');")
                 .append("function subSelVal(){if(isImage||isAudio)return 'none';return subSel?(subSel.value||'auto'):'auto';}")
                 .append("function renderSub(s){if(!subState)return;if(!s){subState.textContent='';return;}var nm=s.subtitleName||'';var st=s.subtitleState||'none';var map={none:'无字幕',loading:'加载中',ready:'已加载',failed:'加载失败',unknown:'状态未知'};var label=map[st]||st;var txt=nm?(nm+' · '+label):((st==='failed'?'字幕':'')+label);if(st==='none'&&!nm&&(s.subtitleMode||'')==='auto'){txt='自动匹配未找到字幕（可手动选择或无字幕）';}if(st==='failed'){txt=txt+(s.subtitleError?('：'+s.subtitleError):'（未返回失败原因）');}if(st==='unknown'&&s.subtitleSupported===false){txt='状态未知（接收端不支持字幕状态，请升级到 1.0.7+）';}subState.textContent=txt;}")
@@ -5883,18 +6033,19 @@ public final class LanPortal {
                 .append("function fillSwitch(){if(!switchSel)return;switchSel.innerHTML='';switchGo.disabled=true;if(!devices.length)return;var cur=currentUdn(),pref=lastUdn(),chosen='';devices.forEach(function(d){var o=document.createElement('option');o.value=d.udn;o.textContent=deviceLabel(d)+(sameDevice(lastStatus,d)?'（当前）':'');switchSel.appendChild(o);if(!chosen&&d.udn!==cur&&d.udn===pref)chosen=d.udn;});if(!chosen){for(var i=0;i<devices.length;i++){if(devices[i].udn!==cur){chosen=devices[i].udn;break;}}}if(chosen)switchSel.value=chosen;else if(devices.length)switchSel.value=devices[0].udn;switchGo.disabled=!switchSel.value||switchSel.value===cur;}")
                 .append("async function reloadDeviceList(preferUdn,forceProbe){try{var r=await api('/api/cast/devices?refresh=1'+(forceProbe?'&probe=1':''));if(!r.ok)return null;devices=r.devices||[];renderMainOptions(preferUdn);fillSwitch();return r;}catch(e){return null;}}")
                 .append("async function loadSwitchDevices(refresh){try{var j=await api('/api/cast/devices'+(refresh?'?refresh=1':''));if(!j.ok)return;devices=j.devices||[];fillSwitch();}catch(e){}}")
-                .append("function resetPanel(){if(lastStatus){var _rp=Number(lastStatus.positionMs||lastStatus.posMs||0);if(_rp>0){lastRestorePos=_rp;lastRestorePath=lastStatus.path||'';}}activeOwned=false;lastStatus=null;endWaitSince=0;switching=false;switchLoaded=false;volBusy=false;volHold=false;seekHold=false;pendingSeek=null;seekBusy=false;if(seekTimer){clearTimeout(seekTimer);seekTimer=null}if(seekResetTimer){clearTimeout(seekResetTimer);seekResetTimer=null}if(poll){clearInterval(poll);poll=null}ctl.style.display='none';stateBox.style.display='none';stateBox.textContent='';progRow.style.display='none';btnPause.style.display='none';btnVolDown.style.display='none';btnMute.style.display='none';btnVolUp.style.display='none';if(volRow)volRow.style.display='none';if(volRange)volRange.disabled=true;volLabel.textContent='';if(subState)subState.textContent='';btnPause.disabled=false;btnStop.disabled=false;switchGo.disabled=false;clearSlideTimer();slideRunning=false;slidePaused=false;slideBusy=false;aqRunning=false;updateSlideUI();}")
+                .append("function resetPanel(){if(lastStatus){var _rp=Number(lastStatus.positionMs||lastStatus.posMs||0);if(_rp>0){lastRestorePos=_rp;lastRestorePath=lastStatus.path||'';}}activeOwned=false;lastStatus=null;endWaitSince=0;switching=false;switchLoaded=false;volBusy=false;volHold=false;seekHold=false;pendingSeek=null;seekBusy=false;skipBusy=false;if(seekTimer){clearTimeout(seekTimer);seekTimer=null}if(seekResetTimer){clearTimeout(seekResetTimer);seekResetTimer=null}if(poll){clearInterval(poll);poll=null}ctl.style.display='none';stateBox.style.display='none';stateBox.textContent='';progRow.style.display='none';if(skipRow)skipRow.style.display='none';if(seekInfo)seekInfo.textContent='';btnPause.style.display='none';btnVolDown.style.display='none';btnMute.style.display='none';btnVolUp.style.display='none';if(volRow)volRow.style.display='none';if(volRange)volRange.disabled=true;volLabel.textContent='';if(subState)subState.textContent='';btnPause.disabled=false;btnStop.disabled=false;switchGo.disabled=false;clearSlideTimer();slideRunning=false;slidePaused=false;slideBusy=false;aqRunning=false;updateSlideUI();}")
                 .append("function screenState(s){if(!s||!s.ok||switching)return;if(!s.owned){if(s.active){var was=activeOwned;activeOwned=false;lastStatus=s;ctl.style.display='none';stateBox.style.display='block';stateBox.textContent='当前有其他投屏会话进行中（'+(s.device||'')+' · '+(s.stateText||'')+'），请先在手机投屏面板或通知栏停止后再试';if(poll){clearInterval(poll);poll=null}switchLoaded=false;if(was)restoreLocal();return;}if(activeOwned&&!s.active&&!s.lastEnd){if(!endWaitSince)endWaitSince=Date.now();if(Date.now()-endWaitSince<5000)return;endWaitSince=0;}if(activeOwned&&s.lastEnd){if(s.lastEnd.path&&s.lastEnd.path!==rel&&!(isAudio&&aqRunning))return;handleCastEnd(s);return;}var was2=activeOwned;resetPanel();if(was2)restoreLocal();return;}")
-                .append("if(!activeOwned){activeOwned=true;endWaitSince=0;pauseLocal();seekHold=false;pendingSeek=null;seekBusy=false;}lastStatus=s;ctl.style.display='block';stateBox.style.display='block';")
+                .append("if(!activeOwned){activeOwned=true;endWaitSince=0;pauseLocal();seekHold=false;pendingSeek=null;seekBusy=false;skipBusy=false;}lastStatus=s;ctl.style.display='block';stateBox.style.display='block';")
                 .append("var pos=Number(s.positionMs||s.posMs||0),dur=Number(s.durationMs||s.durMs||0);var p=dur>0?(' · '+fmt(pos)+' / '+fmt(dur)):(pos>0?(' · '+fmt(pos)):'');var rm=Number(s.resumedFromMs||0);if(rm>0&&s.startMsApplied){p+=' · 已从 '+fmt(rm)+(isAudio?' 接着听':' 续播');}if(s.startMsNote){p+=' · '+s.startMsNote;}var vh='';for(var vi=0;vi<devices.length;vi++){if(isVivoDevice(devices[vi])&&((s.deviceName&&devices[vi].name===s.deviceName)||(s.udn&&devices[vi].udn===s.udn)||devices[vi].udn===devSel.value)){vh=' · 若 vivo 接收端在后台不显示画面，请在接收端允许「后台弹出界面 / 全屏通知」或先打开 AgentOS 投屏';break;}}stateBox.textContent='正在投屏到 '+(s.deviceName||s.device||'电视')+(s.deviceIp?'（'+s.deviceIp+'）':'')+' · '+(s.stateText||s.state||'')+p+vh;var nx='';if(s.nextTitle){var ntag=s.nextPrefetched?'已预载':(s.nextSupported?'未预载':'旧接收端不支持预载');nx=' · 下一项：'+s.nextTitle+'（'+ntag+'）';}stateBox.textContent+=nx;renderSub(s);")
-                .append("if(isImage){progRow.style.display='none';btnPause.style.display='none';btnVolDown.style.display='none';btnMute.style.display='none';btnVolUp.style.display='none';if(volRow)volRow.style.display='none';volLabel.textContent='';}")
-                .append("else{progRow.style.display='flex';var canSeek=!!s.canSeek&&dur>0;seek.disabled=!canSeek;if(dur>0)seek.max=String(Math.round(dur));if(!seekHold&&!seekBusy&&pendingSeek==null&&dur>0){seek.value=String(Math.max(0,Math.min(Math.round(dur),Math.round(pos))))}timeLabel.textContent=fmt(seekHold?Number(seek.value):pos)+' / '+fmt(dur);btnPause.style.display=s.canPause?'inline-block':'none';btnPause.textContent=s.paused?'继续':'暂停';var canVol=!!s.canVolume;if(volRow)volRow.style.display='flex';btnVolDown.style.display='inline-block';btnMute.style.display='inline-block';btnVolUp.style.display='inline-block';btnVolDown.disabled=!canVol;btnMute.disabled=!canVol;btnVolUp.disabled=!canVol;var vv=(s.volumeKnown&&Number(s.volume)>=0)?Number(s.volume):0;if(volRange){volRange.disabled=!canVol;if(!volHold)volRange.value=String(vv);}btnMute.textContent=s.muted?'取消静音':'静音';var vt='';if(s.volumeError)vt=String(s.volumeError);else if(!canVol)vt='该设备不支持远程音量控制';else if(s.muted)vt=(s.volumeKnown&&Number(s.volume)>=0)?('已静音 · 音量 '+Number(s.volume)+'%'):'已静音';else if(s.volumeKnown&&Number(s.volume)>=0)vt='音量 '+Number(s.volume)+'%';else vt='正在读取电视音量…';volLabel.textContent=vt;}")
+                .append("if(isImage){progRow.style.display='none';if(skipRow)skipRow.style.display='none';if(seekInfo)seekInfo.textContent='图片投屏不支持进度调整';btnPause.style.display='none';btnVolDown.style.display='none';btnMute.style.display='none';btnVolUp.style.display='none';if(volRow)volRow.style.display='none';volLabel.textContent='';}")
+                .append("else{progRow.style.display='flex';if(skipRow)skipRow.style.display='flex';var canSeek=!!s.canSeek&&dur>0;seek.disabled=!canSeek;if(btnBack30)btnBack30.disabled=!canSeek;if(btnBack10)btnBack10.disabled=!canSeek;if(btnFwd10)btnFwd10.disabled=!canSeek;if(btnFwd30)btnFwd30.disabled=!canSeek;if(dur>0)seek.max=String(Math.round(dur));if(!seekHold&&!seekBusy&&!skipBusy&&pendingSeek==null&&dur>0){seek.value=String(Math.max(0,Math.min(Math.round(dur),Math.round((s.seekPending&&Number(s.seekPendingTargetMs)>=0)?Number(s.seekPendingTargetMs):pos))))}timeLabel.textContent=fmt(seekHold?Number(seek.value):((s.seekPending&&Number(s.seekPendingTargetMs)>=0)?Number(s.seekPendingTargetMs):pos))+' / '+fmt(dur);var stxt='';if(s.seekError)stxt=String(s.seekError);else if(seekHold)stxt='松开后跳转到 '+fmt(Number(seek.value));else if(s.seekPending&&Number(s.seekPendingTargetMs)>=0)stxt='已跳转到 '+fmt(Number(s.seekPendingTargetMs))+'，等待接收端确认…';else if(!canSeek)stxt=(dur>0?'当前不可调整进度':'未知总时长，暂不可拖动进度');else stxt='可拖动进度条或快退/快进';if(seekInfo)seekInfo.textContent=stxt;btnPause.style.display=s.canPause?'inline-block':'none';btnPause.textContent=s.paused?'继续':'暂停';var canVol=!!s.canVolume;if(volRow)volRow.style.display='flex';btnVolDown.style.display='inline-block';btnMute.style.display='inline-block';btnVolUp.style.display='inline-block';btnVolDown.disabled=!canVol;btnMute.disabled=!canVol;btnVolUp.disabled=!canVol;var vv=(s.volumeKnown&&Number(s.volume)>=0)?Number(s.volume):0;if(volRange){volRange.disabled=!canVol;if(!volHold)volRange.value=String(vv);}btnMute.textContent=s.muted?'取消静音':'静音';var vt='';if(s.volumeError)vt=String(s.volumeError);else if(!canVol)vt='该设备不支持远程音量控制';else if(s.muted)vt=(s.volumeKnown&&Number(s.volume)>=0)?('已静音 · 音量 '+Number(s.volume)+'%'):'已静音';else if(s.volumeKnown&&Number(s.volume)>=0)vt='音量 '+Number(s.volume)+'%';else vt='正在读取电视音量…';volLabel.textContent=vt;}")
                 .append("if(!switchLoaded){switchLoaded=true;if(devices.length)fillSwitch();loadSwitchDevices(true)}if(!poll)poll=setInterval(pollStatus,1500);}")
                 .append("async function handleCastEnd(s){var le=s.lastEnd||null;if(!le){var was0=activeOwned;resetPanel();if(was0)restoreLocal();return;}var key=String(le.at||0)+'|'+(le.path||'');if(handledEndAt===key||autoNextBusy)return;handledEndAt=key;if(Number(s.posMs||0)>0)lastStatus=s;var was=activeOwned,rs=le.reason||'stopped';if(rs!=='completed'){resetPanel();if(was)restoreLocal();show(castEndText(rs),rs==='low_battery'||rs==='interrupted'||rs==='failed');return;}if(isAudio&&aqRunning&&autoNextOn()){var qmd=castMode(),qni=aqNext(aqIdx,qmd),qudn=aqUdn||currentUdn()||lastUdn();if(qni<0){aqRunning=false;resetPanel();if(was)restoreLocal();show('音频队列播放结束');return;}autoNextBusy=true;resetPanel();autoNextBusy=false;show('本首音频播放结束，正在连播队列下一首…');await startAqAt(qni,qudn);return;}if(!le.path||le.path!==rel||isImage||!autoNextOn()){resetPanel();if(was)restoreLocal();show('投屏播放结束');return;}autoNextBusy=true;try{var udn=currentUdn()||lastUdn();if(!udn){try{var jd=await api('/api/cast/devices?refresh=1');if(jd&&jd.ok){devices=jd.devices||[];fillSwitch();udn=currentUdn()||lastUdn();}}catch(e){}}if(!udn){resetPanel();autoNextBusy=false;show('投屏播放结束');return;}var md=castMode(),arr=plItems(),cur=plCurIdx(),target=null;if(md==='one'){if(cur>=0)target=arr[cur];}else if(md==='shuffle'){var pool=[];for(var i=0;i<arr.length;i++){if(i!==cur)pool.push(arr[i]);}if(pool.length)target=pool[Math.floor(Math.random()*pool.length)];else if(cur>=0)target=arr[cur];}else if(md==='list'){if(arr.length){var ni=cur>=0?((cur+1)%arr.length):0;target=arr[ni];}}else{if(cur>=0&&cur+1<arr.length)target=arr[cur+1];}if(!target){resetPanel();autoNextBusy=false;show('投屏播放结束');return;}var tr=target.getAttribute('data-rel')||'';var url=target.getAttribute('data-url')||target.getAttribute('href')||'';if(!tr||!url){resetPanel();autoNextBusy=false;show(md==='seq'?'投屏播放结束':'没有下一项可连播');return;}try{var uu=new URL(url,location.href);uu.searchParams.delete('autoplay');uu.searchParams.set('castAuto','1');uu.searchParams.set('castUdn',udn);url=uu.pathname+uu.search+uu.hash;}catch(e){}resetPanel();show('本集投屏播放结束，正在自动连播下一项…');location.href=url;}catch(e){resetPanel();autoNextBusy=false;show('自动连播失败，请手动重试',true);}}")
                 .append("async function pollStatus(){if(switching||slideBusy)return;try{var j=await api('/api/cast/status');if(j&&j.ok)screenState(j)}catch(e){}}")
                 .append("async function control(action,params,okText){var body='action='+encodeURIComponent(action)+(params?('&'+params):'');try{var j=await api('/api/cast/control',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body});if(!j.ok){show(j.error||'投屏控制失败',true);setTimeout(pollStatus,300);return null}if(okText)show(okText);else if(j.message)show(j.message);if(j.status)screenState(j.status);return j;}catch(e){show('无法连接内网服务台，投屏控制失败',true);return null;}}")
-                .append("function seekPreview(v){var dur=lastStatus?Number(lastStatus.durationMs||lastStatus.durMs||0):Number(seek.max||0);timeLabel.textContent=fmt(v)+' / '+fmt(dur);}")
-                .append("async function flushSeek(){if(seekBusy||pendingSeek==null)return;var v=pendingSeek;pendingSeek=null;seekBusy=true;await control('seek','posMs='+encodeURIComponent(String(v)),null);seekBusy=false;if(pendingSeek!=null)setTimeout(flushSeek,120);}")
+                .append("function seekPreview(v){var dur=lastStatus?Number(lastStatus.durationMs||lastStatus.durMs||0):Number(seek.max||0);timeLabel.textContent=fmt(v)+' / '+fmt(dur);if(seekInfo)seekInfo.textContent='松开后跳转到 '+fmt(v);}")
+                .append("async function flushSeek(){if(seekBusy||skipBusy||pendingSeek==null)return;var v=pendingSeek;pendingSeek=null;seekBusy=true;try{var j=await api('/api/cast/seek',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'targetMs='+encodeURIComponent(String(v))});if(!j||!j.ok){show((j&&j.error)||'调整进度失败',true);setTimeout(pollStatus,300);}else{if(j.message)show(j.message);if(j.status)screenState(j.status);}}catch(e){show('无法连接内网服务台，调整进度失败',true);}finally{seekBusy=false;if(pendingSeek!=null)setTimeout(flushSeek,120);}}")
+                .append("async function skipSeek(deltaMs){if(skipBusy||seekBusy||pendingSeek!=null)return;if(!lastStatus||!lastStatus.canSeek)return;skipBusy=true;try{var j=await api('/api/cast/seek',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'offsetMs='+encodeURIComponent(String(deltaMs))});if(!j||!j.ok){show((j&&j.error)||'调整进度失败',true);setTimeout(pollStatus,300);}else{if(j.message)show(j.message);if(j.status)screenState(j.status);}}catch(e){show('无法连接内网服务台，调整进度失败',true);}finally{skipBusy=false;}}")
                 .append("function queueSeek(v,immediate){pendingSeek=Math.max(0,Math.round(Number(v)||0));var mx=Math.max(0,Math.round(Number(seek.max)||0));if(mx>0&&pendingSeek>mx)pendingSeek=mx;if(seekTimer){clearTimeout(seekTimer);seekTimer=null}if(immediate){flushSeek()}else{seekTimer=setTimeout(function(){seekTimer=null;flushSeek()},300)}}")
                 .append("btnOpen.addEventListener('click',async function(){btnOpen.disabled=true;show('正在搜索局域网投屏设备…');try{var j=await api('/api/cast/devices?refresh=1');btnOpen.disabled=false;if(!j.ok){show(j.error||'搜索投屏设备失败',true);return}var ds=j.devices||[];devices=ds;fillRenameSel();fillEditSel();fillSwitch();if(!ds.length){devSel.style.display='none';btnStart.style.display='none';show('未发现投屏设备，请确认电视/盒子与手机在同一 Wi-Fi 并已开启投屏接收端；也可点「＋ 手动添加设备」输入 IP 直连',true);return}renderMainOptions('');show('已发现 '+ds.length+' 个设备，选择后点击「开始投屏」'+(isImage?'；图片投屏需 AgentOS 投屏 1.0.6+ 或支持图片的 DLNA 设备':''));}catch(e){btnOpen.disabled=false;show('无法连接内网服务台，请确认手机与电脑在同一局域网',true)}});")
                 .append("btnAddManual.addEventListener('click',function(){delRow.style.display='none';manualForm.style.display='flex';show('');manualAddr.focus();});")
@@ -5920,6 +6071,7 @@ public final class LanPortal {
                 .append("btnStop.addEventListener('click',async function(){if(btnStop.disabled)return;btnStop.disabled=true;show('正在停止投屏…');try{try{var pre=await api('/api/cast/status');if(pre&&pre.ok&&pre.active){lastStatus=pre;}}catch(e){}var j=await api('/api/cast/stop',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:''});if(j.ok){resetPanel();restoreLocal();show('已停止投屏，本地预览已恢复')}else{show(j.error||'停止投屏失败',true);setTimeout(pollStatus,300)}}catch(e){show('无法连接内网服务台，停止失败',true)}btnStop.disabled=false;});")
                 .append("btnPause.addEventListener('click',async function(){if(!lastStatus||btnPause.disabled)return;var doPause=!lastStatus.paused;btnPause.disabled=true;show(doPause?'正在暂停投屏…':'正在继续投屏…');await control(doPause?'pause':'resume','',doPause?'已暂停电视播放':'已继续电视播放');btnPause.disabled=false;});")
                 .append("if(seek){seek.addEventListener('input',function(){if(seek.disabled)return;seekHold=true;seekPreview(Number(seek.value));queueSeek(seek.value,false)});seek.addEventListener('change',function(){if(seek.disabled)return;seekHold=true;seekPreview(Number(seek.value));queueSeek(seek.value,true);if(seekResetTimer)clearTimeout(seekResetTimer);seekResetTimer=setTimeout(function(){seekHold=false;seekResetTimer=null;pollStatus()},900)});}")
+                .append("if(btnBack30)btnBack30.addEventListener('click',function(){skipSeek(-30000);});if(btnBack10)btnBack10.addEventListener('click',function(){skipSeek(-10000);});if(btnFwd10)btnFwd10.addEventListener('click',function(){skipSeek(10000);});if(btnFwd30)btnFwd30.addEventListener('click',function(){skipSeek(30000);});")
                 .append("async function castVolume(action,params,okText){var body='action='+encodeURIComponent(action)+(params?('&'+params):'');try{var j=await api('/api/cast/volume',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body});if(!j.ok){show(j.error||'远程音量操作失败',true);setTimeout(pollStatus,300);return null}if(okText)show(okText);else if(j.message)show(j.message);if(j.status)screenState(j.status);return j;}catch(e){show('无法连接内网服务台，远程音量操作失败',true);return null;}}")
                 .append("async function adjustVol(d){if(volBusy)return;volBusy=true;try{var g=await api('/api/cast/volume?action=get');if(!g||!g.ok){show((g&&g.error)||'读取电视音量失败',true);setTimeout(pollStatus,300);return;}var st=g.status||lastStatus||{};if(st.volumeError||st.canVolume===false){show(st.volumeError||'该设备不支持远程音量控制',true);return;}var cur=(st.volumeKnown&&Number(st.volume)>=0)?Number(st.volume):-1;if(cur<0){show('读取电视音量失败：设备未返回当前音量，无法加减',true);return;}var nv=Math.max(0,Math.min(100,cur+d));if(nv===cur){show(d<0?'已是最低音量（0）':'已是最高音量（100）');return;}var r=await castVolume('set','volume='+encodeURIComponent(String(nv)),'电视音量 '+nv);if(r&&r.status)screenState(r.status);}finally{volBusy=false;}}")
                 .append("btnVolDown.addEventListener('click',function(){if(btnVolDown.disabled)return;adjustVol(-5);});")

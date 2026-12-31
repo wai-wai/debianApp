@@ -1699,6 +1699,9 @@ public final class LanCastBridge {
         sb.append(",\"volumeKnown\":").append(s != null && s.volumeKnown);
         sb.append(",\"muted\":").append(s != null && s.muted);
         sb.append(",\"volumeError\":\"").append(js(s == null ? "" : s.volumeError)).append("\"");
+        sb.append(",\"seekPending\":").append(s != null && s.seekPending);
+        sb.append(",\"seekPendingTargetMs\":").append(s == null ? -1 : s.seekPendingTargetMs);
+        sb.append(",\"seekError\":\"").append(js(s == null ? "" : s.seekError)).append("\"");
         sb.append(",\"mime\":\"").append(js(mime)).append("\"");
         sb.append(",\"image\":").append(image);
         // 3.5.120：当前投屏项 path/playlistIndex（便于刷新后恢复）与最近结束记录

@@ -809,7 +809,7 @@ public final class DlnaSender {
 
     static Result seek(Device d, long ms) {
         if (ms < 0) ms = 0;
-        return callAv(d, "Seek", "Unit", "REL_TIME", "Target", formatHms(ms));
+        return callAv(d, "Seek", "Unit", "REL_TIME", "Target", CastSeekPolicy.formatHms(ms));
     }
 
     static Result getTransportInfo(Device d) {
@@ -818,6 +818,11 @@ public final class DlnaSender {
 
     static Result getPositionInfo(Device d) {
         return callAv(d, "GetPositionInfo");
+    }
+
+    /** 3.5.149：AVTransport:1 GetMediaInfo（时长兜底来源）。 */
+    static Result getMediaInfo(Device d) {
+        return callAv(d, "GetMediaInfo");
     }
 
     static Result getVolume(Device d) {
@@ -875,15 +880,25 @@ public final class DlnaSender {
         Result pi = getPositionInfo(d);
         if (pi.ok) {
             st.positionOk = true;
-            long pos = parseTimeMs(firstNonEmpty(tag(pi.body, "RelTime"), tag(pi.body, "AbsTime"),
-                    tag(pi.body, "TrackPosition"), tag(pi.body, "RelativeTimePosition")));
-            long dur = parseTimeMs(firstNonEmpty(tag(pi.body, "TrackDuration"),
-                    tag(pi.body, "CurrentMediaDuration")));
+            long pos = CastSeekPolicy.parsePositionMs(pi.body);
+            long dur = CastSeekPolicy.parsePositionDurationMs(pi.body);
             st.positionMs = Math.max(0, pos);
             st.durationMs = Math.max(0, dur);
             st.currentUri = tag(pi.body, "TrackURI");
         } else {
             st.error = pi.error;
+        }
+        // 3.5.149：GetPositionInfo 未带时长时回退 GetMediaInfo 的 CurrentMediaDuration。
+        if (st.durationMs <= 0) {
+            try {
+                Result mi = getMediaInfo(d);
+                if (mi.ok) {
+                    long md = CastSeekPolicy.parseMediaDurationMs(mi.body);
+                    if (md > 0) st.durationMs = md;
+                    if (st.currentUri.isEmpty()) st.currentUri = tag(mi.body, "CurrentURI");
+                }
+            } catch (Throwable ignored) {
+            }
         }
         if ("STOPPED".equals(st.state) || "NO_MEDIA_PRESENT".equals(st.state)) {
             st.ended = nearEnd(st.positionMs, st.durationMs);

@@ -695,6 +695,22 @@ public class MainActivity extends Activity {
                 CastService s = CastService.peek();
                 if (s != null) s.toggleMute();
             }
+            @Override public void onSeekBack() {
+                CastService s = CastService.peek();
+                CastService.Snapshot snap = CastService.currentSnapshot();
+                if (s != null && snap != null && snap.durMs > 0) {
+                    long base = snap.seekPending && snap.seekPendingTargetMs >= 0 ? snap.seekPendingTargetMs : snap.posMs;
+                    s.seekTo(CastSeekPolicy.stepTarget(base, -CastSeekPolicy.STEP_SMALL_MS, snap.durMs));
+                }
+            }
+            @Override public void onSeekForward() {
+                CastService s = CastService.peek();
+                CastService.Snapshot snap = CastService.currentSnapshot();
+                if (s != null && snap != null && snap.durMs > 0) {
+                    long base = snap.seekPending && snap.seekPendingTargetMs >= 0 ? snap.seekPendingTargetMs : snap.posMs;
+                    s.seekTo(CastSeekPolicy.stepTarget(base, CastSeekPolicy.STEP_SMALL_MS, snap.durMs));
+                }
+            }
         });
     }
 

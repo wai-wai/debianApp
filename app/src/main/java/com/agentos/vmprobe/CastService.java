@@ -180,6 +180,10 @@ public class CastService extends Service {
         public boolean volumeKnown;
         /** 3.5.148：远程音量错误/降级中文提示（旧接收端、离线等），不影响播放主链路。 */
         public String volumeError = "";
+        /** 3.5.149：远程进度 pending / 错误中文提示（不中断播放）；seekError 为空表示正常。 */
+        public boolean seekPending;
+        public long seekPendingTargetMs = -1;
+        public String seekError = "";
         public boolean canSeek;
         public boolean canPause;
         public boolean canVolume;
@@ -262,6 +266,13 @@ public class CastService extends Service {
     private String volumeError = "";
     private long lastVolumeSyncAt;
     private long volumeOpAt;
+    /** 3.5.149：远程 Seek pending 状态（旧轮询防覆盖、落点确认、失败回滚）。 */
+    private boolean seekPending;
+    private long seekPendingTarget = -1;
+    private long seekPendingSince;
+    private int seekReqCounter;
+    private long seekOldPos;
+    private String seekError = "";
     /** 3.5.119：Seek 成功后短暂锁定进度，避免接收端异步生效期间轮询回跳旧位置 */
     private long posGuardUntil = 0;
     private long posGuardMs = 0;
@@ -775,6 +786,7 @@ public class CastService extends Service {
         durMs = startDur;
         state = "TRANSITIONING";
         resetVolumeState();
+        resetSeekState();
         posGuardUntil = 0;
         posGuardMs = 0;
         eventsHint = "";
@@ -1188,6 +1200,7 @@ public class CastService extends Service {
         state = "";
         eventsHint = "";
         resetVolumeState();
+        resetSeekState();
         autoNextWaiting = false;
         autoNextActive = false;
         autoNextRequestGen = 0;
@@ -1778,32 +1791,73 @@ public class CastService extends Service {
         handleNotificationNext();
     }
 
+    /** 3.5.149：mark pending seek（主线程调用），返回请求代数用于丢弃过期响应。 */
+    private int beginSeekState(long target) {
+        seekOldPos = Math.max(0, posMs);
+        seekReqCounter++;
+        seekPending = true;
+        seekPendingTarget = target;
+        seekPendingSince = System.currentTimeMillis();
+        seekError = "";
+        posGuardUntil = 0;
+        posGuardMs = 0;
+        posMs = target;
+        return seekReqCounter;
+    }
+
+    private void failSeekState(int reqId, long oldPos, String rawErr, boolean image) {
+        seekPending = false;
+        seekPendingTarget = -1;
+        seekPendingSince = 0;
+        posGuardUntil = 0;
+        posGuardMs = 0;
+        posMs = Math.max(0, oldPos);
+        seekError = CastSeekPolicy.classifyError(rawErr, image);
+    }
+
     void seekTo(long ms) {
         if (!active || device == null) return;
+        if (directImageMode()) {
+            seekError = CastSeekPolicy.classifyError("", true);
+            notifyNotice(seekError);
+            notifyState();
+            return;
+        }
+        if (durMs <= 0) {
+            seekError = "未知总时长，暂不支持调整进度";
+            notifyState();
+            return;
+        }
         final int g = gen;
         final DlnaSender.Device d = device;
-        long target = Math.max(0, ms);
-        if (durMs > 0) target = Math.min(target, durMs);
-        final long t = target;
+        final long target = CastSeekPolicy.clampTarget(ms, durMs);
+        final long oldPos = Math.max(0, posMs);
+        final int reqId = beginSeekState(target);
         try {
             exec.execute(() -> {
-                DlnaSender.Result r = DlnaSender.seek(d, t);
+                DlnaSender.Result r;
+                try { r = DlnaSender.seek(d, target); }
+                catch (Throwable e) { r = DlnaSender.Result.fail(e.getMessage()); }
+                final DlnaSender.Result fr = r;
                 main.post(() -> {
-                    if (!active || g != gen) return;
-                    if (r.ok) {
-                        posMs = t;
-                        lastError = "";
+                    if (!active || g != gen || reqId != seekReqCounter) return;
+                    if (fr != null && fr.ok) {
+                        seekError = "";
+                        posMs = target;
                         notifyState();
                         updateNotification(true);
                     } else {
-                        String msg = "调整进度失败：" + safe(r.error);
-                        lastError = msg;
+                        String raw = fr == null ? "" : safe(fr.error);
+                        failSeekState(reqId, oldPos, raw, false);
+                        String msg = seekError + "，已回到原位置";
                         notifyNotice(msg);
                         notifyState();
                     }
                 });
             });
-        } catch (Throwable ignored) {
+        } catch (Throwable e) {
+            failSeekState(reqId, oldPos, safe(e.getMessage()), false);
+            notifyState();
         }
     }
 
@@ -1998,32 +2052,33 @@ public class CastService extends Service {
                 return;
             }
             if ("seek".equals(act)) {
-                if (isImage) { out.error = "图片投屏不支持调整进度"; latch.countDown(); return; }
+                if (isImage) { out.error = CastSeekPolicy.classifyError("", true); latch.countDown(); return; }
                 if (!hasPos) { out.error = "缺少进度参数 posMs"; latch.countDown(); return; }
-                long target = Math.max(0, posArg);
-                if (durMs > 0) target = Math.min(target, durMs);
-                final long t = target;
+                if (durMs <= 0) { out.error = "未知总时长，暂不支持调整进度"; latch.countDown(); return; }
+                final long target = CastSeekPolicy.clampTarget(posArg, durMs);
+                final long oldPos = Math.max(0, posMs);
+                final int reqId = beginSeekState(target);
                 try {
                     exec.execute(() -> {
                         DlnaSender.Result r;
-                        try { r = DlnaSender.seek(d, t); }
+                        try { r = DlnaSender.seek(d, target); }
                         catch (Throwable e) { r = DlnaSender.Result.fail(e.getMessage()); }
                         final DlnaSender.Result fr = r;
                         main.post(() -> {
                             try {
                                 if (!active || gen != g) { out.error = "投屏会话已结束"; return; }
-                                if (fr.ok) {
-                                    posMs = t;
-                                    posGuardUntil = System.currentTimeMillis() + 2500;
-                                    posGuardMs = t;
-                                    lastError = "";
+                                if (reqId != seekReqCounter) { out.error = "进度调整已被新的操作取代"; return; }
+                                if (fr != null && fr.ok) {
+                                    seekError = "";
+                                    posMs = target;
                                     notifyState();
                                     updateNotification(true);
                                     out.ok = true;
-                                    out.message = "已调整进度";
+                                    out.message = "已跳转到 " + CastSeekPolicy.formatShort(target) + "，等待接收端确认…";
                                 } else {
-                                    String msg = "调整进度失败：" + safe(fr.error);
-                                    lastError = msg;
+                                    String raw = fr == null ? "" : safe(fr.error);
+                                    failSeekState(reqId, oldPos, raw, false);
+                                    String msg = seekError + "，已回到原位置";
                                     notifyNotice(msg);
                                     notifyState();
                                     out.error = msg;
@@ -2032,7 +2087,9 @@ public class CastService extends Service {
                         });
                     });
                 } catch (Throwable e) {
-                    out.error = "调整进度失败：" + safe(e.getMessage());
+                    failSeekState(reqId, oldPos, safe(e.getMessage()), false);
+                    out.error = seekError + "，已回到原位置";
+                    notifyState();
                     latch.countDown();
                 }
                 return;
@@ -2215,6 +2272,17 @@ public class CastService extends Service {
         return CastVolumePolicy.parseCurrentVolume(body);
     }
 
+    private void resetSeekState() {
+        seekPending = false;
+        seekPendingTarget = -1;
+        seekPendingSince = 0;
+        seekReqCounter++;
+        seekOldPos = 0;
+        seekError = "";
+        posGuardUntil = 0;
+        posGuardMs = 0;
+    }
+
     private void resetVolumeState() {
         muted = false;
         volume = -1;
@@ -2328,6 +2396,7 @@ public class CastService extends Service {
         session = null;
         state = "TRANSITIONING";
         resetVolumeState();
+        resetSeekState();
         autoNextWaiting = false;
         autoNextActive = false;
         autoNextRequestGen = 0;
@@ -2600,10 +2669,11 @@ public class CastService extends Service {
                 }
                 try {
                     exec.execute(() -> {
+                        long pollStartedAt = System.currentTimeMillis();
                         DlnaSender.TransportStatus st = DlnaSender.status(d);
                         main.post(() -> {
                             if (!active || g != gen) return;
-                            onPollResult(st, g);
+                            onPollResult(st, g, pollStartedAt);
                         });
                     });
                 } catch (Throwable ignored) {
@@ -2621,7 +2691,44 @@ public class CastService extends Service {
         }
     }
 
-    private void onPollResult(DlnaSender.TransportStatus st, int g) {
+    /**
+     * 3.5.149：统一应用接收端位置/时长回写。
+     * Seek pending 期间抑制旧轮询响应；目标容差内确认落点；超时释放 pending 并按实际位置显示。
+     */
+    private void applyRemotePosition(DlnaSender.TransportStatus st, long pollStartedAt) {
+        if (st == null || !st.positionOk) return;
+        long now = System.currentTimeMillis();
+        long reportedPos = Math.max(0, st.positionMs);
+        if (st.durationMs > 0) durMs = st.durationMs;
+        if (seekPending) {
+            boolean suppress = CastSeekPolicy.shouldSuppressPoll(true, seekPendingSince, seekPendingTarget,
+                    pollStartedAt, reportedPos, now, CastSeekPolicy.PENDING_TIMEOUT_MS);
+            if (suppress) return;
+            if (CastSeekPolicy.isLandingConfirmed(reportedPos, seekPendingTarget)) {
+                seekPending = false;
+                seekPendingTarget = -1;
+                seekPendingSince = 0;
+                seekError = "";
+                posGuardUntil = 0;
+                posGuardMs = 0;
+                posMs = reportedPos;
+            } else {
+                seekPending = false;
+                seekPendingTarget = -1;
+                seekPendingSince = 0;
+                posGuardUntil = 0;
+                posGuardMs = 0;
+                posMs = reportedPos;
+                seekError = "接收端未确认到达目标进度，已按实际位置显示";
+                notifyNotice(seekError);
+            }
+            return;
+        }
+        if (now < posGuardUntil) posMs = posGuardMs;
+        else posMs = reportedPos;
+    }
+
+    private void onPollResult(DlnaSender.TransportStatus st, int g, long pollStartedAt) {
         if (!active || g != gen) return;
         // 3.5.117：低电保护兜底——即使 Activity 侧未及时收到电池广播，轮询也立即停投屏
         if (PowerGuard.castBlockedByPower(this)) {
@@ -2671,11 +2778,7 @@ public class CastService extends Service {
         } else {
             state = up;
         }
-        if (st.positionOk) {
-            if (System.currentTimeMillis() < posGuardUntil) posMs = posGuardMs;
-            else posMs = Math.max(0, st.positionMs);
-            if (st.durationMs > 0) durMs = st.durationMs;
-        }
+        if (st.positionOk) applyRemotePosition(st, pollStartedAt);
         saveAudioProgressIfDue();
         notifyState();
         updateNotification(false);
@@ -2719,11 +2822,8 @@ public class CastService extends Service {
         } else {
             state = up;
         }
-        if (st.positionOk) {
-            if (System.currentTimeMillis() < posGuardUntil) posMs = posGuardMs;
-            else posMs = Math.max(0, st.positionMs);
-        }
-        if (st.durationMs > 0) durMs = st.durationMs;
+        if (st.positionOk) applyRemotePosition(st, System.currentTimeMillis());
+        else if (st.durationMs > 0) durMs = st.durationMs;
         saveAudioProgressIfDue();
         notifyState();
         updateNotification(false);
@@ -2760,7 +2860,10 @@ public class CastService extends Service {
         s.volume = directImageMode() ? -1 : volume;
         s.volumeKnown = !directImageMode() && volumeKnown;
         s.volumeError = directImageMode() ? "" : (volumeError == null ? "" : volumeError);
-        s.canSeek = active && device != null && !directImageMode();
+        s.seekPending = seekPending && !directImageMode();
+        s.seekPendingTargetMs = s.seekPending ? seekPendingTarget : -1;
+        s.seekError = directImageMode() ? "" : (seekError == null ? "" : seekError);
+        s.canSeek = CastSeekPolicy.canSeek(active && device != null, directImageMode(), durMs);
         s.canPause = active && device != null && !directImageMode();
         s.canVolume = active && device != null && !directImageMode()
                 && device.rcControlUrl != null && !device.rcControlUrl.isEmpty()
