@@ -32,6 +32,18 @@ public class BootReceiver extends BroadcastReceiver {
         } catch (Throwable t) {
             Log.w(TAG, "重排周期任务失败: " + t);
         }
+        /* 3.5.146：内网服务台按用户持久化开关恢复（开机/装新包/解锁），不强制默认开启；
+           即使没有标自启的 guest 服务也要单独恢复 LanPortal 与前台保活守护。 */
+        try {
+            boolean lpOn = LanPortalKeepAliveService.isEnabled(c);
+            int lpPort = LanPortalKeepAliveService.prefs(c).getInt("port", 8086);
+            if (LanPortalPolicy.shouldRun(lpOn, PowerGuard.active(c), lpPort)) {
+                Log.i(TAG, a + "：恢复内网服务台守护");
+                LanPortalKeepAliveService.start(c);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "恢复内网服务台失败: " + t);
+        }
         if (AutoStart.autoCount(c) <= 0) {
             Log.i(TAG, a + "：没有标了自启的服务，跳过");
             return;

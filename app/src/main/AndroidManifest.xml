@@ -50,6 +50,11 @@
             android:name=".KeepAliveService"
             android:exported="false" />
 
+        <!-- 3.5.146：LanPortal 内网服务台保活守护（用户启用后才启动，默认关闭） -->
+        <service
+            android:name=".LanPortalKeepAliveService"
+            android:exported="false" />
+
         <!-- 3.5.114：DLNA 投屏会话前台服务（通知 + 后台/息屏存活）；3.5.117 FGS 类型 mediaPlayback -->
         <service
             android:name=".CastService"

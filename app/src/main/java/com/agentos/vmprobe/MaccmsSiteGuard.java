@@ -112,6 +112,7 @@ final class MaccmsSiteGuard {
         boolean ok;
         boolean changed;
         boolean pendingDb;
+        long elapsedMs;
         String message = "";
         Status status;
     }
@@ -794,15 +795,39 @@ final class MaccmsSiteGuard {
         boolean sqlOk = sqlF.isFile() && readText(sqlF).contains("AGENTOS-SITE-GUARD-SQL");
         boolean shOk = shF.isFile() && readText(shF).contains("AGENTOS-SITE-GUARD-SH");
         boolean guardScriptsOk = jsOk && cssOk && sqlOk && shOk;
-        if (guardScriptsOk) {
-            addCheck(st, true, false, "守卫脚本", "JS / CSS / SQL / SH 齐全并带版本标记");
+        int cacheN = countFiles(new File(dir, "runtime/temp")) + countFiles(new File(dir, "runtime/cache"));
+        if (guardScriptsOk && cacheN == 0) {
+            addCheck(st, true, false, "守卫脚本", "JS / CSS / SQL / SH 齐全并带版本标记 · 模板缓存已清空");
+        } else if (guardScriptsOk) {
+            addCheck(st, false, false, "守卫脚本", "脚本齐全，但模板缓存残留 " + cacheN + " 个文件（一键修复会清空）");
         } else {
             List<String> miss = new ArrayList<>();
             if (!jsOk) miss.add("守卫 JS");
             if (!cssOk) miss.add("守卫 CSS");
             if (!sqlOk) miss.add("恢复 SQL");
             if (!shOk) miss.add("执行 SH");
+            if (cacheN > 0) miss.add("模板缓存 " + cacheN + " 个");
             addCheck(st, false, false, "守卫脚本", "缺少或未就绪：" + joinNames(miss));
+        }
+
+        /* 2.1) 3.5.146：PHP ajax/data 日期兼容修复状态（common.php + Ajax.php） */
+        File commonF = new File(dir, "application/common.php");
+        File ajaxCtlF = new File(dir, "application/index/controller/Ajax.php");
+        if (!commonF.isFile() || !ajaxCtlF.isFile()) {
+            addCheck(st, false, true, "PHP ajax 日期修复", "未找到 common.php / Ajax.php（模板不适用）");
+        } else {
+            String cs = readText(commonF);
+            String as = readText(ajaxCtlF);
+            boolean commonFixed = cs.contains("is_numeric($info['vod_time'])");
+            boolean ajaxFixed = as.contains("is_numeric($v[$pre.'_time'])");
+            if (commonFixed && ajaxFixed) {
+                addCheck(st, true, false, "PHP ajax 日期修复", "common.php / Ajax.php 已兼容字符串日期与数字时间戳（PHP 8 下 ajax/data 不再 500）");
+            } else {
+                List<String> bad = new ArrayList<>();
+                if (!commonFixed) bad.add("common.php");
+                if (!ajaxFixed) bad.add("Ajax.php");
+                addCheck(st, false, false, "PHP ajax 日期修复", "仍有 date() 字符串 TypeError 风险：" + joinNames(bad) + "（一键修复会幂等修补）");
+            }
         }
 
         /* 3) CSS/JS 版本戳：include 挂载 + bottom-nav 版本戳与当前 VERSION 一致 */
@@ -919,14 +944,7 @@ final class MaccmsSiteGuard {
         st.nginxRule = nginxAll.indexOf("agentos-no-member") >= 0;
         boolean nginxReturn302 = nginxAll.indexOf("return 302") >= 0;
 
-        /* 7) 模板缓存：runtime/temp + runtime/cache 为空 */
-        int cacheN = countFiles(new File(dir, "runtime/temp")) + countFiles(new File(dir, "runtime/cache"));
-        boolean cacheOk = cacheN == 0;
-        if (cacheOk) {
-            addCheck(st, true, false, "模板缓存", "runtime/temp 与 runtime/cache 已清空");
-        } else {
-            addCheck(st, false, false, "模板缓存", "残留 " + cacheN + " 个缓存文件（一键修复会清空）");
-        }
+        /* 7) 模板缓存状态已并入「守卫脚本」体检项（3.5.146 保持 14 项体检含 PHP ajax 日期修复） */
 
         /* 8) 运行态探测：数据库用户组/分类授权 + 会员路由实测（仅后台线程体检调用） */
         String rt = "";
@@ -1076,11 +1094,13 @@ final class MaccmsSiteGuard {
      * @param runShell   true 时同步执行 guest 脚本（恢复数据库用户组 + reload nginx + 清 PHP 缓存）
      */
     static Result heal(Context c, String trigger, boolean runShell) {
+        long t0 = System.currentTimeMillis();
         Result r = new Result();
         r.status = inspect(c);
         File dir = root(c);
         if (!dir.isDirectory()) {
             r.ok = true;
+            r.elapsedMs = System.currentTimeMillis() - t0;
             r.status.state = "未安装";
             r.message = "未安装苹果CMS影视站，跳过修复";
             return r;
@@ -1183,6 +1203,7 @@ final class MaccmsSiteGuard {
             }
         } catch (Throwable ignored) {
         }
+        r.elapsedMs = System.currentTimeMillis() - t0;
         return r;
     }
 
@@ -1190,41 +1211,159 @@ final class MaccmsSiteGuard {
     private static final java.util.concurrent.atomic.AtomicBoolean SEARCH_REINDEX_RUNNING =
             new java.util.concurrent.atomic.AtomicBoolean(false);
 
+    private static String doSearchReindex(Context c) {
+        try {
+            boolean inited = false;
+            for (int attempt = 0; attempt < 25 && !inited; attempt++) {
+                if (attempt > 0) Thread.sleep(3000);
+                String r = httpGetLocal("http://127.0.0.1:8091/vod-search-index.php?action=init", 8000);
+                if (r != null && r.contains("\"code\":1")) inited = true;
+            }
+            if (!inited) {
+                String m = "搜索索引重建：初始化未完成（影视站服务未就绪），下次打开继续";
+                appendLog(c, m);
+                return m;
+            }
+            int steps = 0;
+            boolean done = false;
+            for (int i = 0; i < 900; i++) {
+                String r = httpGetLocal("http://127.0.0.1:8091/vod-search-index.php?action=step&limit=800", 25000);
+                if (r == null) { Thread.sleep(1200); continue; }
+                if (r.contains("\"busy\":true")) { Thread.sleep(800); continue; }
+                if (r.contains("\"done\":true")) { done = true; break; }
+                steps++;
+                Thread.sleep(60);
+            }
+            String m = done
+                    ? "搜索索引重建完成（处理 " + steps + " 批，索引表 InnoDB，片库/配置保留）"
+                    : "搜索索引重建仍在后台构建，下次打开继续";
+            appendLog(c, m);
+            return m;
+        } catch (Throwable e) {
+            String m = "搜索索引重建异常：" + e;
+            appendLog(c, m);
+            return m;
+        }
+    }
+
     private static void scheduleSearchReindex(final Context c) {
         if (!SEARCH_REINDEX_RUNNING.compareAndSet(false, true)) return;
         new Thread(() -> {
             try {
-                boolean inited = false;
-                for (int attempt = 0; attempt < 25 && !inited; attempt++) {
-                    if (attempt > 0) Thread.sleep(3000);
-                    String r = httpGetLocal("http://127.0.0.1:8091/vod-search-index.php?action=init", 8000);
-                    if (r != null && r.contains("\"code\":1")) inited = true;
-                }
-                if (!inited) {
-                    appendLog(c, "搜索索引重建：初始化未完成（影视站服务未就绪），下次打开继续");
-                    return;
-                }
-                int steps = 0;
-                boolean done = false;
-                for (int i = 0; i < 900; i++) {
-                    String r = httpGetLocal("http://127.0.0.1:8091/vod-search-index.php?action=step&limit=800", 25000);
-                    if (r == null) { Thread.sleep(1200); continue; }
-                    if (r.contains("\"busy\":true")) { Thread.sleep(800); continue; }
-                    if (r.contains("\"done\":true")) { done = true; break; }
-                    steps++;
-                    Thread.sleep(60);
-                }
-                if (done) {
-                    appendLog(c, "搜索索引重建完成（处理 " + steps + " 批，索引表 InnoDB，片库/配置保留）");
-                } else {
-                    appendLog(c, "搜索索引重建仍在后台构建，下次打开继续");
-                }
-            } catch (Throwable e) {
-                appendLog(c, "搜索索引重建异常：" + e);
+                doSearchReindex(c);
             } finally {
                 SEARCH_REINDEX_RUNNING.set(false);
             }
         }, "maccms-search-reindex").start();
+    }
+
+    /** 3.5.146：站点守卫面板/LanPortal 手动「重建搜索索引」，同步执行并返回中文结果与耗时。 */
+    static Result rebuildSearchIndex(Context c, String trigger) {
+        long t0 = System.currentTimeMillis();
+        Result r = new Result();
+        if (!SEARCH_REINDEX_RUNNING.compareAndSet(false, true)) {
+            r.ok = false;
+            r.message = "搜索索引正在后台重建，请稍候（不会重复启动）";
+            r.status = inspect(c);
+            r.elapsedMs = System.currentTimeMillis() - t0;
+            return r;
+        }
+        try {
+            String m = doSearchReindex(c);
+            r.message = m;
+            r.ok = m.startsWith("搜索索引重建完成");
+            r.changed = r.ok;
+            String ts = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date());
+            appendLog(c, ts + " [" + (trigger == null ? "reindex" : trigger) + "] " + m);
+            LogUtil.log("reindex[" + trigger + "] " + m);
+        } finally {
+            SEARCH_REINDEX_RUNNING.set(false);
+        }
+        r.elapsedMs = System.currentTimeMillis() - t0;
+        r.status = inspect(c);
+        return r;
+    }
+
+    private static String jesc(String s) {
+        if (s == null) return "";
+        StringBuilder b = new StringBuilder(s.length() + 8);
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            switch (ch) {
+                case '"': b.append("\\\""); break;
+                case '\\': b.append("\\\\"); break;
+                case '\n': b.append("\\n"); break;
+                case '\r': b.append("\\r"); break;
+                case '\t': b.append("\\t"); break;
+                default:
+                    if (ch < 0x20) b.append(String.format(Locale.US, "\\u%04x", (int) ch));
+                    else b.append(ch);
+            }
+        }
+        return b.toString();
+    }
+
+    /** 3.5.146：给 LanPortal / API 的体检状态 JSON。 */
+    static String statusJson(Status st) {
+        if (st == null) return "{\"ok\":false,\"error\":\"尚未体检\"}";
+        StringBuilder b = new StringBuilder(1024);
+        b.append("{\"ok\":true,\"state\":\"").append(jesc(st.state)).append("\",\"summary\":\"")
+                .append(jesc(st.summary)).append("\",\"installed\":").append(st.installed)
+                .append(",\"total\":").append(st.checks.size()).append(",\"okCount\":").append(st.okCount)
+                .append(",\"failCount\":").append(st.failCount).append(",\"skipCount\":").append(st.skipCount)
+                .append(",\"lastCheckTime\":").append(st.lastCheckTime).append(",\"lastTime\":").append(st.lastTime)
+                .append(",\"lastChanges\":").append(st.lastChanges).append(",\"lastResult\":\"")
+                .append(jesc(st.lastResult)).append("\",\"checks\":[");
+        for (int i = 0; i < st.checks.size(); i++) {
+            Check ck = st.checks.get(i);
+            if (i > 0) b.append(',');
+            b.append("{\"ok\":").append(ck.ok).append(",\"skip\":").append(ck.skip)
+                    .append(",\"name\":\"").append(jesc(ck.name)).append("\",\"detail\":\"")
+                    .append(jesc(ck.detail)).append("\"}");
+        }
+        b.append("]}");
+        return b.toString();
+    }
+
+    static String resultJson(Result r) {
+        if (r == null) return "{\"ok\":false,\"message\":\"无结果\"}";
+        StringBuilder b = new StringBuilder(512);
+        b.append("{\"ok\":").append(r.ok).append(",\"changed\":").append(r.changed)
+                .append(",\"pendingDb\":").append(r.pendingDb).append(",\"elapsedMs\":").append(r.elapsedMs)
+                .append(",\"message\":\"").append(jesc(r.message)).append("\"");
+        if (r.status != null) b.append(",\"status\":").append(statusJson(r.status));
+        b.append("}");
+        return b.toString();
+    }
+
+    static boolean tcpOpen(int port) {
+        try (java.net.Socket s = new java.net.Socket()) {
+            s.connect(new java.net.InetSocketAddress("127.0.0.1", port), 500);
+            return true;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    static Status inspectAuto(Context c) {
+        return inspectDeep(c, tcpOpen(8091), tcpOpen(9000), tcpOpen(3306));
+    }
+
+    /** 3.5.146：LanPortal 站点守卫 API 统一入口（heal / reindex / export / status）。 */
+    static String actionJson(Context c, String action) {
+        String a = action == null ? "" : action.trim().toLowerCase(Locale.ROOT);
+        if ("export".equals(a)) {
+            Status st = inspectAuto(c);
+            return "{\"ok\":true,\"report\":\"" + jesc(exportReport(c, st)) + "\"}";
+        }
+        if ("status".equals(a)) {
+            return statusJson(inspectAuto(c));
+        }
+        if ("reindex".equals(a) || "rebuild".equals(a)) {
+            return resultJson(rebuildSearchIndex(c, "lanportal"));
+        }
+        Result r = heal(c, "manual", true);
+        return resultJson(r);
     }
 
     private static String httpGetLocal(String urlStr, int timeoutMs) {

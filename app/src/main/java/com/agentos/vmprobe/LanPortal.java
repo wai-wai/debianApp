@@ -106,6 +106,10 @@ public final class LanPortal {
         String castHistoryJson(int limit);
         boolean castHistoryDelete(String id);
         boolean castHistoryClear();
+        /** 3.5.146：maccms 网站守卫状态/操作/导出（LanPortal API 与首页卡片） */
+        default String maccmsGuardStatus() { return "{\"ok\":false,\"error\":\"当前宿主未接入网站守卫\"}"; }
+        default String maccmsGuardAction(String action) { return "{\"ok\":false,\"message\":\"当前宿主未接入网站守卫\"}"; }
+        default String maccmsGuardExport() { return ""; }
     }
 
     private static final int[] PORTS = {8086, 8087, 8089, 8091, 8094, 8096, 8097};
@@ -473,6 +477,26 @@ public final class LanPortal {
                 sendJson(out, statusJson(h));
                 return;
             }
+            /* 3.5.146：maccms 网站守卫状态 / 一键修复 / 重建搜索索引 / 导出体检日志 */
+            if ("GET".equals(method) && "/api/maccms/guard".equals(path)) {
+                sendJson(out, h.maccmsGuardStatus());
+                return;
+            }
+            if ("GET".equals(method) && "/api/maccms/guard/export".equals(path)) {
+                String rep = h.maccmsGuardExport();
+                if (rep == null || rep.trim().isEmpty()) rep = "暂无 maccms 网站守卫体检日志";
+                send(out, 200, "OK", "text/plain; charset=utf-8",
+                        rep.getBytes(StandardCharsets.UTF_8),
+                        "Content-Disposition: attachment; filename=\"agentos-site-guard-report.txt\"\r\n");
+                return;
+            }
+            if ("POST".equals(method) && "/api/maccms/guard/action".equals(path)) {
+                Map<String, String> fm = readForm(in, hd);
+                String act = fm.get("action");
+                if (act == null || act.trim().isEmpty()) act = "status";
+                sendJson(out, h.maccmsGuardAction(act));
+                return;
+            }
             /* 3.5.118：LanPortal 共享文件投屏 API（全部需 Basic 鉴权） */
             if ("GET".equals(method) && "/api/cast/devices".equals(path)) {
                 handleCastDevices(out, h, query);
@@ -769,6 +793,8 @@ public final class LanPortal {
                 .append("</style></head><body><div class=\"wrap\">")
                 .append("<div class=\"hero\"><h1>Debian 环境 · 内网服务台</h1>")
                 .append("<p>").append(dev).append(" · 手机 IP ").append(esc(ip)).append(" · ").append(now).append("</p>")
+                .append("<p>运行状态：<span class=\"pill on\">运行中</span> · HTTP 端口 ").append(p)
+                .append(" · HTTPS 端口 ").append(hp > 0 ? hp : "未启用").append("</p>")
                 .append("<p>当前连接：").append(tls ? "HTTPS 已加密" : "HTTP（可改用 HTTPS）")
                 .append(" · Basic Auth 保护（账号 agentos）；仅同一局域网可用。</p>");
         if (hp > 0) {
@@ -790,6 +816,27 @@ public final class LanPortal {
                 .append("<a class=\"go\" href=\"/files/\">打开共享文件夹</a></div></div>");
         // 3.5.129：最近投屏卡片（同源持久化历史；lanportal 项可一键再投）
         sb.append(recentCastWidgetHtml());
+
+        /* 3.5.146：maccms 网站守卫状态/一键修复/重建搜索索引/导出体检日志 */
+        sb.append("<h2>maccms 网站守卫</h2><div class=\"card\"><div class=\"t\">网站守卫体检 <span class=\"pill\" id=\"mgPill\">读取中</span></div>")
+                .append("<div class=\"s\" id=\"mgSum\">正在读取体检状态…</div>")
+                .append("<div class=\"acts\"><button type=\"button\" class=\"sb restart\" id=\"mgHeal\">一键修复</button>")
+                .append("<button type=\"button\" class=\"sb start\" id=\"mgRe\">重建搜索索引</button>")
+                .append("<a class=\"sb log\" href=\"/api/maccms/guard/export\">导出体检日志</a></div>")
+                .append("<div class=\"s\" id=\"mgMsg\" style=\"margin-top:8px\"></div></div>")
+                .append("<script>(function(){var pill=document.getElementById('mgPill'),sum=document.getElementById('mgSum'),msg=document.getElementById('mgMsg');")
+                .append("function esc(s){return String(s==null?'':s).replace(/[&<>]/g,function(c){return c==='&'?'&amp;':c==='<'?'&lt;':'&gt;';});}")
+                .append("function render(j){if(!j||!j.ok){pill.textContent='未就绪';pill.className='pill off';sum.textContent='体检失败：'+(j&&j.error||'未知错误');return;}")
+                .append("pill.textContent=(j.failCount>0?'发现 '+j.failCount+' 项异常':(j.skipCount>0?'部分待运行态':'全部通过'));")
+                .append("pill.className='pill '+(j.failCount>0?'off':(j.skipCount>0?'hold':'on'));")
+                .append("var t='状态：'+esc(j.state)+' · '+esc(j.summary)+' · 共 '+j.total+' 项体检（正常 '+j.okCount+' / 异常 '+j.failCount+' / 跳过 '+j.skipCount+'）';")
+                .append("for(var i=0;i<(j.checks||[]).length;i++){var c=j.checks[i];t+='\\n'+(c.skip?'○':(c.ok?'✓':'✗'))+' '+esc(c.name)+'：'+esc(c.detail);}sum.textContent=t;}")
+                .append("function load(){fetch('/api/maccms/guard',{cache:'no-store'}).then(function(r){return r.json()}).then(render).catch(function(e){render({ok:false,error:'无法读取：'+e});});}")
+                .append("function act(a,btn){btn.disabled=true;msg.textContent=a==='reindex'?'正在重建搜索索引…':'正在执行一键修复…';")
+                .append("fetch('/api/maccms/guard/action',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'action='+encodeURIComponent(a)})")
+                .append(".then(function(r){return r.json()}).then(function(j){btn.disabled=false;msg.textContent=(j.ok?'✓ ':'⚠ ')+esc(j.message||'完成')+(j.elapsedMs!=null?'（耗时 '+j.elapsedMs+' ms）':'');if(j.status){render(j.status);}else{load();}})")
+                .append(".catch(function(e){btn.disabled=false;msg.textContent='操作失败：'+e;});}")
+                .append("var hb=document.getElementById('mgHeal'),rb=document.getElementById('mgRe');hb.onclick=function(){act('heal',hb)};rb.onclick=function(){act('reindex',rb)};load();})();</script>");
 
         sb.append("<h2>HTTPS 与证书</h2>");
         if (hp > 0) {

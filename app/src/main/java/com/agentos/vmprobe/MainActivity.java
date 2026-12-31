@@ -4552,8 +4552,12 @@ public class MainActivity extends Activity {
         }
         // 界面没了就别挂着常驻通知；native 侧进程随进程退出一起结束
         KeepAliveService.stop(this);
-        /* 3.5.28：界面销毁时收掉内网服务台监听（重新打开 App 会自动拉起） */
-        try { LanPortal.stop(); } catch (Throwable ignored) { }
+        /* 3.5.28/3.5.146：用户启用内网服务台时交给前台保活守护，不再随界面销毁停掉；
+           用户关闭（默认关闭）时收掉监听与守护。 */
+        try {
+            if (lanPortalEnabled()) LanPortalKeepAliveService.start(this);
+            else { LanPortalKeepAliveService.stop(this); LanPortal.stop(); }
+        } catch (Throwable ignored) { }
         // 3.5.140：界面销毁时摘掉迷你控制条监听（会话由 CastService 前台服务继续持有）。
         try { CastService.removeListener(castMiniListener); } catch (Throwable ignored) { }
         // 终端是「常驻会话」，不主动收掉的话监督器一直被占着，
@@ -5026,6 +5030,7 @@ public class MainActivity extends Activity {
                     String note = "没有需要恢复的服务" + (skipped.isEmpty() ? "" : "（跳过：" + joinNames(skipped) + "）");
                     PowerGuard.markRestored(MainActivity.this, note);
                     appendLog("低电恢复：" + note + "；自动守护/守夜/自启恢复");
+                    lanPortalBoot();
                     toast("低电保护已解除（没有需要恢复的服务）");
                     lowBattReadyNotified = false;
                     lowBattAutoDispatched = false;
@@ -5068,6 +5073,7 @@ public class MainActivity extends Activity {
                                     + "）" + (skipped.isEmpty() ? "" : "；跳过：" + joinNames(skipped));
                             PowerGuard.markRestored(MainActivity.this, note);
                             appendLog("低电保护已解除：" + note);
+                            lanPortalBoot();
                             String tailOut = tail(out, 2).replace('\n', ' ');
                             if (!tailOut.isEmpty()) appendLog("恢复输出尾部：" + tailOut);
                             if (exit != 0) appendLog("低电恢复命令退出码 " + exit + "，详见日志");
@@ -24654,11 +24660,12 @@ public class MainActivity extends Activity {
     }
 
     private MaccmsSiteGuard.Status maccmsGuardLatest;
+    private long maccmsGuardElapsedMs;
 
     private void bindMaccmsGuardReport(LinearLayout itemsBox, TextView statusTv, TextView metaTv,
                                        TextView logTv, MaccmsSiteGuard.Status st) {
         maccmsGuardLatest = st;
-        statusTv.setText("状态：" + st.state + " · " + st.summary);
+        statusTv.setText("状态：" + st.state + " · " + st.summary + " · 共 " + st.checks.size() + " 项体检");
         statusTv.setTextColor(st.failCount > 0 ? ERR : (st.skipCount > 0 ? WARN : OK));
         itemsBox.removeAllViews();
         for (MaccmsSiteGuard.Check ck : st.checks) {
@@ -24675,6 +24682,7 @@ public class MainActivity extends Activity {
         meta.append("\n最近修复：").append(maccmsGuardTime(st.lastTime))
                 .append(" · 修复项数 ").append(Math.max(0, st.lastChanges));
         if (!st.lastResult.isEmpty()) meta.append("\n最近修复记录：").append(st.lastResult);
+        if (maccmsGuardElapsedMs > 0) meta.append("\n最近操作耗时：").append(maccmsGuardElapsedMs).append(" ms");
         metaTv.setText(meta.toString());
         metaTv.setTextColor(DIM);
         if (st.lastLog == null || st.lastLog.isEmpty()) {
@@ -24729,7 +24737,7 @@ public class MainActivity extends Activity {
         box.setLayoutParams(lp);
 
         TextView title = new TextView(this);
-        title.setText("网站守卫体检报告");
+        title.setText("maccms 网站守卫 · 14 项体检");
         title.setTextColor(TEXT);
         title.setTextSize(13f);
         title.setTypeface(Typeface.DEFAULT_BOLD);
@@ -24772,7 +24780,7 @@ public class MainActivity extends Activity {
         copyLogBtn.setTextColor(ACCENT);
         copyLogBtn.setTextSize(12f);
         final TextView exportLogBtn = new TextView(this);
-        exportLogBtn.setText("导出日志");
+        exportLogBtn.setText("导出体检日志");
         exportLogBtn.setTextColor(ACCENT);
         exportLogBtn.setTextSize(12f);
         logRow.addView(fullLogBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f));
@@ -24803,73 +24811,106 @@ public class MainActivity extends Activity {
         checkBtn.setTextColor(ACCENT);
         checkBtn.setTextSize(12f);
         final TextView healBtn = new TextView(this);
-        healBtn.setText("一键修复网站 ›");
+        healBtn.setText("一键修复 ›");
         healBtn.setTextColor(Color.parseColor("#FFB86B"));
         healBtn.setTextSize(12f);
-        LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        LinearLayout.LayoutParams b2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        btnRow.addView(checkBtn, b1);
-        btnRow.addView(healBtn, b2);
+        final TextView reindexBtn = new TextView(this);
+        reindexBtn.setText("重建搜索索引 ›");
+        reindexBtn.setTextColor(ACCENT);
+        reindexBtn.setTextSize(12f);
+        btnRow.addView(checkBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        btnRow.addView(healBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        btnRow.addView(reindexBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f));
         box.addView(btnRow);
 
         final boolean[] busy = new boolean[]{false};
         final int[] seq = {0};
         final Runnable[] doCheck = new Runnable[1];
-        doCheck[0] = () -> {
-            if (busy[0]) return;
+        Runnable resetButtons = () -> {
+            busy[0] = false;
+            checkBtn.setEnabled(true);
+            healBtn.setEnabled(true);
+            reindexBtn.setEnabled(true);
+            checkBtn.setAlpha(1f);
+            healBtn.setAlpha(1f);
+            reindexBtn.setAlpha(1f);
+            checkBtn.setText("重新体检 ›");
+            healBtn.setText("一键修复 ›");
+            reindexBtn.setText("重建搜索索引 ›");
+        };
+        Runnable lockButtons = () -> {
             busy[0] = true;
             checkBtn.setEnabled(false);
             healBtn.setEnabled(false);
+            reindexBtn.setEnabled(false);
             checkBtn.setAlpha(0.45f);
             healBtn.setAlpha(0.45f);
+            reindexBtn.setAlpha(0.45f);
+        };
+        doCheck[0] = () -> {
+            if (busy[0]) return;
+            lockButtons.run();
             checkBtn.setText("正在体检…");
             final int my = ++seq[0];
             new Thread(() -> {
+                final long t0 = System.currentTimeMillis();
                 final MaccmsSiteGuard.Status st = MaccmsSiteGuard.inspectDeep(MainActivity.this,
                         portAlive(8091), portAlive(9000), portAlive(3306));
+                final long ms = System.currentTimeMillis() - t0;
                 ui.post(() -> {
                     if (isFinishing() || isDestroyed() || itemsBox.getParent() == null || my != seq[0]) return;
+                    maccmsGuardElapsedMs = ms;
                     bindMaccmsGuardReport(itemsBox, statusTv, metaTv, logTv, st);
-                    busy[0] = false;
-                    checkBtn.setEnabled(true);
-                    healBtn.setEnabled(true);
-                    checkBtn.setAlpha(1f);
-                    healBtn.setAlpha(1f);
-                    checkBtn.setText("重新体检 ›");
-                    healBtn.setText("一键修复网站 ›");
+                    resetButtons.run();
                 });
             }, "site-guard-check").start();
         };
         checkBtn.setOnClickListener(v -> doCheck[0].run());
         healBtn.setOnClickListener(v -> {
             if (busy[0]) return;
-            busy[0] = true;
-            checkBtn.setEnabled(false);
-            healBtn.setEnabled(false);
-            checkBtn.setAlpha(0.45f);
-            healBtn.setAlpha(0.45f);
-            statusTv.setText("正在修复网站并等待服务生效…");
+            lockButtons.run();
+            statusTv.setText("正在修复网站（幂等，可重复点击，等待服务生效）…");
             statusTv.setTextColor(WARN);
-            healBtn.setText("正在修复网站…");
+            healBtn.setText("正在修复…");
             final int my = ++seq[0];
             new Thread(() -> {
+                final long t0 = System.currentTimeMillis();
                 final MaccmsSiteGuard.Result r = MaccmsSiteGuard.heal(MainActivity.this, "manual", true);
                 appendLog("site-guard[manual]: " + r.message);
                 final MaccmsSiteGuard.Status st = MaccmsSiteGuard.inspectDeep(MainActivity.this,
                         portAlive(8091), portAlive(9000), portAlive(3306));
+                final long ms = System.currentTimeMillis() - t0;
                 ui.post(() -> {
                     if (isFinishing() || isDestroyed() || itemsBox.getParent() == null || my != seq[0]) return;
+                    maccmsGuardElapsedMs = ms;
                     bindMaccmsGuardReport(itemsBox, statusTv, metaTv, logTv, st);
-                    busy[0] = false;
-                    checkBtn.setEnabled(true);
-                    healBtn.setEnabled(true);
-                    checkBtn.setAlpha(1f);
-                    healBtn.setAlpha(1f);
-                    checkBtn.setText("重新体检 ›");
-                    healBtn.setText("一键修复网站 ›");
-                    toast(r.message);
+                    resetButtons.run();
+                    toast(r.message + "（耗时 " + ms + " ms）");
                 });
             }, "site-guard-manual").start();
+        });
+        reindexBtn.setOnClickListener(v -> {
+            if (busy[0]) return;
+            lockButtons.run();
+            statusTv.setText("正在重建搜索索引（仅重建 mac_agentos_search_*，保留片库/配置）…");
+            statusTv.setTextColor(WARN);
+            reindexBtn.setText("正在重建索引…");
+            final int my = ++seq[0];
+            new Thread(() -> {
+                final long t0 = System.currentTimeMillis();
+                final MaccmsSiteGuard.Result r = MaccmsSiteGuard.rebuildSearchIndex(MainActivity.this, "manual-ui");
+                appendLog("site-guard[reindex]: " + r.message);
+                final MaccmsSiteGuard.Status st = MaccmsSiteGuard.inspectDeep(MainActivity.this,
+                        portAlive(8091), portAlive(9000), portAlive(3306));
+                final long ms = System.currentTimeMillis() - t0;
+                ui.post(() -> {
+                    if (isFinishing() || isDestroyed() || itemsBox.getParent() == null || my != seq[0]) return;
+                    maccmsGuardElapsedMs = ms;
+                    bindMaccmsGuardReport(itemsBox, statusTv, metaTv, logTv, st);
+                    resetButtons.run();
+                    toast(r.message + "（耗时 " + ms + " ms）");
+                });
+            }, "site-guard-reindex").start();
         });
         doCheck[0].run();
         return box;
@@ -26120,7 +26161,7 @@ public class MainActivity extends Activity {
     }
 
     private boolean lanPortalEnabled() {
-        return lanPortalPrefs().getBoolean("enabled", true);
+        return lanPortalPrefs().getBoolean("enabled", LanPortalPolicy.defaultEnabled());
     }
 
     private void setLanPortalEnabledPref(boolean on) {
@@ -26166,7 +26207,13 @@ public class MainActivity extends Activity {
         try {
             lanPortalPassword();
             lanPortalShareDir();
-            if (lanPortalEnabled()) lanPortalStart();
+            if (LanPortalPolicy.shouldRun(lanPortalEnabled(), PowerGuard.active(this),
+                    lanPortalPrefs().getInt("port", 8086))) {
+                boolean ok = LanPortal.port() > 0 || lanPortalStart();
+                if (ok) LanPortalKeepAliveService.start(this);
+            } else if (!lanPortalEnabled()) {
+                LanPortalKeepAliveService.stop(this);
+            }
         } catch (Throwable ignored) {
         }
     }
@@ -26309,6 +26356,21 @@ public class MainActivity extends Activity {
             public boolean castHistoryClear() {
                 return CastHistoryStore.clear(MainActivity.this);
             }
+
+            @Override
+            public String maccmsGuardStatus() {
+                return MaccmsSiteGuard.statusJson(MaccmsSiteGuard.inspectAuto(MainActivity.this));
+            }
+
+            @Override
+            public String maccmsGuardAction(String action) {
+                return MaccmsSiteGuard.actionJson(MainActivity.this, action);
+            }
+
+            @Override
+            public String maccmsGuardExport() {
+                return MaccmsSiteGuard.exportReport(MainActivity.this, MaccmsSiteGuard.inspectAuto(MainActivity.this));
+            }
         };
         int actual = LanPortal.start(this, host, prefer);
         if (actual > 0) lanPortalPrefs().edit().putInt("port", actual).apply();
@@ -26367,21 +26429,21 @@ public class MainActivity extends Activity {
     }
 
     private String lanPortalSubtitle() {
-        if (!lanPortalEnabled()) return "已关闭 · 点这里重新开启";
         int p = LanPortal.port();
-        if (p <= 0) return "未开启 · 点这里启动内网服务台";
-        String ip = lanIp();
-        if (ip == null || ip.isEmpty()) return "已开启 · 连上 WiFi 后电脑可访问";
         int hp = LanPortal.httpsPort();
-        if (hp > 0) return "已开启 · https://" + ip + ":" + hp + (p > 0 ? " · http:" + p : "");
-        return "已开启 · http://" + ip + ":" + p + (certReady() ? " · HTTPS 未启动" : " · HTTPS 证书未开启");
+        String base = LanPortalPolicy.statusText(lanPortalEnabled(), p > 0, p, hp, LanPortal.lastError());
+        String ip = lanIp();
+        if (p > 0 && ip != null && !ip.isEmpty()) {
+            return base + " · " + LanPortalPolicy.portLine(p, hp, ip);
+        }
+        return base + (p > 0 && (ip == null || ip.isEmpty()) ? " · 连上 WiFi 后电脑可访问" : "");
     }
 
     private void refreshLanPortalSubtitle() {
         if (homeLanSub == null) return;
         try {
             homeLanSub.setText(lanPortalSubtitle());
-            homeLanSub.setTextColor(LanPortal.port() > 0 ? OK : DIM);
+            homeLanSub.setTextColor(LanPortal.port() > 0 ? OK : (lanPortalEnabled() ? WARN : DIM));
         } catch (Throwable ignored) {
         }
     }
@@ -26394,7 +26456,7 @@ public class MainActivity extends Activity {
         String ip = lanIp();
         String host = ip == null || ip.isEmpty() ? "手机IP" : ip;
         if (on) {
-            status.setText("● 已开启 · HTTP " + p + (hp > 0 ? " · HTTPS " + hp : " · HTTPS 未启动"));
+            status.setText("● " + LanPortalPolicy.statusText(true, true, p, hp, LanPortal.lastError()));
             status.setTextColor(OK);
             if (hp > 0) {
                 urlTv.setText("电脑打开（HTTPS 加密）：https://" + host + ":" + hp + "/\n"
@@ -26407,8 +26469,8 @@ public class MainActivity extends Activity {
             }
             toggle.setText("停止服务");
         } else {
-            status.setText(lanPortalEnabled() ? "○ 未开启" : "○ 已关闭");
-            status.setTextColor(DIM);
+            status.setText("○ " + LanPortalPolicy.statusText(lanPortalEnabled(), false, 0, 0, LanPortal.lastError()));
+            status.setTextColor(lanPortalEnabled() ? WARN : DIM);
             urlTv.setText("开启后，同 WiFi 电脑用浏览器打开：\nhttps://" + host + ":" + 8446 + "/（HTTPS）\nhttp://" + host + ":" + lanPortalPrefs().getInt("port", 8086) + "/（HTTP 备用）");
             toggle.setText("启动服务");
         }
@@ -26542,26 +26604,30 @@ public class MainActivity extends Activity {
         pathTv.setOnClickListener(v -> copyText("共享文件夹路径", "/root/share"));
         toggle.setOnClickListener(v -> {
             if (LanPortal.port() > 0) {
-                LanPortal.stop();
                 setLanPortalEnabledPref(false);
-                toast("电脑访问已停止");
+                LanPortalKeepAliveService.stop(this);
+                LanPortal.stop();
+                toast("电脑访问已停止（已记住关闭状态）");
             } else {
                 setLanPortalEnabledPref(true);
                 boolean ok = lanPortalStart();
                 if (!ok) {
-                    setLanPortalEnabledPref(false);
-                    toast("启动失败：端口被占用（" + LanPortal.lastError() + "）");
-                } else if (LanPortal.httpsPort() > 0) {
-                    toast("电脑访问已开启（HTTPS + HTTP）");
+                    // 3.5.146：保留启用标记，重开 App / 重启后按持久化开关自动重试；不偷偷关闭
+                    toast("启动失败：" + safeText(LanPortal.lastError(), "端口被占用") + "；已保留开启状态，稍后重试或重开 App");
                 } else {
-                    toast("电脑访问已开启（HTTP；HTTPS 未启动）");
+                    LanPortalKeepAliveService.start(this);
+                    if (LanPortal.httpsPort() > 0) toast("电脑访问已开启（HTTP + HTTPS，后台守护已启动）");
+                    else toast("电脑访问已开启（HTTP；HTTPS 未启动，后台守护已启动）");
                 }
             }
             updateLanPortalDialogUi(status, urlTv, certTv, credTv, pathTv, toggle);
             refreshLanPortalSubtitle();
         });
         refresh.setOnClickListener(v -> {
-            if (lanPortalEnabled()) lanPortalStart();
+            if (lanPortalEnabled()) {
+                boolean ok = LanPortal.port() > 0 || lanPortalStart();
+                if (ok) LanPortalKeepAliveService.start(this);
+            }
             updateLanPortalDialogUi(status, urlTv, certTv, credTv, pathTv, toggle);
             refreshLanPortalSubtitle();
             toast("已刷新");
