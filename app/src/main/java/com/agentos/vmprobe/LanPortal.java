@@ -774,6 +774,57 @@ public final class LanPortal {
 
     // ---------------- 首页 / 状态 JSON ----------------
 
+    /**
+     * 3.5.160：内网服务台首页登录凭据卡——账号、密码各自独立「复制账号」「复制密码」（纯值），
+     * 另保留「复制全部」（组合文本，含标签与换行，仅用于记事/分享）。
+     * navigator.clipboard.writeText 在 HTTP 局域网/旧手机浏览器不可用或失败时回退 textarea + execCommand('copy')。
+     */
+    private static String portalCredCardHtml(Host h) {
+        String acct = "agentos";
+        String pwd = CredentialCopy.cleanValue(safe(h.password(), ""));
+        if (pwd.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder(4096);
+        sb.append("<style>")
+                .append(".cred-card{background:#fff;border:1px solid #d7e2f5;border-radius:14px;padding:14px 15px;margin-top:14px;box-shadow:0 2px 10px rgba(20,35,70,.04);display:flex;flex-direction:column;gap:9px}")
+                .append(".cred-title{font-weight:700;font-size:14.5px;color:#1b2330}")
+                .append(".cred-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}")
+                .append(".cred-lab{flex:0 0 44px;color:#657086;font-size:12.5px}")
+                .append(".cred-val{flex:1 1 110px;min-width:0;font-family:ui-monospace,Consolas,monospace;font-size:13px;color:#1b2330;background:#f5f7fb;border:1px solid #e6ebf4;border-radius:8px;padding:6px 8px;word-break:break-all}")
+                .append(".cred-acts{display:flex;gap:6px;flex-wrap:wrap}")
+                .append(".cred-btn{min-height:36px;border:1px solid #cfd9ea;border-radius:9px;background:#fff;color:#2456d6;padding:7px 11px;font-size:12.5px;font-weight:600;white-space:nowrap;cursor:pointer}")
+                .append(".cred-btn.main{background:#2456d6;border-color:#2456d6;color:#fff}")
+                .append(".cred-btn:active{opacity:.75}")
+                .append(".cred-hint{color:#657086;font-size:11.5px;line-height:1.55}")
+                .append(".cred-msg{min-height:18px;color:#16733c;font-size:12.5px;line-height:1.5;word-break:break-all}")
+                .append(".cred-msg.err{color:#b53535}")
+                .append("@media (max-width:430px){.cred-row{align-items:flex-start}.cred-acts{width:100%;margin-left:52px}.cred-btn{flex:1 1 auto;text-align:center}}")
+                .append("@media (prefers-color-scheme:dark){.cred-card{background:#131a24;border-color:#263140}.cred-title,.cred-val{color:#e5edf8}.cred-val{background:#0d131c;border-color:#263140}.cred-lab,.cred-hint{color:#95a3b8}.cred-btn{background:#182231;border-color:#334155;color:#9db8ff}.cred-btn.main{background:#2f6bff;border-color:#2f6bff;color:#fff}}")
+                .append("</style>");
+        sb.append("<div class=\"cred-card\" id=\"credCard\"><div class=\"cred-title\">内网服务台登录凭据（Basic Auth）</div>")
+                .append("<div class=\"cred-row\"><span class=\"cred-lab\">账号</span><span class=\"cred-val\" id=\"credAcct\">").append(esc(acct)).append("</span>")
+                .append("<div class=\"cred-acts\"><button type=\"button\" class=\"cred-btn main\" id=\"credCopyAcct\">复制账号</button></div></div>")
+                .append("<div class=\"cred-row\"><span class=\"cred-lab\">密码</span><span class=\"cred-val\" id=\"credPwd\">••••••••</span>")
+                .append("<div class=\"cred-acts\"><button type=\"button\" class=\"cred-btn\" id=\"credTogglePwd\">显示</button>")
+                .append("<button type=\"button\" class=\"cred-btn main\" id=\"credCopyPwd\">复制密码</button></div></div>")
+                .append("<div class=\"cred-row\"><div class=\"cred-acts\"><button type=\"button\" class=\"cred-btn\" id=\"credCopyAll\">复制全部</button></div></div>")
+                .append("<div class=\"cred-hint\">登录时请分别点「复制账号」「复制密码」，粘贴到对应输入框；「复制全部」含账号和密码（带标签与换行），仅用于记事/分享，整段粘进单行登录框会被截断。</div>")
+                .append("<div class=\"cred-msg\" id=\"credMsg\"></div></div>");
+        sb.append("<script>(function(){")
+                .append("var acct='").append(jsStr(acct)).append("',pwd='").append(jsStr(pwd)).append("';")
+                .append("var msgEl=document.getElementById('credMsg'),pwdEl=document.getElementById('credPwd'),tg=document.getElementById('credTogglePwd'),shown=false;")
+                .append("function credMsg(m,err){if(!msgEl)return;msgEl.textContent=m||'';msgEl.className='cred-msg'+(err?' err':'');}")
+                .append("function credFallback(text,msg){try{var ta=document.createElement('textarea');ta.value=text;ta.setAttribute('readonly','');ta.style.position='fixed';ta.style.left='-9999px';ta.style.top='0';ta.style.opacity='0';document.body.appendChild(ta);ta.focus();ta.select();ta.setSelectionRange(0,text.length);var ok=document.execCommand('copy');document.body.removeChild(ta);credMsg(ok?msg:'复制失败，请长按选择复制',!ok);}catch(e){credMsg('复制失败，请长按选择复制',true);}}")
+                .append("function copyCred(text,msg){if(navigator.clipboard&&navigator.clipboard.writeText){try{var pr=navigator.clipboard.writeText(text);if(pr&&pr.then){pr.then(function(){credMsg(msg);}).catch(function(){credFallback(text,msg);});return;}credMsg(msg);return;}catch(e){}}credFallback(text,msg);}")
+                .append("var bA=document.getElementById('credCopyAcct'),bP=document.getElementById('credCopyPwd'),bAll=document.getElementById('credCopyAll');")
+                .append("if(bA)bA.onclick=function(){copyCred(acct,'账号已复制');};")
+                .append("if(bP)bP.onclick=function(){copyCred(pwd,'密码已复制');};")
+                .append("if(bAll)bAll.onclick=function(){var all='账号: '+acct+'\\n密码: '+pwd;copyCredFallback(all);};")
+                .append("function copyCredFallback(all){if(navigator.clipboard&&navigator.clipboard.writeText){try{var pr=navigator.clipboard.writeText(all);if(pr&&pr.then){pr.then(function(){credMsg('已复制全部（含账号和密码，仅用于记事/分享，登录时请分开复制粘贴）');}).catch(function(){credFallback(all,'已复制全部（含账号和密码，登录时请分开复制粘贴）');});return;}credMsg('已复制全部（含账号和密码，登录时请分开复制粘贴）');return;}catch(e){}}credFallback(all,'已复制全部（含账号和密码，登录时请分开复制粘贴）');}")
+                .append("if(tg)tg.onclick=function(){shown=!shown;if(pwdEl)pwdEl.textContent=shown?pwd:'••••••••';tg.textContent=shown?'隐藏':'显示';};")
+                .append("})();</script>");
+        return sb.toString();
+    }
+
     private static String pageHtml(Host h, String flash, boolean tls) {
         String ip = safe(h.ip(), "手机IP");
         String dev = esc(safe(h.deviceName(), "Android 手机"));
@@ -823,6 +874,8 @@ public final class LanPortal {
             sb.append("<div class=\"addr\">电脑访问地址：http://").append(esc(ip)).append(":").append(p).append("/</div>");
         }
         sb.append("</div>");
+        // 3.5.160：凭据分开复制（账号/密码纯值）+ 复制全部；兼容 HTTP 局域网与手机宽度
+        sb.append(portalCredCardHtml(h));
         if (flash != null && !flash.trim().isEmpty()) {
             String f = flash.trim();
             boolean warn = f.contains("失败") || f.contains("不支持") || f.contains("没有") || f.contains("不允许");

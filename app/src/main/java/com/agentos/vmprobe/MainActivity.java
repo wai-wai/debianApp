@@ -4557,6 +4557,166 @@ public class MainActivity extends Activity {
         }
     }
 
+    /* ===== 3.5.160：生成凭据分开复制（账号/密码纯值） + 保留复制全部 ===== */
+
+    /** 复制单个凭据纯值：去标签/换行/多余空白与不可见字符，不自动清理剪贴板，避免粘贴失败。 */
+    private void copyPureValue(String clipLabel, String rawValue, String toastMsg) {
+        String v = CredentialCopy.cleanValue(rawValue);
+        if (v.isEmpty()) {
+            toast("没有可复制的" + clipLabel);
+            return;
+        }
+        try {
+            android.content.ClipboardManager cm =
+                    (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            cm.setPrimaryClip(android.content.ClipData.newPlainText(clipLabel, v));
+            toast(toastMsg == null || toastMsg.isEmpty() ? CredentialCopy.copiedToast(clipLabel) : toastMsg);
+        } catch (Throwable t) {
+            toast("复制失败：" + t.getMessage());
+        }
+    }
+
+    /** 复制组合文本（复制全部）：保留换行，仅用于记事/分享；toast 明确提醒登录请分开复制。 */
+    private void copyCombinedValue(String clipLabel, String combinedText, String toastMsg) {
+        if (combinedText == null || combinedText.isEmpty()) {
+            toast("没有可复制的内容");
+            return;
+        }
+        try {
+            android.content.ClipboardManager cm =
+                    (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            cm.setPrimaryClip(android.content.ClipData.newPlainText(clipLabel, combinedText));
+            toast(toastMsg == null || toastMsg.isEmpty() ? CredentialCopy.copyAllToast() : toastMsg);
+        } catch (Throwable t) {
+            toast("复制失败：" + t.getMessage());
+        }
+    }
+
+    /** 凭据行小按钮：紧凑、不挤压手机宽度，48dp 可点区域由 padding 保证。 */
+    private TextView credChip(String text, int color, Runnable r) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextColor(color);
+        t.setTextSize(11.5f);
+        t.setGravity(Gravity.CENTER);
+        t.setSingleLine(true);
+        t.setMinHeight(dp(32));
+        t.setPadding(dp(8), dp(4), dp(8), dp(4));
+        pressable(t, round(PANEL_HI, LINE, 8));
+        t.setOnClickListener(v -> r.run());
+        return t;
+    }
+
+    /** 单行凭据：标签 + 纯值（密码可显示/隐藏） + 独立复制按钮。 */
+    private void addCredRow(LinearLayout parent, String label, String rawValue, boolean secret,
+                            String copyButtonText, String clipLabel, String toastMsg) {
+        final String real = CredentialCopy.cleanValue(rawValue);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.topMargin = dp(5);
+        row.setLayoutParams(rlp);
+
+        TextView lab = new TextView(this);
+        lab.setText(label);
+        lab.setTextSize(12f);
+        lab.setTextColor(DIM);
+        lab.setMinWidth(dp(58));
+        row.addView(lab);
+
+        final TextView val = new TextView(this);
+        val.setText(real);
+        val.setTextSize(13f);
+        val.setTextColor(TEXT);
+        val.setTypeface(Typeface.MONOSPACE);
+        val.setLineSpacing(dp(1), 1f);
+        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        vlp.leftMargin = dp(6);
+        row.addView(val, vlp);
+
+        if (secret) {
+            final boolean[] masked = {false};
+            final TextView toggle = credChip("隐藏", DIM, () -> { });
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tlp.leftMargin = dp(6);
+            row.addView(toggle, tlp);
+            toggle.setOnClickListener(v -> {
+                masked[0] = !masked[0];
+                val.setText(masked[0] ? "••••••••" : real);
+                toggle.setText(masked[0] ? "显示" : "隐藏");
+            });
+        }
+        TextView cp = credChip(copyButtonText, ACCENT, () ->
+                copyPureValue(clipLabel, real, toastMsg));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.leftMargin = dp(6);
+        row.addView(cp, clp);
+        parent.addView(row);
+    }
+
+    /**
+     * 账号 + 密码（+ 可选附加密钥）凭据块：账号行、密码行各自独立复制纯值，
+     * 下方保留「复制全部」用于记事/分享并带中文提醒。
+     */
+    private void addCredentialBlock(LinearLayout parent, String accountLabel, String account,
+                                    String passwordLabel, String password,
+                                    String extraLabel, String extraValue) {
+        String acct = CredentialCopy.cleanValue(account);
+        String pwd = CredentialCopy.cleanValue(password);
+        String extra = CredentialCopy.cleanValue(extraValue);
+        if (acct.isEmpty() && pwd.isEmpty() && extra.isEmpty()) return;
+        if (!acct.isEmpty() && !pwd.isEmpty()) {
+            addCredRow(parent, accountLabel, acct, false, "复制" + accountLabel, accountLabel,
+                    CredentialCopy.copiedToast(accountLabel));
+            addCredRow(parent, passwordLabel, pwd, true, "复制" + passwordLabel, passwordLabel,
+                    CredentialCopy.copiedToast(passwordLabel));
+            if (!extra.isEmpty()) {
+                addCredRow(parent, extraLabel, extra, true, "复制" + extraLabel, extraLabel,
+                        CredentialCopy.copiedToast(extraLabel));
+            }
+            final String all = !extra.isEmpty()
+                    ? CredentialCopy.combined(accountLabel, acct, passwordLabel, pwd, extraLabel, extra)
+                    : CredentialCopy.combined(accountLabel, acct, passwordLabel, pwd);
+            LinearLayout allRow = new LinearLayout(this);
+            allRow.setOrientation(LinearLayout.HORIZONTAL);
+            allRow.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams allLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            allLp.topMargin = dp(8);
+            TextView allBtn = credChip("复制全部", ACCENT, () ->
+                    copyCombinedValue("账号和密码", all, CredentialCopy.copyAllToast()));
+            allRow.addView(allBtn);
+            parent.addView(allRow, allLp);
+            addCredHint(parent);
+        } else {
+            // 单项凭据（管理令牌 / API Key / 访问口令 / 公钥 / 推流密钥等）：同样只复制纯值
+            if (!pwd.isEmpty()) {
+                addCredRow(parent, passwordLabel, pwd, true, "复制" + passwordLabel, passwordLabel,
+                        CredentialCopy.copiedToast(passwordLabel));
+            }
+            if (!extra.isEmpty()) {
+                addCredRow(parent, extraLabel, extra, true, "复制" + extraLabel, extraLabel,
+                        CredentialCopy.copiedToast(extraLabel));
+            }
+        }
+    }
+
+    private void addCredHint(LinearLayout parent) {
+        TextView hint = new TextView(this);
+        hint.setText(CredentialCopy.SPLIT_HINT + "；" + CredentialCopy.COPY_ALL_HINT);
+        hint.setTextColor(DIM);
+        hint.setTextSize(11f);
+        hint.setLineSpacing(dp(2), 1f);
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hlp.topMargin = dp(5);
+        parent.addView(hint, hlp);
+    }
+
     /** 把输入框里还没发送的内容推进 pty（不加回车），控制键要用 */
     private void flushTermInput() {
         if (termInput == null || !termRunning) return;
@@ -16937,18 +17097,15 @@ public class MainActivity extends Activity {
         w.setLineSpacing(dp(3), 1f);
         box.addView(w);
         /* 3.4.91：控制端 secret 展示/复制（本 App 请求 9090 会自动带上） */
-        final String msec = mihomoSecret();
+        final String msec = CredentialCopy.cleanValue(mihomoSecret());
         if (!msec.isEmpty()) {
-            TextView secTv = new TextView(this);
-            secTv.setText("控制台 Secret：" + msec + "\n点一下复制；浏览器/脚本访问 9090 时要填这个（本 App 已自动带上）");
-            secTv.setTextColor(DIM);
-            secTv.setTextSize(11.5f);
-            secTv.setLineSpacing(dp(2), 1f);
-            secTv.setPadding(0, dp(6), 0, 0);
-            secTv.setOnClickListener(v -> {
-                copyText("控制台 Secret", msec);
-            });
-            box.addView(secTv);
+            addCredentialBlock(box, "", "", "控制台 Secret", msec, "", "");
+            TextView secHint = new TextView(this);
+            secHint.setText("浏览器/脚本访问 9090 时要填这个（本 App 已自动带上）");
+            secHint.setTextColor(DIM);
+            secHint.setTextSize(11.5f);
+            secHint.setPadding(0, dp(4), 0, 0);
+            box.addView(secHint);
         }
         /* 3.5.24：代理总开关——关闭时停掉 mihomo（7890/9090 都不监听），开启时重写配置再拉起；安装后默认关闭 */
         final TextView power = ghostBtn("代理总开关：正在检查…", DIM, v -> {
@@ -21382,26 +21539,21 @@ public class MainActivity extends Activity {
             LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             glp.topMargin = dp(10);
+            final String gAcct = CredentialCopy.cleanValue(GITEA_USER);
+            final String gPwd = CredentialCopy.cleanValue(giteaPwd());
             TextView gw = new TextView(this);
-            gw.setText("登录：用户名 " + GITEA_USER + " · 密码 " + giteaPwd() + "\n"
-                    + "这台 Git 是你自己的，密码只存在这台手机上；忘了就点右边重设，"
+            gw.setText("登录：这台 Git 是你自己的，密码只存在这台手机上；忘了就点右边重设，"
                     + "不用重装，建好的仓库也不受影响。");
             gw.setTextColor(TEXT);
             gw.setTextSize(12f);
             gw.setLineSpacing(dp(3), 1f);
             gbox.addView(gw);
+            addCredentialBlock(gbox, "账号", gAcct, "密码", gPwd, "", "");
             LinearLayout grow = new LinearLayout(this);
             grow.setOrientation(LinearLayout.HORIZONTAL);
             LinearLayout.LayoutParams grlp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             grlp.topMargin = dp(8);
-            grow.addView(svcBtn("复制账号密码", DIM, () -> {
-                android.content.ClipboardManager cm = (android.content.ClipboardManager)
-                        getSystemService(CLIPBOARD_SERVICE);
-                cm.setPrimaryClip(android.content.ClipData.newPlainText("Gitea 账号",
-                        GITEA_USER + " / " + giteaPwd()));
-                toast("已复制 " + GITEA_USER + " / " + giteaPwd());
-            }), weightLp(1));
             grow.addView(svcBtn("改密码", ACCENT, () -> promptGiteaPwd()), weightLp(1));
             gbox.addView(grow, grlp);
             svcBody.addView(gbox, glp);
@@ -21421,25 +21573,20 @@ public class MainActivity extends Activity {
             TextView aw = new TextView(this);
             aw.setText(secret.isEmpty()
                     ? "连接信息：还没读到 RPC 密钥（这台是 0.87.0 之前装的？重装一次这个模板就会生成）"
-                    : "连接信息\nRPC　　http://127.0.0.1:6801/jsonrpc\n密钥　　" + secret + "\n"
+                    : "连接信息\nRPC　　http://127.0.0.1:6801/jsonrpc\n"
                     + "点下面那颗「打开 AriaNg」就是配好的下载器，不用再填地址和密钥；"
-                    + "想手填就在 AriaNg 的「设置 → RPC」里填这两样。");
+                    + "想手填就在 AriaNg 的「设置 → RPC」里填上面的地址和密钥。");
             aw.setTextColor(TEXT);
             aw.setTextSize(12f);
             aw.setLineSpacing(dp(3), 1f);
             abox.addView(aw);
             if (!secret.isEmpty()) {
+                addCredentialBlock(abox, "", "", "RPC 密钥", secret, "", "");
                 LinearLayout arow = new LinearLayout(this);
                 arow.setOrientation(LinearLayout.HORIZONTAL);
                 LinearLayout.LayoutParams arlp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 arlp.topMargin = dp(8);
-                arow.addView(svcBtn("复制密钥", DIM, () -> {
-                    android.content.ClipboardManager cm = (android.content.ClipboardManager)
-                            getSystemService(CLIPBOARD_SERVICE);
-                    cm.setPrimaryClip(android.content.ClipData.newPlainText("aria2 RPC 密钥", secret));
-                    toast("已复制 RPC 密钥");
-                }), weightLp(1));
                 arow.addView(svcBtn("复制 RPC 地址", DIM, () -> {
                     android.content.ClipboardManager cm = (android.content.ClipboardManager)
                             getSystemService(CLIPBOARD_SERVICE);
@@ -23367,10 +23514,10 @@ public class MainActivity extends Activity {
                 break;
             default: return null;
         }
-        final String pwd = authPwdOf(key);
+        final String pwd = CredentialCopy.cleanValue(authPwdOf(key));
         if (pwd.isEmpty()) return null;
         final String owncastKey = "owncast".equals(key)
-                ? readSmall(fileInRootfs("/opt/owncast/.stream-key")).trim() : "";
+                ? CredentialCopy.cleanValue(readSmall(fileInRootfs("/opt/owncast/.stream-key"))) : "";
         int tlsP = httpsProxyPortOfKey(key);
         String tlsTip = "";
         if (tlsP > 0 && caddyTlsOn()
@@ -23390,28 +23537,57 @@ public class MainActivity extends Activity {
         lp.topMargin = dp(10);
         box.setLayoutParams(lp);
         TextView tv = new TextView(this);
-        tv.setText(title + " · 登录与安全\n" + acct + pwd
-                + (owncastKey.isEmpty() ? "" : "\n推流密钥  " + owncastKey)
-                + "\n" + note + "，仅保存在这台手机上" + tlsTip);
-        tv.setTextSize(13);
+        tv.setText(title + " · 登录与安全");
+        tv.setTextSize(14f);
         tv.setTextColor(TEXT);
-        tv.setLineSpacing(dp(2), 1f);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
         box.addView(tv);
-        final boolean rdKey = "rustdesk".equals(key);
-        final String acctCopy;
-        if (rdKey) acctCopy = pwd;
-        else if (!owncastKey.isEmpty()) acctCopy = "admin\n" + pwd + "\n推流密钥：" + owncastKey;
-        else if (acct.startsWith("管理令牌") || acct.startsWith("管理口令")) acctCopy = pwd;
-        else if ("shiori".equals(key)) acctCopy = "shiori\n" + pwd;
-        else if ("linkace".equals(key)) acctCopy = "admin@example.com\n" + pwd;
-        else if ("pocketbase".equals(key)) acctCopy = "admin@pocketbase.local\n" + pwd;
-        else if ("sshwifty".equals(key)) acctCopy = pwd;
-        else acctCopy = "admin\n" + pwd;
-        TextView cp = ghostBtn(rdKey ? "复制公钥" : "复制账号密码", ACCENT, v -> {
-            copyText(rdKey ? "公钥" : "账号密码", acctCopy);
-        });
-        box.addView(cp);
+        String singleLabel = authSingleSecretLabel(key);
+        if (singleLabel != null) {
+            addCredentialBlock(box, "", "", singleLabel, pwd, "", "");
+        } else {
+            addCredentialBlock(box, "账号", authAccountOf(key), "密码", pwd,
+                    owncastKey.isEmpty() ? "" : "推流密钥", owncastKey);
+        }
+        TextView noteTv = new TextView(this);
+        noteTv.setText(note + "，仅保存在这台手机上" + tlsTip);
+        noteTv.setTextColor(DIM);
+        noteTv.setTextSize(11.5f);
+        noteTv.setLineSpacing(dp(2), 1f);
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        nlp.topMargin = dp(6);
+        box.addView(noteTv, nlp);
         return box;
+    }
+
+    /** 3.5.160：单项密钥类凭据（只有一项，不是账号+密码）；返回展示标签，账号密码类返回 null。 */
+    private static String authSingleSecretLabel(String key) {
+        if (key == null) return null;
+        switch (key) {
+            case "vaultwarden": return "管理令牌";
+            case "shlink": return "API Key";
+            case "picoshare": return "管理口令";
+            case "sshwifty": return "访问口令";
+            case "rustdesk": return "公钥";
+            default: return null;
+        }
+    }
+
+    /** 3.5.160：服务登录账号纯值（密码由 authPwdOf 提供）。 */
+    private static String authAccountOf(String key) {
+        if (key == null) return "admin";
+        switch (key) {
+            case "shiori": return "shiori";
+            case "linkace":
+            case "beszel":
+            case "homebox":
+            case "linkstack": return "admin@example.com";
+            case "pocketbase": return "admin@pocketbase.local";
+            case "goatcounter": return "admin@goatcounter.local";
+            case "cloudreve": return "admin@cloudreve.org";
+            default: return "admin";
+        }
     }
 
     private static final class AuthHttp {
@@ -24549,17 +24725,13 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = dp(10);
         apInfoView = new TextView(this);
-        apInfoView.setText("后台账号  admin / " + pwdF + (isDefault ? "（默认）" : "（随机密码）")
-                + "\n点一下复制；「换一个」生成新密码并立刻写进站点库");
+        apInfoView.setText("后台账号与密码（" + (isDefault ? "默认密码，建议随机重置" : "随机密码")
+                + "）·「换一个」生成新密码并立刻写进站点库");
         apInfoView.setTextColor(TEXT);
         apInfoView.setTextSize(12f);
-        apInfoView.setOnClickListener(v -> {
-            android.content.ClipboardManager cm = (android.content.ClipboardManager)
-                    getSystemService(CLIPBOARD_SERVICE);
-            cm.setPrimaryClip(android.content.ClipData.newPlainText("后台密码", pwdF));
-            toast("已复制后台密码");
-        });
+        apInfoView.setLineSpacing(dp(2), 1f);
         box.addView(apInfoView);
+        addCredentialBlock(box, "账号", "admin", "密码", pwdF, "", "");
         TextView act = new TextView(this);
         act.setText(isDefault ? "随机重置（推荐） ›" : "换一个 ›");
         act.setTextColor(ACCENT);
@@ -26102,7 +26274,6 @@ public class MainActivity extends Activity {
                     sshDlgInfo.setVisibility(View.VISIBLE);
                     sshDlgInfo.setText("地址  " + ip + ":" + SSH_PORT
                             + "\n用户  root"
-                            + "\n密码  " + pwd
                             + "\n命令  ssh -p " + SSH_PORT + " root@" + ip);
                 } else {
                     sshDlgInfo.setVisibility(View.GONE);
@@ -26110,12 +26281,12 @@ public class MainActivity extends Activity {
                 if (sshDlgLinks == null) return;
                 sshDlgLinks.removeAllViews();
                 if (alive) {
+                    addCredentialBlock(sshDlgLinks, "账号", "root", "密码", pwd, "", "");
                     TextView off = ghostLine("关闭 SSH ›", () -> setSshEnabled(false));
                     off.setTextColor(WARN);
                     sshDlgLinks.addView(off);
                     sshDlgLinks.addView(ghostLine("复制连接命令", () ->
                             copyText("SSH 命令", "ssh -p " + SSH_PORT + " root@" + ip)));
-                    sshDlgLinks.addView(ghostLine("复制密码", () -> copyText("SSH 密码", sshPassword())));
                     sshDlgLinks.addView(ghostLine("换一个密码（重置）", () -> {
                         getSharedPreferences(SSH_PREF, MODE_PRIVATE).edit()
                                 .putString("pwd", randomPwd(12)).apply();
@@ -26555,9 +26726,9 @@ public class MainActivity extends Activity {
                 if (apInfoView == null || apInfoView.getParent() == null) return;
                 String out = svcOutView != null ? svcOutView.getText().toString() : "";
                 if (out.contains("PWD-SET")) {
-                    apInfoView.setText("后台账号  admin / " + newPwd + "（随机密码）"
-                            + "\n点一下复制；「换一个」生成新密码并立刻写进站点库");
                     toast("后台密码已随机重置");
+                    // 3.5.160：重建详情卡片，让账号/密码行与「复制全部」都换成新密码
+                    if (svcCur != null && !isFinishing() && !isDestroyed()) renderSvcPage();
                 }
             }, 3500);
         } catch (Throwable t) {
@@ -26920,7 +27091,7 @@ public class MainActivity extends Activity {
             certTv.setText("HTTPS 未能启动：" + httpsWhy + "，点这里重试");
             certTv.setTextColor(WARN);
         }
-        credTv.setText("账号：agentos · 密码：" + lanPortalPassword() + "\n点一下复制账号密码");
+        credTv.setText("内网服务台登录（Basic Auth · 账号 agentos）");
         pathTv.setText("共享文件夹：/root/share（点一下复制）");
     }
 
@@ -26959,6 +27130,7 @@ public class MainActivity extends Activity {
         credTv.setLineSpacing(dp(2), 1f);
         credTv.setPadding(0, dp(10), 0, 0);
         box.addView(credTv);
+        addCredentialBlock(box, "账号", "agentos", "密码", lanPortalPassword(), "", "");
 
         TextView pathTv = new TextView(this);
         pathTv.setTextSize(12.5f);
@@ -27062,8 +27234,9 @@ public class MainActivity extends Activity {
                 refreshDialogUi.run();
             }
         });
-        credTv.setOnClickListener(v -> copyText("内网服务台账号密码",
-                "账号：agentos\n密码：" + lanPortalPassword()));
+        credTv.setOnClickListener(v -> copyCombinedValue("内网服务台账号和密码",
+                CredentialCopy.combined("账号", "agentos", "密码", lanPortalPassword()),
+                CredentialCopy.copyAllToast()));
         pathTv.setOnClickListener(v -> copyText("共享文件夹路径", "/root/share"));
         toggle.setOnClickListener(v -> {
             if (LanPortal.port() > 0) {
