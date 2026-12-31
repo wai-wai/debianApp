@@ -1,0 +1,18 @@
+# 3.5.158 夜间回归记录（2026-12-31）
+
+## 本轮已完成
+- 主 App 3.5.158 / 449 clean 构建（`artifacts/3.5.158-main/AgentOS-3.5.158-debug.apk`，192,304,594 B，SHA-256 `f7c7126fa85cecd93dadc3d0f6d42cb8d300a7a44da77edb9535869ebc1cad54`，MD5 `7469881f83faaa9c47a1d08d24a6d621`）；aapt versionCode 449 / versionName 3.5.158；分卷 `artifacts/apk-parts-3.5.158/`（manifest + 12 卷）。
+- 主机 harness `artifacts/3.5.158-integration/hostmatch/HttpsPortalHarness.java` 25 PASS / 0 FAIL（PortalHttpsPolicy 真值表 + MainActivity HTTPS 接线断言）。
+- Gitee Release `https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.158`：13 附件 `4490609,4490632,4490638,4490643,4490646,4490655,4490661,4490669,4490676,4490682,4490687,4490692,4490694`；匿名逐卷校验 `ALL_ATTACHMENTS_MATCH=True count=13 total_part_bytes=192304594 manifest_sha256=f7c7126f...ad54`；已清 v3.5.157 旧附件（11 个删除成功，剩 0）；仓库保留 v3.5.157 / v3.5.158 两版发布记录。
+- 平板 `192.168.0.142:5555`（HONOR HEY2-W09）3.5.158 / 449 安装成功：lastUpdateTime `2026-12-31 22:56:09`，`base.apk` SHA-256 `f7c7126f...ad54` 与发布包一致；确认页按「继续 → 勾选风险 → 继续安装 → 250601 → 回车」。
+- 平板 LanPortal：HTTP 8087 / HTTPS 8446 Basic auth 200（无认证 401）、HTTPS 8443/8444 200、HTTP 8090/8091 200；`openssl s_client -CAfile` 校验 8443/8446 `Verification: OK`。关闭→重开 HTTPS：8443/8444/8090 停听后恢复；8446/8087 保持可用；`force-stop` 重启后 8087/8446/8443/8091 自动恢复。我的卡「已开启（已探测）· 影视站 8444」、HTTPS 弹窗「已开启（已探测 HTTPS 入口可用）· 门户 8443/影视站 8444」、首页电脑访问卡「运行中 · HTTP :8087 · HTTPS :8446 · 端口监听正常」。
+- 平板 maccms 自检修复：服务详情显示 pid 18416、内存 124.1 MB/CPU 2%/10 进程；自检 `✓ 目录在`、`✓ 端口 8091 有人听（pid 18416…）`；无 `Syntax error "fi"`、无端口假告警。守卫 14 项：启动自动修 `22:56:35 changed=1 ok=true`，重新体检 23:01:08 通过，手动一键修复 23:01:24 `changed=1 ok=true`（SITE-GUARD-* 全链通过），列表全 ✓（模板缓存已清空）。
+- 截图：`artifacts/3.5.155-real/ui/PAD_158_me_https_probe_ok.png`、`PAD_158_https_dialog_probe_ok.png`、`PAD_158_home_ok_cards2.png`、`PAD_158_lanportal_dialog_https_ok.png`、`PAD_158_https_after_off.png`、`PAD_158_https_after_on.png`、`PAD_158_maccms_selfcheck_fixed.png`、`PAD_158_guard_repair_done.png`。
+- 文档：`tools/release-3.5.158.md`、`dist/app-update.json`、README P274、roadmap 130。
+
+## 本轮未完成 / 下轮待办
+- 2020ba9a、KBUSQGGE998HH6R4（V1986A）、d803a8e7（X21A）尚未升级 3.5.158；V2055A 仍被 PDF 阅读器占用未装。
+- 2020 重点复测（3.5.158 自检无 `fi`/无 python3 端口不误报、守卫 14 项一键修复/导出日志、maccms 离页 EP2→EP3→EP4 连续后台自动连播/取消/超时提示、浅/深色 UI）未做。
+- d803/KBUS 接收端 1.0.27 86 项 E2E + 字幕 16 + 音频续播/队列编辑预取未做。
+- 平板安装队列杀进程恢复/重试、宽屏浅/深色 UI 补充截图本轮未重做；历史 3.5.157 已装成 maccms 的失败证据保留在 `artifacts/3.5.157-real/pad-maccms-failure/`。
+- 已知：`/tmp/agentos-svc-8091.log` 残留升级前重复拉起 nginx 的 `bind() Address already in use` 历史片段，服务运行与自检已正常；后续可在服务成功重启后截断历史日志。
