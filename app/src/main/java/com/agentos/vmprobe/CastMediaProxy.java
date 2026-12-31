@@ -6,6 +6,9 @@ import android.webkit.CookieManager;
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -13,6 +16,7 @@ import java.net.HttpURLConnection;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.URI;
 import java.net.URL;
 import java.net.URLDecoder;
 import java.nio.ByteBuffer;
@@ -327,7 +331,8 @@ final class CastMediaProxy {
                                               String reuseSessionId, String reuseToken, String cookieOverride)
             throws IOException {
         if (info == null || info.url == null || info.url.isEmpty()) throw new IOException("没有媒体地址");
-        if (!isHttpUrl(info.url)) throw new IOException("不支持的媒体地址");
+        boolean localFile = isLocalFileUrl(info.url);
+        if (!isHttpUrl(info.url) && !localFile) throw new IOException("不支持的媒体地址");
         String kind = info.kind != null && !info.kind.isEmpty() ? info.kind : kindForUrl(info.url);
         if (kind.isEmpty()) throw new IOException("仅支持 m3u8 / mpd / mp4 / flv / mkv");
         if (lanIp == null || lanIp.isEmpty()) throw new IOException("没有可用的局域网地址");
@@ -338,9 +343,9 @@ final class CastMediaProxy {
         if (sessions.containsKey(sid)) sid = randomHex(8);
         boolean reusableToken = reuseToken.matches("[A-Za-z0-9_-]{16,64}");
         String token = reusableToken ? reuseToken : randomToken(16);
-        String ref = (referer == null || referer.isEmpty()) ? originOf(info.url) : referer;
+        String ref = (referer == null || referer.isEmpty()) ? (localFile ? "" : originOf(info.url)) : referer;
         String ua = (userAgent == null || userAgent.isEmpty()) ? "Mozilla/5.0" : userAgent;
-        String cookie = !cookieOverride.isEmpty() ? cookieOverride : captureCookie(info.url);
+        String cookie = !cookieOverride.isEmpty() ? cookieOverride : (localFile ? "" : captureCookie(info.url));
         String base = "http://" + lanIp + ":" + p;
         Session s = new Session(sid, token, info.url, kind, info.title == null ? "" : info.title,
                 ref, ua, cookie, base);
@@ -355,7 +360,8 @@ final class CastMediaProxy {
         String subName = "";
         String subMime = "";
         String subLang = "zh-CN";
-        if (info.subtitleUrl != null && !info.subtitleUrl.isEmpty() && isHttpUrl(info.subtitleUrl)) {
+        if (info.subtitleUrl != null && !info.subtitleUrl.isEmpty()
+                && (isHttpUrl(info.subtitleUrl) || isLocalFileUrl(info.subtitleUrl))) {
             String subExt = subtitleExtFor(info.subtitleUrl, info.subtitleMime);
             String subRid = ridFor(s, info.subtitleUrl);
             s.resources.putIfAbsent(subRid, info.subtitleUrl);
@@ -435,7 +441,7 @@ final class CastMediaProxy {
     }
 
     private String proxyUrl(Session s, String url, String fallbackExt) {
-        if (url == null || !isHttpUrl(url)) return null;
+        if (url == null || (!isHttpUrl(url) && !isLocalFileUrl(url))) return null;
         String rid = ridFor(s, url);
         String name = safeName(url, fallbackExt);
         return s.baseUrl + "/c/" + s.id + "/" + s.token + "/r/" + rid + "/" + name;
@@ -898,6 +904,12 @@ final class CastMediaProxy {
                 } catch (Throwable ignored) {
                 }
             }
+            if (o != null && o.stream != null) {
+                try {
+                    o.stream.close();
+                } catch (Throwable ignored) {
+                }
+            }
         }
     }
 
@@ -956,6 +968,7 @@ final class CastMediaProxy {
     // ------------------------------------------------------------------
 
     private Origin openOrigin(Session s, String url, String range) throws IOException {
+        if (isLocalFileUrl(url)) return openLocalFile(url, range);
         String cur = url;
         int redirects = 0;
         while (redirects < 5) {
@@ -1013,6 +1026,7 @@ final class CastMediaProxy {
     }
 
     private boolean isAllowedTarget(Session s, String url) {
+        if (isLocalFileUrl(url)) return isLocalFileUrl(s.sourceUrl);
         if (!isHttpUrl(url)) return false;
         String host = hostOf(url);
         if (host.isEmpty()) return false;
@@ -1357,6 +1371,104 @@ final class CastMediaProxy {
         if (url == null) return false;
         String low = url.trim().toLowerCase(Locale.US);
         return low.startsWith("http://") || low.startsWith("https://");
+    }
+
+    /** 3.5.153：LanPortal 不可用时的直连本地文件代理兜底（仅限快照记录的共享文件与字幕）。 */
+    private static boolean isLocalFileUrl(String url) {
+        if (url == null) return false;
+        String low = url.trim().toLowerCase(Locale.US);
+        return low.startsWith("file:");
+    }
+
+    private static final class BoundedInputStream extends FilterInputStream {
+        private long remaining;
+
+        BoundedInputStream(InputStream in, long limit) {
+            super(in);
+            remaining = Math.max(0L, limit);
+        }
+
+        @Override public int read() throws IOException {
+            if (remaining <= 0) return -1;
+            int b = super.read();
+            if (b >= 0) remaining--;
+            return b;
+        }
+
+        @Override public int read(byte[] b, int off, int len) throws IOException {
+            if (remaining <= 0) return -1;
+            int n = super.read(b, off, (int) Math.min(len, remaining));
+            if (n > 0) remaining -= n;
+            return n;
+        }
+    }
+
+    private Origin openLocalFile(String url, String range) throws IOException {
+        File f;
+        try {
+            f = new File(new URI(url));
+        } catch (Throwable e) {
+            try {
+                f = new File(URLDecoder.decode(url.substring(5), "UTF-8"));
+            } catch (Throwable e2) {
+                throw new IOException("bad local file url");
+            }
+        }
+        if (!f.isFile()) throw new IOException("local file missing");
+        long total = f.length();
+        long start = 0;
+        long end = total - 1;
+        boolean partial = false;
+        Origin o = new Origin();
+        if (range != null && range.trim().toLowerCase(Locale.US).startsWith("bytes=")) {
+            String spec = range.trim().substring(6);
+            int comma = spec.indexOf(',');
+            if (comma >= 0) spec = spec.substring(0, comma);
+            int dash = spec.indexOf('-');
+            if (dash < 0) { o.code = 416; o.contentRange = "bytes */" + total; return o; }
+            String a = spec.substring(0, dash).trim();
+            String b = spec.substring(dash + 1).trim();
+            try {
+                if (a.isEmpty()) {
+                    long suffix = Long.parseLong(b);
+                    if (suffix <= 0) { o.code = 416; o.contentRange = "bytes */" + total; return o; }
+                    start = Math.max(0, total - suffix);
+                    end = total - 1;
+                } else {
+                    start = Long.parseLong(a);
+                    if (!b.isEmpty()) end = Math.min(total - 1, Long.parseLong(b));
+                }
+            } catch (Throwable e) {
+                o.code = 416; o.contentRange = "bytes */" + total; return o;
+            }
+            if (start < 0 || start >= total || end < start) {
+                o.code = 416;
+                o.contentRange = "bytes */" + total;
+                o.acceptRanges = "bytes";
+                return o;
+            }
+            partial = true;
+        }
+        long len = Math.max(0L, end - start + 1);
+        FileInputStream fis = new FileInputStream(f);
+        long skip = start;
+        while (skip > 0) {
+            long s = fis.skip(skip);
+            if (s <= 0) {
+                if (fis.read() < 0) break;
+                s = 1;
+            }
+            skip -= s;
+        }
+        o.code = partial ? 206 : 200;
+        o.finalUrl = url;
+        o.contentType = guessMime(f.getName());
+        o.contentLength = String.valueOf(len);
+        o.contentRange = partial ? ("bytes " + start + "-" + end + "/" + total) : "";
+        o.acceptRanges = "bytes";
+        o.contentEncoding = "";
+        o.stream = new BoundedInputStream(fis, len);
+        return o;
     }
 
     private static String hostOf(String url) {

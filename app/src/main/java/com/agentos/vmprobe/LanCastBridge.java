@@ -1138,7 +1138,222 @@ public final class LanCastBridge {
         return k.equalsIgnoreCase(CastManualStore.keyOf(d));
     }
 
-    private static void ensureEndListener() {
+    /** 3.5.153：直连会话进程重建结果（供 CastService 更新恢复 URL/判断是否需重下）。 */
+    public static final class DirectRestoreResult {
+        public boolean ok;
+        public String error = "";
+        public String url = "";
+        public String token = "";
+        public String filename = "";
+        public boolean urlChanged;
+        public boolean nextReady;
+        public String nextRel = "";
+        public String nextTitle = "";
+    }
+
+    /** 3.5.153：本地文件代理兜底时解析到的字幕文件。 */
+    public static final class LocalSubtitle {
+        public File file;
+        public String name = "";
+        public String mime = "";
+    }
+
+    static File shareFileForRel(Context ctx, String rel) {
+        if (ctx == null || rel == null) return null;
+        String clean = rel.trim().replace('\\', '/');
+        while (clean.startsWith("/")) clean = clean.substring(1);
+        if (clean.isEmpty() || clean.contains("..")) return null;
+        try {
+            File root = new File(ctx.getFilesDir(), "rootfs/root/share");
+            File f = new File(root, clean);
+            String rp = root.getCanonicalPath();
+            String fp = f.getCanonicalPath();
+            if (!fp.startsWith(rp + File.separator)) return null;
+            return f.isFile() ? f : null;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    static String mediaMimeForName(String name) {
+        String low = name == null ? "" : name.toLowerCase(Locale.ROOT);
+        if (low.endsWith(".mp4") || low.endsWith(".m4v")) return "video/mp4";
+        if (low.endsWith(".mkv")) return "video/x-matroska";
+        if (low.endsWith(".webm")) return "video/webm";
+        if (low.endsWith(".mov")) return "video/quicktime";
+        if (low.endsWith(".ts")) return "video/mp2t";
+        if (low.endsWith(".flv")) return "video/x-flv";
+        if (low.endsWith(".avi")) return "video/x-msvideo";
+        if (low.endsWith(".mp3")) return "audio/mpeg";
+        if (low.endsWith(".aac")) return "audio/aac";
+        if (low.endsWith(".m4a")) return "audio/mp4";
+        if (low.endsWith(".flac")) return "audio/flac";
+        if (low.endsWith(".wav")) return "audio/wav";
+        if (low.endsWith(".ogg")) return "audio/ogg";
+        if (low.endsWith(".jpg") || low.endsWith(".jpeg")) return "image/jpeg";
+        if (low.endsWith(".png")) return "image/png";
+        if (low.endsWith(".webp")) return "image/webp";
+        if (low.endsWith(".gif")) return "image/gif";
+        return "application/octet-stream";
+    }
+
+    static String mediaKindFor(String mime, String name) {
+        String m = mime == null ? "" : mime.toLowerCase(Locale.ROOT);
+        if (m.startsWith("audio/") || AudioResumePolicy.isAudio("", name == null ? "" : name)) return "audio";
+        if (m.startsWith("image/")) return "image";
+        String low = name == null ? "" : name.toLowerCase(Locale.ROOT);
+        if (low.endsWith(".mp3") || low.endsWith(".aac") || low.endsWith(".m4a") || low.endsWith(".flac")
+                || low.endsWith(".wav") || low.endsWith(".ogg")) return "audio";
+        if (low.endsWith(".jpg") || low.endsWith(".jpeg") || low.endsWith(".png") || low.endsWith(".webp")
+                || low.endsWith(".gif")) return "image";
+        return "video";
+    }
+
+    static LocalSubtitle resolveLocalSubtitle(File video, String rel, String kind) {
+        LocalSubtitle out = new LocalSubtitle();
+        if (video == null) return out;
+        try {
+            SubtitlePick p = resolveSubtitle(video, rel == null ? video.getName() : rel,
+                    kind == null || kind.isEmpty() ? "video" : kind, "auto");
+            if (p != null && p.file != null && p.file.isFile()) {
+                out.file = p.file;
+                out.name = p.name == null ? p.file.getName() : p.name;
+                out.mime = p.mime == null ? subtitleMimeFor(out.name) : p.mime;
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
+    /**
+     * 3.5.153：进程重建后按快照重建 LanPortal 直连 active（当前 token + 播放列表 + Next 第二路 token + 字幕），
+     * 复用旧 token 尽量保持 URL 稳定；文件缺失/路径越界返回 ok=false 由 CastService 决定降级。
+     */
+    static DirectRestoreResult restoreDirectSession(Context ctx, CastActiveSessionStore.Snapshot snap,
+                                                    String lanIp, int portalPort) {
+        DirectRestoreResult res = new DirectRestoreResult();
+        if (ctx == null || snap == null) { res.error = "快照为空"; return res; }
+        if (lanIp == null || lanIp.isEmpty() || portalPort <= 0) {
+            res.error = "内网服务台端口不可用";
+            return res;
+        }
+        if (!PAGE_URL.equals(safeStr(snap.pageUrl))) {
+            res.error = "非内网页直连会话";
+            return res;
+        }
+        String histRel = safeStr(snap.histPath).replace('\\', '/').trim();
+        while (histRel.startsWith("/")) histRel = histRel.substring(1);
+        File cur = shareFileForRel(ctx, histRel);
+        if (cur == null) {
+            res.error = "共享文件不存在";
+            return res;
+        }
+        String curMime = snap.directMime == null || snap.directMime.trim().isEmpty()
+                ? mediaMimeForName(cur.getName()) : snap.directMime.trim();
+        String kind = snap.histKind == null || snap.histKind.trim().isEmpty()
+                ? mediaKindFor(curMime, cur.getName()) : snap.histKind.trim();
+
+        List<File> pFiles = new ArrayList<>();
+        List<String> pRels = new ArrayList<>();
+        List<String> pMimes = new ArrayList<>();
+        if (snap.histQueue != null) {
+            for (String one : snap.histQueue) {
+                String q = safeStr(one).replace('\\', '/').trim();
+                while (q.startsWith("/")) q = q.substring(1);
+                File f = shareFileForRel(ctx, q);
+                if (f == null) continue;
+                pFiles.add(f);
+                pRels.add(q);
+                pMimes.add(mediaMimeForName(f.getName()));
+            }
+        }
+        int idx = -1;
+        for (int i = 0; i < pFiles.size(); i++) {
+            if (pFiles.get(i).getAbsolutePath().equals(cur.getAbsolutePath())) { idx = i; break; }
+        }
+        if (idx < 0) {
+            pFiles.add(cur);
+            pRels.add(histRel);
+            pMimes.add(curMime);
+            idx = pFiles.size() - 1;
+        }
+
+        String oldUrl = safeStr(snap.sourceUrl);
+        String token = "";
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("/castmedia/([A-Za-z0-9_-]{8,128})/").matcher(oldUrl);
+        if (m.find()) token = m.group(1);
+        if (token.isEmpty()) token = randomHex(12);
+        long expiresAt = System.currentTimeMillis() + TOKEN_TTL_MS;
+        TokenMedia curMedia = new TokenMedia(cur, cur.getName(), curMime, token, expiresAt);
+        String url = "http://" + lanIp + ":" + portalPort + "/castmedia/" + token + "/"
+                + urlEncPath(cur.getName());
+
+        SubtitlePick pick = resolveSubtitle(cur, histRel, kind, "auto");
+        boolean hasSub = pick != null && pick.file != null && pick.file.isFile() && !"none".equals(pick.mode);
+        String subToken = hasSub ? randomHex(10) : "";
+        String subUrl = hasSub ? ("http://" + lanIp + ":" + portalPort + "/subtitle/" + subToken + "/"
+                + urlEncPath(pick.name)) : "";
+
+        Active a = new Active(curMedia, url, System.currentTimeMillis(), cur.getAbsolutePath(), kind,
+                safeStr(snap.deviceUdn), idx,
+                hasSub ? pick.mode : "none", hasSub ? pick.file : null,
+                hasSub ? pick.name : "", hasSub ? pick.mime : "", "zh-CN", subToken,
+                pFiles, pRels, pMimes,
+                snap.histPlayMode == null ? "seq" : snap.histPlayMode,
+                safeStr(snap.histId), lanIp, portalPort);
+        a.subtitleState = hasSub ? "loading" : "none";
+
+        // 恢复 Next 预载 token（优先使用快照推导的 nextRel；不存在则不发 clearNext）。
+        String nextRel = snap.nextRel == null ? "" : snap.nextRel.replace('\\', '/').trim();
+        while (nextRel.startsWith("/")) nextRel = nextRel.substring(1);
+        String nextTitle = safeStr(snap.nextTitle);
+        if (!nextRel.isEmpty()) {
+            File nf = shareFileForRel(ctx, nextRel);
+            if (nf != null && (!nf.getAbsolutePath().equals(cur.getAbsolutePath()))) {
+                String nMime = mediaMimeForName(nf.getName());
+                String nTok = randomHex(10);
+                String nUrl = "http://" + lanIp + ":" + portalPort + "/castmedia/" + nTok + "/"
+                        + urlEncPath(nf.getName());
+                String nKind = mediaKindFor(nMime, nf.getName());
+                SubtitlePick np = resolveSubtitle(nf, nextRel, nKind, "auto");
+                boolean hasNSub = np != null && np.file != null && np.file.isFile() && !"none".equals(np.mode);
+                String nSubTok = hasNSub ? randomHex(10) : "";
+                a.nextMedia = new TokenMedia(nf, nf.getName(), nMime, nTok, expiresAt);
+                a.nextUrl = nUrl;
+                a.nextRel = nextRel;
+                a.nextTitle = nextTitle.isEmpty() ? nf.getName() : nextTitle;
+                if (hasNSub) {
+                    a.nextSubtitleFile = np.file;
+                    a.nextSubtitleName = np.name;
+                    a.nextSubtitleMime = np.mime;
+                    a.nextSubtitleToken = nSubTok;
+                    a.nextSubtitleUrl = "http://" + lanIp + ":" + portalPort + "/subtitle/" + nSubTok + "/"
+                            + urlEncPath(np.name);
+                }
+                res.nextReady = true;
+                res.nextRel = nextRel;
+                res.nextTitle = a.nextTitle;
+            }
+        }
+        synchronized (LOCK) {
+            active = a;
+            lastEnd = null;
+            appCtx = ctx.getApplicationContext();
+        }
+        // 3.5.153：只重建 active/内容索引，不在这里注册结束监听（不视为 bridge 已附着）；
+        // 等面板/状态查询真正触发 ensureEndListener() 后再重放待执行的 Next 预载。
+        res.ok = true;
+        res.url = url;
+        res.token = token;
+        res.filename = cur.getName();
+        res.urlChanged = !url.equals(oldUrl);
+        Log.i(TAG, "restore direct active ok urlChanged=" + res.urlChanged + " next=" + res.nextReady
+                + " rel=" + histRel);
+        return res;
+    }
+
+    static void ensureEndListener() {
         synchronized (LOCK) {
             if (listenerRegistered) return;
             listenerRegistered = true;
@@ -1219,6 +1434,76 @@ public final class LanCastBridge {
                 }
             }
 
+            /**
+             * 3.5.153：恢复期间 bridge 未及时附着，CastService 暂存的 Next 预载请求在附着后自动重放。
+             * 只按当前 active（已按快照/最新队列重建）下发；不匹配或文件缺失时不发 clearNext，避免误清空。
+             */
+            @Override public boolean onRestorePrefetchReplay(CastRestorePrefetchQueue.Request req) {
+                Active a;
+                DlnaSender.Device dev = null;
+                File nf = null;
+                String nrel = "";
+                String nmime = "";
+                String nurl = "";
+                String ntitle = "";
+                String nsubUrl = "";
+                String nsubName = "";
+                String nsubMime = "";
+                int gen;
+                synchronized (LOCK) {
+                    a = active;
+                    if (a == null || req == null) return false;
+                    dev = cacheDevices.get(a.udn);
+                }
+                if (dev == null) dev = CastService.currentReplayDevice();
+                if (dev == null) return false;
+                synchronized (LOCK) {
+                    if (active != a) return false;
+                    nrel = a.nextRel == null ? "" : a.nextRel;
+                    if (!req.nextRel.isEmpty() && !req.nextRel.equals(nrel)) {
+                        Log.i(TAG, "restore prefetch stale rel=" + req.nextRel + " current=" + nrel);
+                        return false;
+                    }
+                    nf = a.nextMedia == null ? null : a.nextMedia.file;
+                    nmime = a.nextMedia == null ? "" : safeStr(a.nextMedia.mime);
+                    nurl = a.nextUrl == null ? "" : a.nextUrl;
+                    ntitle = a.nextMedia == null ? "" : (a.nextTitle.isEmpty() ? a.nextMedia.filename : a.nextTitle);
+                    nsubUrl = a.nextSubtitleUrl == null ? "" : a.nextSubtitleUrl;
+                    nsubName = a.nextSubtitleName == null ? "" : a.nextSubtitleName;
+                    nsubMime = a.nextSubtitleMime == null ? "" : a.nextSubtitleMime;
+                    a.prefetchGen++;
+                    gen = a.prefetchGen;
+                }
+                if (nf == null || !nf.isFile() || nurl.isEmpty()) {
+                    // 队列已无下一项或已失效：不向接收端发 clearNext（保持已有预载），消费掉待重放请求即可。
+                    Log.i(TAG, "restore prefetch skipped (no next) rel=" + nrel);
+                    return true;
+                }
+                try {
+                    String didl = DlnaSender.buildDidlForNext(ntitle, nurl, nmime, nsubUrl, nsubName, nsubMime,
+                            "zh-CN", "auto");
+                    DlnaSender.Result pr = DlnaSender.setNextAVTransportURI(dev, nurl, didl);
+                    synchronized (LOCK) {
+                        if (active == a && a.prefetchGen == gen) {
+                            a.prefetchOk = pr.ok;
+                            a.nextSupported = pr.ok || !pr.isFault();
+                        }
+                    }
+                    Log.i(TAG, "restore prefetch replay ok=" + pr.ok + " rel=" + nrel
+                            + (pr.ok ? "" : " err=" + pr.error));
+                    return pr.ok || !pr.isFault();
+                } catch (Throwable t) {
+                    synchronized (LOCK) {
+                        if (active == a && a.prefetchGen == gen) {
+                            a.prefetchOk = false;
+                            a.nextSupported = false;
+                        }
+                    }
+                    Log.w(TAG, "restore prefetch replay skipped: " + t.getClass().getSimpleName());
+                    return false;
+                }
+            }
+
             @Override public void onCastNotice(String message) {
             }
 
@@ -1244,6 +1529,9 @@ public final class LanCastBridge {
                 }
             }
         });
+        // 3.5.153：bridge 真正附着（面板/状态查询/新投屏）后启动同步线程并尝试重放恢复期暂存的 Next 预载。
+        ensureSyncThread();
+        try { CastService.replayPendingRestorePrefetch(); } catch (Throwable ignored) {}
     }
 
     /** 把 CastService 的结束类别归一为 /api/cast/status.lastEnd.reason 口径。 */
@@ -1703,6 +1991,8 @@ public final class LanCastBridge {
     }
 
     static String statusJson(Context ctx) {
+        // 3.5.153：面板/状态查询即视为 bridge 附着入口，保证待重放预载与结束监听可用。
+        ensureEndListener();
         Active a;
         synchronized (LOCK) {
             a = active;
@@ -1782,6 +2072,8 @@ public final class LanCastBridge {
         sb.append(",\"restoreMessage\":\"").append(js(CastService.restoreMessage())).append("\"");
         sb.append(",\"restoreSource\":\"").append(js(CastService.restoreSource())).append("\"");
         sb.append(",\"restoreElapsedMs\":").append(CastService.restoreElapsedMs());
+        sb.append(",\"restoringPrefetch\":").append(s != null && s.restoringPrefetch);
+        sb.append(",\"restorePrefetchPending\":").append(CastService.hasPendingRestorePrefetch());
         // 3.5.140：断线重连状态回显。
         sb.append(",\"reconnecting\":").append(s != null && s.reconnecting);
         sb.append(",\"retryCount\":").append(s == null ? 0 : s.retryCount);

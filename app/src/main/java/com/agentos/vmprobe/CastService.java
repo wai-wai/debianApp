@@ -171,6 +171,13 @@ public class CastService extends Service {
         default boolean onCastSessionReloaded(DlnaSender.Device device) {
             return false;
         }
+        /**
+         * 3.5.153：恢复期 LanCastBridge 未附着时暂存的 Next 预载请求，在 bridge/UI 附着后重放。
+         * 返回 true 表示已处理（下发成功或已优雅降级/无下一项）；未附着或瞬时失败返回 false 保留待重放。
+         */
+        default boolean onRestorePrefetchReplay(CastRestorePrefetchQueue.Request req) {
+            return false;
+        }
     }
 
     public static final class Snapshot {
@@ -232,6 +239,9 @@ public class CastService extends Service {
         public String restoreMessage = "";
         public String restoreSource = "";
         public long restoreElapsedMs;
+        /** 3.5.153：恢复期 Next 预载待 bridge 附着后重放（面板/迷你条显示「正在恢复预载」）。 */
+        public boolean restoringPrefetch;
+        public String restorePrefetchMessage = "";
     }
 
     /** 3.5.119：LanPortal 同步控制结果。 */
@@ -379,6 +389,16 @@ public class CastService extends Service {
     private boolean restoreProxyUrlChanged;
     private Runnable restoreRunnable;
     private boolean restoreAttemptedThisProcess;
+    /** 3.5.153：恢复期 Next 预载待重放队列（bridge 未附着时保留，附着后按代次/会话键校验重放）。 */
+    private static final CastRestorePrefetchQueue restorePrefetchQueue = new CastRestorePrefetchQueue();
+    private static final long RESTORE_PREFETCH_MAX_AGE_MS = 120_000L;
+    private static volatile boolean restorePrefetchPending;
+    private static volatile String restorePrefetchMessage = "";
+    private boolean lastReloadNextSent;
+    private long restorePortalWaitStartedAt;
+    private boolean restorePortalStartRequested;
+    private boolean restoreDirectFallback;
+    private String restoreExtraNotice = "";
     private final CastActiveSessionStore.Throttle activeStoreThrottle = new CastActiveSessionStore.Throttle();
     private final ExecutorService activeStoreExec = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "cast-active-store");
@@ -728,6 +748,14 @@ public class CastService extends Service {
         // never sees a startForegroundService() that skipped startForeground().
         promoteForeground(buildNotification());
         // 3.5.152：新投屏立即作废旧活跃快照并取消未完成的恢复，避免旧会话被恢复或覆盖新会话。
+        // 3.5.153：同时作废旧代次的待重放 Next 预载，防止恢复期旧任务覆盖新投屏。
+        restorePrefetchQueue.cancelAll();
+        restorePrefetchPending = false;
+        restorePrefetchMessage = "";
+        restoreDirectFallback = false;
+        restorePortalWaitStartedAt = 0;
+        restorePortalStartRequested = false;
+        restoreExtraNotice = "";
         if (restoring) {
             restoring = false;
             restoreInFlight = false;
@@ -1234,6 +1262,7 @@ public class CastService extends Service {
             Log.w(TAG, "session reload skipped: missing device or current media info");
             return false;
         }
+        lastReloadNextSent = false;
         try {
             // 1) 当前项：重新下发代理 URL + 完整 DIDL（含字幕元数据）。
             DlnaSender.Result set = DlnaSender.setCurrentAVTransportURI(d, info);
@@ -1283,6 +1312,7 @@ public class CastService extends Service {
                 Log.w(TAG, "session reload Play/Pause failed: " + (pr == null ? "null" : safe(pr.error)));
                 return false;
             }
+            lastReloadNextSent = nextSent;
             Log.i(TAG, "session reload ok decision=" + decision + " pos=" + targetPos + " paused=" + paused
                     + " volRestored=" + volKnown + " nextSent=" + nextSent);
             return true;
@@ -1431,6 +1461,10 @@ public class CastService extends Service {
 
     private void endSession(String kind, String reason) {
         // 3.5.152：显式停止/自然结束/失败/低电/导航等任何会话收尾都清理活跃快照，避免重启后恢复已结束会话。
+        // 3.5.153：显式 Stop 同时取消待重放 Next 预载并作废旧代次；不改动 LanPortal 持久化启用状态。
+        restorePrefetchQueue.cancelAll();
+        restorePrefetchPending = false;
+        restorePrefetchMessage = "";
         enqueueClearActiveSnapshot("end_" + safe(kind));
         activeStoreThrottle.reset();
         if (restoring) {
@@ -1631,6 +1665,12 @@ public class CastService extends Service {
     /** 3.5.150：队列编辑后同步当前历史会话的播放模式/队列快照/当前下标（已完成项由历史条目保留）。 */
     void onQueueEdited(String mode, List<String> queue, int index) {
         if (!active) return;
+        // 3.5.153：附着期间队列被再次编辑：立即作废旧代次待重放预载，由 bridge 的最新队列/预载接管。
+        if (restorePrefetchPending) {
+            restorePrefetchQueue.cancelAll();
+            restorePrefetchPending = false;
+            restorePrefetchMessage = "";
+        }
         histPlayMode = CastHistoryStore.normalizePlayMode(mode);
         histPlaylistIndex = index;
         histQueue = new ArrayList<>();
@@ -3372,6 +3412,14 @@ public class CastService extends Service {
         restoreAttempt = 0;
         restoreInFlight = false;
         restoreProxyUrlChanged = false;
+        restoreDirectFallback = false;
+        restorePortalWaitStartedAt = 0;
+        restorePortalStartRequested = false;
+        restoreExtraNotice = "";
+        lastReloadNextSent = false;
+        restorePrefetchQueue.cancelAll();
+        restorePrefetchPending = false;
+        restorePrefetchMessage = "";
         restoring = true;
         clearPendingEnd();
         cancelPolling();
@@ -3463,9 +3511,7 @@ public class CastService extends Service {
     /** 重建 CastMediaProxy 会话：优先复用原端口/sessionId/token；端口变化生成新 URL（后续强制重下）。 */
     private boolean prepareRestoreSession(final int g, CastActiveSessionStore.Snapshot snap) {
         if (snap.direct) {
-            session = null;
-            restoreProxyUrlChanged = false;
-            return true;
+            return prepareDirectRestore(g, snap);
         }
         if (session != null && proxy.isRunning()) return true;
         String lanIp = DlnaSender.pickLanIp();
@@ -3490,6 +3536,151 @@ public class CastService extends Service {
             return true;
         } catch (Throwable e) {
             failRestore("准备恢复投屏会话失败：" + safe(e.getMessage()));
+            return false;
+        }
+    }
+
+    /**
+     * 3.5.153：LanPortal 直连会话进程重建恢复。
+     * 按持久化启用状态自动拉起 LanPortal/重建 active/token；低电保护、未启用、令牌失败或超时未就绪时
+     * 自动降级到 CastMediaProxy 本地文件新 URL（保留进度/预载/字幕/音量，由 3.5.152 重下状态机重下）。
+     */
+    private boolean prepareDirectRestore(final int g, CastActiveSessionStore.Snapshot snap) {
+        if (restoreDirectFallback && session != null && proxy.isRunning()) return true;
+        if (restorePortalWaitStartedAt == 0) restorePortalWaitStartedAt = System.currentTimeMillis();
+        session = null;
+        final Context ctx = getApplicationContext();
+        final boolean enabled = LanPortalKeepAliveService.isEnabled(ctx);
+        final boolean lowBattery = PowerGuard.active(ctx);
+        final File file = LanCastBridge.shareFileForRel(ctx, safe(snap.histPath));
+        final boolean fileExists = file != null && file.isFile();
+        final long waitElapsed = System.currentTimeMillis() - restorePortalWaitStartedAt;
+        int portalPort = LanPortal.port();
+        boolean ready = portalPort > 0;
+        boolean tokenRestored = false;
+        String tokenError = "";
+
+        if (ready && enabled && !lowBattery && fileExists) {
+            String lanIp = DlnaSender.pickLanIp();
+            if (lanIp == null || lanIp.isEmpty()) {
+                onRestoreProbeFailed(g, snap, "未找到手机局域网地址，请先连接 Wi-Fi");
+                return false;
+            }
+            try {
+                LanCastBridge.DirectRestoreResult rr = LanCastBridge.restoreDirectSession(ctx, snap, lanIp, portalPort);
+                if (rr != null && rr.ok) {
+                    tokenRestored = true;
+                    DlnaSender.MediaInfo ri = restoreMediaInfoFromSnapshot(snap);
+                    ri.url = rr.url;
+                    currentInfo = ri;
+                    directMode = true;
+                    directMime = safe(snap.directMime);
+                    sourceUrl = rr.url;
+                    restoreProxyUrlChanged = rr.urlChanged || !safe(snap.sourceUrl).equals(rr.url);
+                    Log.i(TAG, "restore direct ready port=" + portalPort + " urlChanged=" + restoreProxyUrlChanged
+                            + " nextReady=" + (rr != null && rr.nextReady) + " reusedToken=" + safe(rr.token));
+                    return true;
+                }
+                tokenError = rr == null ? "恢复结果为空" : safe(rr.error);
+            } catch (Throwable t) {
+                tokenError = safe(t.getMessage());
+            }
+            Log.w(TAG, "restore direct active failed: " + tokenError);
+        }
+
+        // 按持久化启用状态拉起 LanPortal（KeepAlive 内部同样检查 isEnabled 与 PowerGuard；单次请求避免重复起服务实例/泄漏端口）。
+        if (enabled && !lowBattery && !ready && fileExists && !restorePortalStartRequested) {
+            restorePortalStartRequested = true;
+            try {
+                LanPortalKeepAliveService.start(ctx);
+            } catch (Throwable t) {
+                Log.w(TAG, "restore portal start failed: " + safe(t.getMessage()));
+            }
+        }
+
+        LanPortalRecoveryPolicy.Plan plan = LanPortalRecoveryPolicy.decide(true, enabled, lowBattery,
+                ready, tokenRestored, fileExists, waitElapsed);
+        if (plan.isDirect()) {
+            // 理论上已在上面返回；保底再尝试一次 active 重建。
+            return true;
+        }
+        if (plan.isWait()) {
+            onRestoreProbeFailed(g, snap, plan.reason);
+            return false;
+        }
+        if (plan.isFallback()) {
+            String reason = plan.reason;
+            if (ready && !tokenRestored && !tokenError.isEmpty() && plan.reason.contains("令牌")) {
+                reason = "内网服务台媒体令牌恢复失败（" + tokenError + "），已切换媒体代理恢复";
+            }
+            return fallbackDirectToProxy(g, snap, reason);
+        }
+        failRestore(plan.reason);
+        return false;
+    }
+
+    /** 直连恢复改走 CastMediaProxy 本地文件新 URL（不依赖 LanPortal 端口/token）。 */
+    private boolean fallbackDirectToProxy(final int g, CastActiveSessionStore.Snapshot snap, final String reason) {
+        final Context ctx = getApplicationContext();
+        File file = LanCastBridge.shareFileForRel(ctx, safe(snap.histPath));
+        if (file == null || !file.isFile()) {
+            failRestore("共享文件不存在，无法恢复直连投屏");
+            return false;
+        }
+        String lanIp = DlnaSender.pickLanIp();
+        if (lanIp == null || lanIp.isEmpty()) {
+            onRestoreProbeFailed(g, snap, "未找到手机局域网地址，请先连接 Wi-Fi");
+            return false;
+        }
+        try {
+            proxy.start(snap.proxyPort);
+        } catch (Throwable e) {
+            onRestoreProbeFailed(g, snap, "手机媒体代理端口均不可用");
+            return false;
+        }
+        try {
+            DlnaSender.MediaInfo info = restoreMediaInfoFromSnapshot(snap);
+            info.url = file.toURI().toString();
+            String mime = safe(snap.directMime).isEmpty() ? LanCastBridge.mediaMimeForName(file.getName()) : snap.directMime;
+            String kind = safe(snap.histKind).isEmpty() ? LanCastBridge.mediaKindFor(mime, file.getName()) : snap.histKind;
+            info.kind = kind;
+            if (safe(info.title).isEmpty()) info.title = safe(snap.histTitle).isEmpty() ? file.getName() : snap.histTitle;
+            // 字幕：旧 portal token URL 已失效，按同目录自动重新解析本地字幕文件；无候选则不下发失效字幕地址。
+            LanCastBridge.LocalSubtitle sub = LanCastBridge.resolveLocalSubtitle(file, safe(snap.histPath), kind);
+            if (sub.file != null) {
+                info.subtitleUrl = sub.file.toURI().toString();
+                info.subtitleName = sub.name;
+                info.subtitleMime = sub.mime;
+                info.subtitleLang = "zh-CN";
+                info.subtitleEncoding = "auto";
+            } else {
+                info.subtitleUrl = "";
+                info.subtitleName = "";
+                info.subtitleMime = "";
+            }
+            CastMediaProxy.SessionInfo sess = proxy.createSessionRestored(info, lanIp, snap.userAgent,
+                    snap.referer, snap.proxySessionId, snap.proxyToken, snap.cookie);
+            session = sess;
+            directMode = false;
+            directMime = "";
+            sourceUrl = sess.url;
+            currentInfo = restoreMediaInfoFromSnapshot(snap);
+            currentInfo.url = sess.url;
+            currentInfo.kind = kind;
+            currentInfo.subtitleUrl = sess.subtitleUrl;
+            currentInfo.subtitleName = sess.subtitleName;
+            currentInfo.subtitleMime = sess.subtitleMime;
+            restoreDirectFallback = true;
+            restoreProxyUrlChanged = true;
+            restoreExtraNotice = reason;
+            Log.i(TAG, "restore direct fallback proxy port=" + proxy.port() + " reason=" + reason
+                    + " subtitle=" + (sess.subtitleUrl == null || sess.subtitleUrl.isEmpty() ? "none" : "yes"));
+            notifyState();
+            updateNotification(false);
+            updateDiag();
+            return true;
+        } catch (Throwable e) {
+            failRestore("准备媒体代理恢复失败：" + safe(e.getMessage()));
             return false;
         }
     }
@@ -3556,8 +3747,15 @@ public class CastService extends Service {
         Log.i(TAG, "restore probe decision=" + decision + " state=" + fst.state + " portChanged=" + restoreProxyUrlChanged);
         if (CastSessionRecoveryPolicy.shouldReload(decision)) {
             final String reason = CastSessionRecoveryPolicy.chineseReason(decision);
-            DlnaSender.MediaInfo reloadInfo = !directMode && session != null
-                    ? proxyCastInfo(session, title) : restoreMediaInfoFromSnapshot(snap);
+            DlnaSender.MediaInfo reloadInfo;
+            if (!directMode && session != null) {
+                reloadInfo = proxyCastInfo(session, title);
+            } else if (directMode && currentInfo != null) {
+                // 3.5.153：直连恢复后 currentInfo 已更新为新端口/新 token URL（或代理降级后的新 URL）。
+                reloadInfo = currentInfo;
+            } else {
+                reloadInfo = restoreMediaInfoFromSnapshot(snap);
+            }
             boolean paused = CastSessionRecoveryPolicy.targetPaused(rememberedState);
             boolean volKnown = volumeKnown && !volumeUnsupported;
             boolean ok = performSessionReload(rd, reloadInfo, snap.posMs, paused, volume, volKnown, muted, decision);
@@ -3565,7 +3763,13 @@ public class CastService extends Service {
                 main.post(() -> onRestoreProbeFailed(g, snap, "重新下发上次投屏失败"));
                 return;
             }
-            main.post(() -> finishRestoreSuccess(g, rd, true, decision, reason, snap.posMs));
+            final boolean nextAlreadySent = lastReloadNextSent;
+            main.post(() -> {
+                if (!active || g != gen || !restoring) return;
+                // 3.5.153：恢复重下时若 LanCastBridge 尚未附着/监听未收到，暂存 Next 预载待附着后重放。
+                if (directMode && !nextAlreadySent) maybeEnqueueRestorePrefetch(snap, rd);
+                finishRestoreSuccess(g, rd, true, decision, reason, snap.posMs);
+            });
             return;
         }
         // 接收端会话仍在：只同步进度/音量/状态；避免重复起播。
@@ -3638,6 +3842,9 @@ public class CastService extends Service {
         restoring = false;
         restoreInFlight = false;
         cancelRestoreRunnable();
+        restorePrefetchQueue.cancelAll();
+        restorePrefetchPending = false;
+        restorePrefetchMessage = "";
         lastRestoreResult = "failed";
         lastRestoreSource = restoreSourceLabel();
         lastRestoreElapsedMs = elapsed;
@@ -3669,8 +3876,14 @@ public class CastService extends Service {
         lastRestoreAt = System.currentTimeMillis();
         lastRestoreMessage = "上次投屏恢复成功：" + label + " · 进度 " + fmtTime(posMs)
                 + " · 耗时 " + formatElapsed(elapsed) + (reloaded ? " · 已重新下发" : " · 已同步会话");
+        if (!safe(restoreExtraNotice).isEmpty()) {
+            lastRestoreMessage += " · " + restoreExtraNotice;
+            lastRecoveryInfo = lastRecoveryInfo + "（" + restoreExtraNotice + "）";
+        }
         Log.i(TAG, "restore success gen=" + g + " reloaded=" + reloaded + " decision=" + decision
-                + " pos=" + posMs + " elapsed=" + elapsed);
+                + " pos=" + posMs + " elapsed=" + elapsed
+                + (safe(restoreExtraNotice).isEmpty() ? "" : " fallback=" + restoreExtraNotice)
+                + (restorePrefetchPending ? " prefetchPending=true" : ""));
         attachEvents(g);
         startPolling(g);
         if (d != null) refreshVolumeAsync(g, d);
@@ -3679,6 +3892,115 @@ public class CastService extends Service {
         updateNotification(true);
         updateDiag();
         maybeSaveActiveSnapshot(true);
+    }
+
+    /** 3.5.153：当前会话键（设备 + 直连/代理 + 当前 URL + 队列索引/内容），用于重放预载时防旧任务覆盖。 */
+    private String restoreSessionKey() {
+        DlnaSender.Device d = device;
+        String curUrl = directMode
+                ? (currentInfo != null ? safe(currentInfo.url) : safe(sourceUrl))
+                : (session != null ? safe(session.url) : safe(sourceUrl));
+        return safe(d == null ? "" : d.udn) + "|" + (directMode ? "d" : "p") + "|" + curUrl
+                + "|" + histPlaylistIndex + "|" + (histQueue == null ? 0 : histQueue.hashCode());
+    }
+
+    private static String restorePortalPortOf(String url) {
+        if (url == null) return "";
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("^https?://[^/:]+:(\\d+)/").matcher(url.trim());
+        return m.find() ? m.group(1) : "";
+    }
+
+    private static String restoreHostOf(String url) {
+        try { return new java.net.URL(url).getHost(); } catch (Throwable e) { return ""; }
+    }
+
+    /** 恢复重下成功后，若 bridge 未附着（未同步下发 Next），把当前会话与 Next 预载暂存待执行队列。 */
+    void maybeEnqueueRestorePrefetch(CastActiveSessionStore.Snapshot snap, DlnaSender.Device d) {
+        if (!active || !directMode || snap == null || d == null) return;
+        String nextRel = safe(snap.nextRel).replace('\\', '/').trim();
+        while (nextRel.startsWith("/")) nextRel = nextRel.substring(1);
+        if (nextRel.isEmpty()) return;
+        String curRel = safe(snap.histPath).replace('\\', '/').trim();
+        while (curRel.startsWith("/")) curRel = curRel.substring(1);
+        if (nextRel.equals(curRel)) return;
+        File nf = LanCastBridge.shareFileForRel(getApplicationContext(), nextRel);
+        if (nf == null || !nf.isFile()) return;
+        String curUrl = currentInfo != null ? safe(currentInfo.url) : safe(sourceUrl);
+        int port = 0;
+        try { port = Integer.parseInt(restorePortalPortOf(curUrl)); } catch (Throwable ignored) {}
+        restorePrefetchQueue.enqueue(gen, restoreSessionKey(), safe(d.udn), nextRel, safe(snap.nextTitle),
+                safe(snap.nextUrl), safe(snap.nextKind), true, restoreHostOf(curUrl), port, curUrl,
+                System.currentTimeMillis());
+        restorePrefetchPending = true;
+        restorePrefetchMessage = "正在恢复预载";
+        Log.i(TAG, "restore prefetch queued gen=" + gen + " nextRel=" + nextRel + " waiting bridge attach");
+    }
+
+    static boolean hasPendingRestorePrefetch() {
+        return restorePrefetchPending && !restorePrefetchQueue.isEmpty();
+    }
+
+    static DlnaSender.Device currentReplayDevice() {
+        CastService s = instance;
+        if (s == null || !s.active) return null;
+        return s.device;
+    }
+
+    /**
+     * 3.5.153：由 LanCastBridge 附着/状态查询触发，重放恢复期暂存的 Next 预载。
+     * 代次/会话键/UDN 任一不匹配即作废旧任务；bridge 未处理或瞬时网络失败时保留待重放（不清 Next）。
+     */
+    static boolean replayPendingRestorePrefetch() {
+        CastRestorePrefetchQueue.Request req = restorePrefetchQueue.peek();
+        if (req == null) return false;
+        CastService s = instance;
+        if (s == null) return false;
+        return s.replayPendingRestorePrefetchInternal(req);
+    }
+
+    private boolean replayPendingRestorePrefetchInternal(CastRestorePrefetchQueue.Request req) {
+        if (!active || req.gen != gen || device == null || !directMode) {
+            restorePrefetchQueue.cancelAll();
+            restorePrefetchPending = false;
+            restorePrefetchMessage = "";
+            notifyState();
+            updateNotification(false);
+            updateDiag();
+            return false;
+        }
+        long now = System.currentTimeMillis();
+        String key = restoreSessionKey();
+        String udn = safe(device.udn);
+        if (!restorePrefetchQueue.replayable(req, gen, key, udn, now, RESTORE_PREFETCH_MAX_AGE_MS)) {
+            // 代次/会话/队列入队后已变化：旧任务作废，避免覆盖新投屏/编辑后的队列。
+            restorePrefetchQueue.invalidate(req);
+            restorePrefetchPending = false;
+            restorePrefetchMessage = "";
+            Log.i(TAG, "restore prefetch canceled (stale gen/session) gen=" + gen + " reqGen=" + req.gen);
+            notifyState();
+            updateNotification(false);
+            updateDiag();
+            return false;
+        }
+        boolean handled = false;
+        for (Listener l : new ArrayList<>(listeners)) {
+            try {
+                if (l.onRestorePrefetchReplay(req)) { handled = true; break; }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (!handled) {
+            Log.i(TAG, "restore prefetch waiting bridge attach gen=" + gen + " rel=" + req.nextRel);
+            return false;
+        }
+        restorePrefetchQueue.takeIfReplayable(req, gen, key, udn, now, RESTORE_PREFETCH_MAX_AGE_MS);
+        restorePrefetchPending = false;
+        restorePrefetchMessage = "";
+        Log.i(TAG, "restore prefetch replayed gen=" + gen + " rel=" + req.nextRel);
+        notifyState();
+        updateNotification(false);
+        updateDiag();
+        return true;
     }
 
     private Snapshot snapshotInternal() {
@@ -3738,6 +4060,8 @@ public class CastService extends Service {
         s.restoreMessage = lastRestoreMessage == null ? "" : lastRestoreMessage;
         s.restoreSource = lastRestoreSource == null ? "" : lastRestoreSource;
         s.restoreElapsedMs = lastRestoreElapsedMs;
+        s.restoringPrefetch = restorePrefetchPending && !restorePrefetchQueue.isEmpty();
+        s.restorePrefetchMessage = s.restoringPrefetch ? "正在恢复预载" : "";
         if (s.active) {
             lastDeviceName = s.deviceName;
             lastDeviceIp = s.deviceIp;
@@ -3780,6 +4104,11 @@ public class CastService extends Service {
         if (endReason != null && !endReason.isEmpty()) sb.append("\n最近结束原因：").append(endReason);
         if (lastRecoveryInfo != null && !lastRecoveryInfo.isEmpty()) sb.append("\n会话恢复：").append(lastRecoveryInfo);
         if (lastRestoreMessage != null && !lastRestoreMessage.isEmpty()) sb.append("\n上次恢复：").append(lastRestoreMessage);
+        if (restorePrefetchPending && !restorePrefetchQueue.isEmpty()) {
+            CastRestorePrefetchQueue.Request r = restorePrefetchQueue.peek();
+            sb.append("\n恢复预载：正在恢复预载（待 Bridge 附着后重放")
+                    .append(r == null ? "" : " " + safe(r.nextRel)).append("）");
+        }
         return sb.toString();
     }
 
