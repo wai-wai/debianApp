@@ -16,8 +16,8 @@
 | LanPortal 生成 JS 语法（`recent.js` / `castui.js`） | PASS（`node --check` exit 0） | `artifacts/3.5.149-integration/hostmatch/recent.js`、`castui.js` |
 | 主 App clean 离线构建 | PASS 440/3.5.149；192,196,205 B；SHA-256 `96016b1d…dfd141f`；aapt 440/3.5.149；12 分卷重组一致 | `artifacts/3.5.149-main/clean-build.log`、`split.log` |
 | 接收端 1.0.20 单测/构建 | PASS：`:domain:test --offline` **143 tests / 0 failures / 0 errors**（新增 19 例，旧 124 例无回归）；`:app:assembleDebug --offline` BUILD SUCCESSFUL；aapt 复核 `com.agentos.castreceiver` 21 / 1.0.20，权限与 1.0.19 一致无新增危险权限；APK 7,191,133 B / SHA-256 `ccdfada6…9c252` | `artifacts/castreceiver-1.0.20/domain-test.log`、`app-assemble-debug.log`、`SHA256SUMS.txt` |
-| 主 Release 13 附件逐卷匿名校验 / 清 v3.5.148 旧附件 | {{MAIN_VERIFY_35149}} | `artifacts/3.5.149-main/release-verify.log`、`cleanup-35148.log` |
-| 接收端 1.0.20 Release 匿名校验 | {{RECV_VERIFY_35149}} | `artifacts/castreceiver-1.0.20/release-verify.log` |
+| 主 Release 13 附件逐卷匿名校验 / 清 v3.5.148 旧附件 | PASS：主 Release `v3.5.149` 13 附件（manifest `4476700` + parts `4476703/4476704/4476707/4476708/4476709/4476711/4476712/4476717/4476720/4476722/4476724/4476727`）匿名逐卷下载 SHA-256 全一致 `ALL_ATTACHMENTS_MATCH=True count=13 total_part_bytes=192196205 manifest_sha256=96016b1d…dfd141f`；旧 `v3.5.148` 13 附件已删 `left 0` | `artifacts/3.5.149-main/release-verify.log`、`cleanup-35148.log` |
+| 接收端 1.0.20 Release 匿名校验 | PASS：接收端 Release `castreceiver-v1.0.20` 附件 `4476793`/`4476794` 匿名下载 APK SHA-256 `ccdfada6…9c252` 一致 | `artifacts/castreceiver-1.0.20/release-verify.log` |
 
 ## 3.5.148 主机验证结果（历史）
 

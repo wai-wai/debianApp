@@ -40,7 +40,7 @@
   - APK：`artifacts/3.5.149-main/AgentOS-3.5.149-debug.apk`，**192,196,205 B**，SHA-256 `96016b1dcc7ca936490ba66b69a9258720b4efecacba4cb2705566170dfd141f`，MD5 `DB4C3F51FB7A935115D1FAF3019E7953`，aapt 复核 `com.agentos.vmprobe` versionCode **440** / versionName **3.5.149**。
   - 分卷：`artifacts/apk-parts-3.5.149/`（manifest + `apk.part0..11`，12 卷 / 16MiB），重组 `192,196,205 B` 且 SHA-256 与整包一致，见 `split.log`。
 - 接收端 1.0.20：APK `artifacts/castreceiver-1.0.20/AgentOS-CastReceiver-1.0.20.apk`，**7,191,133 B**，SHA-256 `ccdfada6b802be6c8fb30207f025f9219d3aa2ccf37867ce3e59c36354e9c252`，MD5 `b46cc607d6fbc128a8adec792a74c93c`；aapt 复核 `com.agentos.castreceiver` 21 / 1.0.20；`:domain:test` 143 tests / 0 failures / 0 errors（新增 19 例，旧 124 例无回归）。
-- 发布校验：待发版后回填（见 `artifacts/3.5.149-main/release-verify.log` 与 `artifacts/castreceiver-1.0.20/release-verify.log`）。
+- 发布校验：主仓 https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.149 13 附件（manifest `4476700` + parts `4476703/4476704/4476707/4476708/4476709/4476711/4476712/4476717/4476720/4476722/4476724/4476727`）匿名逐卷下载 SHA-256 全一致，`ALL_ATTACHMENTS_MATCH=True count=13 total_part_bytes=192196205 manifest_sha256=96016b1d…dfd141f`；旧 `v3.5.148` 13 附件已清理 `left 0`；接收端 https://gitee.com/smalleryuan/debian-app-cast-receiver/releases/tag/castreceiver-v1.0.20 附件 `4476793`（APK）/`4476794`（SHA256SUMS.txt）匿名下载 APK SHA-256 `ccdfada6…9c252` 一致。
 
 ## 四、未完成真机项（保留夜间清单，不谎报）
 
