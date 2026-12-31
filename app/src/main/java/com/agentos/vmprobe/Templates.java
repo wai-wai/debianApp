@@ -1069,6 +1069,15 @@ final class Templates {
                 + " case \"$t\" in \"\") continue;; esac;"
                 + " case \"$t\" in *create_connection*) continue;; esac;"
                 + " case \"$t\" in *" + port + "*) echo $i > /tmp/agentos-svc-" + port + ".pid; break;; esac; done; fi"
+                /* 3.5.158：nginx 这类命令行不带端口的常驻进程，setsid 包装退出后按 cwd 落在服务目录找回真正的 master */
+                + "; kp=$(cat /tmp/agentos-svc-" + port + ".pid 2>/dev/null)"
+                + "; if [ -z \"$kp\" ] || ! kill -0 $kp 2>/dev/null; then"
+                + " for d in /proc/[0-9]*; do i=${d#/proc/}; [ \"$i\" = \"$$\" ] && continue;"
+                + " t=$(tr '\\0' ' ' < $d/cmdline 2>/dev/null);"
+                + " case \"$t\" in \"\") continue;; esac;"
+                + " case \"$t\" in *create_connection*) continue;; esac;"
+                + " w=$(readlink $d/cwd 2>/dev/null);"
+                + " case \"$w\" in *\"/rootfs" + dir + "\") echo $i > /tmp/agentos-svc-" + port + ".pid; break;; esac; done; fi"
                 + "; sleep 1"
                 /* 裸 base 没有 python3，探端口只能看进程活没活：程序自己会退（端口被占/缺库），
                    kill -0 立刻就能看出来，比等超时实在 */

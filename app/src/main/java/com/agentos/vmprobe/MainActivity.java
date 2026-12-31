@@ -9402,6 +9402,84 @@ public class MainActivity extends Activity {
     }
 
     /**
+     * 3.5.158：真实 HTTPS 探测——本机 8443/8446/8448 入口做一次 TLS 握手并拿到任意 HTTP 响应码
+     * （Basic Auth 的 401 也算通了）。只在后台线程或状态刷新时短超时调用，避免只看配置文件误报「已开启」。
+     */
+    /**
+     * 3.5.158：HTTPS 探测结果缓存（端口 -> 最近一次后台真实探测结果）。
+     *
+     * <p>Android 主线程禁止网络访问（StrictMode 的 NetworkOnMainThreadException 会被 catch 成 false），
+     * 所以在 UI 线程读取缓存、由后台线程（"https-warm"）刷新后回到 UI 重绘；后台线程/toggle 轮询仍走真实探测。
+     */
+    private final java.util.concurrent.ConcurrentHashMap<Integer, Boolean> httpsProbeCache =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static boolean httpsProbeOnMainThread() {
+        return android.os.Looper.myLooper() == android.os.Looper.getMainLooper();
+    }
+
+    private boolean httpsProbeCached(int port) {
+        return Boolean.TRUE.equals(httpsProbeCache.get(port));
+    }
+
+    /** 后台探测 8443（门户）/ 8446（LanPortal）/ 8448（Caddy），完成后回主线程回调 */
+    private void warmHttpsProbes(final Runnable onMainDone) {
+        new Thread(() -> {
+            try {
+                httpsProbe(8443);
+                httpsProbe(8446);
+                httpsProbe(8448);
+                int hp = 0;
+                try { hp = LanPortal.httpsPort(); } catch (Throwable ignored) {}
+                if (hp > 0 && hp != 8446) httpsProbe(hp);
+            } catch (Throwable ignored) {
+            }
+            if (onMainDone != null) ui.post(onMainDone);
+        }, "https-warm").start();
+    }
+
+    /** 探测后台刷新后，把概览/我的页上的 HTTPS 与电脑访问副标题一起重画 */
+    private void refreshHttpsUiAsync() {
+        warmHttpsProbes(() -> {
+            refreshSecuritySubtitle();
+            refreshLanPortalSubtitle();
+            if (mineHttpsSub != null) mineHttpsSub.setText(httpsSubtitle());
+        });
+    }
+
+    private boolean httpsProbe(int port) {
+        /* 主线程不做网络：只读后台探测缓存，避免 NetworkOnMainThreadException 被误判成「未监听」 */
+        if (httpsProbeOnMainThread()) return httpsProbeCached(port);
+        javax.net.ssl.HttpsURLConnection c = null;
+        try {
+            javax.net.ssl.SSLContext ctx = javax.net.ssl.SSLContext.getInstance("TLS");
+            ctx.init(null, new javax.net.ssl.TrustManager[]{new javax.net.ssl.X509TrustManager() {
+                @Override public void checkClientTrusted(java.security.cert.X509Certificate[] chain, String authType) {}
+                @Override public void checkServerTrusted(java.security.cert.X509Certificate[] chain, String authType) {}
+                @Override public java.security.cert.X509Certificate[] getAcceptedIssuers() {
+                    return new java.security.cert.X509Certificate[0];
+                }
+            }}, new java.security.SecureRandom());
+            c = (javax.net.ssl.HttpsURLConnection) new java.net.URL("https://127.0.0.1:" + port + "/")
+                    .openConnection(java.net.Proxy.NO_PROXY);
+            c.setSSLSocketFactory(ctx.getSocketFactory());
+            c.setHostnameVerifier((host, session) -> true);
+            c.setConnectTimeout(700);
+            c.setReadTimeout(1200);
+            c.setInstanceFollowRedirects(false);
+            c.setRequestMethod("GET");
+            boolean ok = c.getResponseCode() > 0;
+            httpsProbeCache.put(port, ok);
+            return ok;
+        } catch (Throwable t) {
+            httpsProbeCache.put(port, false);
+            return false;
+        } finally {
+            if (c != null) try { c.disconnect(); } catch (Throwable ignored) {}
+        }
+    }
+
+    /**
      * 「端口有人在听」不等于「服务能用」：aria2 的 RPC 会出现在监听但请求不回的情况（上一轮的老进程卡住、
      * 或者起来时 bind 失败留下的半个监听）。真发一行 HTTP，读到任意一个字节才算通。
      *
@@ -9771,18 +9849,34 @@ public class MainActivity extends Activity {
             File pf = new File(getFilesDir(), "rootfs/tmp/agentos-svc-" + port + ".pid");
             String old = readTextFile(pf).trim();
             if (!old.isEmpty() && new File("/proc/" + old).exists()) return;
+            /* 服务目录：像 nginx 这种命令行里根本不带端口的进程，要靠 cwd 落在 rootfs<目录> 才认得出来 */
+            String dir = "";
+            try {
+                for (String[] s : myServices()) {
+                    if (s != null && s.length > 2 && port.equals(s[1])) { dir = s[2] == null ? "" : s[2]; break; }
+                }
+            } catch (Throwable ignored) {}
             String[] kids = new File("/proc").list();
             if (kids == null) return;
+            String best = "";
+            String fallback = "";
             for (String k : kids) {
                 if (k.isEmpty() || k.charAt(0) < '0' || k.charAt(0) > '9' || k.equals(old)) continue;
                 String cl = readTextFile(new File("/proc/" + k + "/cmdline")).replace('\0', ' ').trim();
-                if (cl.isEmpty() || cl.contains("create_connection") || !cl.contains(port)) continue;
-                File dir = pf.getParentFile();
-                if (dir == null || !dir.isDirectory()) return;
-                try (java.io.FileOutputStream fo = new java.io.FileOutputStream(pf)) {
-                    fo.write((k + "\n").getBytes("UTF-8"));
+                if (cl.isEmpty() || cl.contains("create_connection")) continue;
+                if (cl.contains(port)) { best = k; break; }
+                if (fallback.isEmpty() && !dir.isEmpty()) {
+                    String cw = "";
+                    try { cw = android.system.Os.readlink("/proc/" + k + "/cwd"); } catch (Throwable ignored) {}
+                    if (cw != null && cw.contains("/rootfs" + dir)) fallback = k;
                 }
-                return;
+            }
+            String pick = best.isEmpty() ? fallback : best;
+            if (pick.isEmpty()) return;
+            File dirF = pf.getParentFile();
+            if (dirF == null || !dirF.isDirectory()) return;
+            try (java.io.FileOutputStream fo = new java.io.FileOutputStream(pf)) {
+                fo.write((pick + "\n").getBytes("UTF-8"));
             }
         } catch (Throwable ignored) {
         }
@@ -23013,15 +23107,48 @@ public class MainActivity extends Activity {
         return ok ? 1 : -1;
     }
 
-    /** 3.4.96：后台跑 https-toggle.sh on，轮询配置是否补齐（不阻塞等常驻子进程退出） */
+    /**
+     * 3.5.158：HTTPS 入口实际探测。portalConf/caddyTls 来自配置，listening 来自 httpsProbe（TLS+HTTP）。
+     * 没装 Caddy 的机器 caddyInstalled=false，旧逻辑在这提前判「不需要 HTTPS」→ 直接报成功；
+     * 现在统一按 certReady + 配置 + 实际监听 判定，失败原因交给 PortalHttpsPolicy 给中文。
+     */
+    private boolean portalHttpsListening() {
+        boolean conf = portalOn();
+        return conf && httpsProbe(8443);
+    }
+
+    private boolean caddyHttpsListening() {
+        boolean tls = caddyInstalled() && caddyTlsOn();
+        return tls && httpsProbe(8448);
+    }
+
+    private boolean httpsRunning() {
+        boolean cert = certReady();
+        boolean portalConf = portalOn();
+        boolean caddyTls = caddyInstalled() && caddyTlsOn();
+        return PortalHttpsPolicy.ready(cert, portalConf, portalConf && httpsProbe(8443),
+                caddyTls, caddyTls && httpsProbe(8448));
+    }
+
+    private String httpsFailReason() {
+        boolean cert = certReady();
+        boolean portalConf = portalOn();
+        boolean caddyTls = caddyInstalled() && caddyTlsOn();
+        return PortalHttpsPolicy.failReason(cert, portalConf, portalConf && httpsProbe(8443),
+                caddyTls, caddyTls && httpsProbe(8448));
+    }
+
+    /**
+     * 3.5.158：后台跑 https-toggle.sh on，轮询到「证书 + 配置 + 8443/8448 实际 HTTPS 探测」都通过
+     * 才返回 true；超时返回 false（调用方按 httpsFailReason() 提示中文原因，不再误报成功）。
+     */
     private boolean runPortalOnAndWait(String ip, int timeoutSec) {
         startSvcAsync(portalOnCmd(ip));
         long end = System.currentTimeMillis() + Math.max(5, timeoutSec) * 1000L;
         while (System.currentTimeMillis() < end) {
-            if (!securityHttpsNeeded()) {
-                /* 配置写完到 Caddy 重启完还有约 3 秒；稍等一下，让 8448 入口真正起来再报完成 */
-                try { Thread.sleep(2200); } catch (InterruptedException ignored) {}
-                return true;
+            if (httpsRunning()) {
+                try { Thread.sleep(300); } catch (InterruptedException ignored) {}
+                if (httpsRunning()) return true;
             }
             try {
                 Thread.sleep(300);
@@ -23029,7 +23156,7 @@ public class MainActivity extends Activity {
                 break;
             }
         }
-        return !securityHttpsNeeded();
+        return httpsRunning();
     }
 
     /** 详情页的「登录与安全」卡：随机账号密码可一键复制；新装与老装迁移后都直接读得到 */
@@ -25323,7 +25450,7 @@ public class MainActivity extends Activity {
     private static final String PORTAL_CONF_LINK = "/etc/nginx/sites-enabled/agentos-portal.conf";
     private static final String SSH_PREF = "sshd";
     private static final String SSH_PORT = "2222";
-    private TextView sshMineSub, sshDlgStatus, sshDlgInfo;
+    private TextView sshMineSub, mineHttpsSub, sshDlgStatus, sshDlgInfo;
     private LinearLayout sshDlgLinks;
 
     private boolean portalOn() {
@@ -25534,20 +25661,24 @@ public class MainActivity extends Activity {
     }
 
     private String httpsStateText() {
-        boolean on = httpsOn();
+        boolean caddyOk = caddyInstalled() && caddyTlsOn() && certReady() && httpsProbe(8448);
+        boolean portalOk = portalOn() && certReady() && httpsProbe(8443);
+        boolean run = caddyOk || portalOk;
         String ip = lanIp();
         StringBuilder sb = new StringBuilder();
-        if (!on) {
-            sb.append("HTTPS 与 SSL 未开启（8091 / 8088 的 http 入口照常可用）");
+        if (!run) {
+            if (httpsOn()) sb.append("HTTPS 未真正启用：").append(httpsFailReason())
+                    .append("\n（8091 / 8088 的 http 入口照常可用，点下面按钮可重试开启）");
+            else sb.append("HTTPS 与 SSL 未开启（8091 / 8088 的 http 入口照常可用）");
         } else {
-            sb.append("HTTPS 与 SSL 已开启");
+            sb.append("HTTPS 与 SSL 已开启（已探测 HTTPS 入口可用）");
             java.util.List<String> ports = new java.util.ArrayList<>();
-            if (caddyTlsOn()) {
+            if (caddyOk) {
                 ports.add("统一导航 8448");
                 int pc = caddyHttpsProxyCount();
                 if (pc > 0) ports.add("内置服务 HTTPS " + pc + " 个");
             }
-            if (portalOn()) {
+            if (portalOk) {
                 ports.add("门户 8443");
                 ports.add("影视站 8444");
             }
@@ -25555,9 +25686,9 @@ public class MainActivity extends Activity {
         }
         String cert = siteCertSummary();
         if (!cert.isEmpty()) sb.append("\n").append(cert);
-        if (on && ip != null && !ip.isEmpty()) {
-            if (caddyTlsOn()) sb.append("\nhttps://").append(ip).append(":8448/（统一导航）");
-            if (portalOn()) {
+        if (run && ip != null && !ip.isEmpty()) {
+            if (caddyOk) sb.append("\nhttps://").append(ip).append(":8448/（统一导航）");
+            if (portalOk) {
                 sb.append("\nhttps://").append(ip).append(":8443/（门户） · ")
                         .append("https://").append(ip).append(":8444/（影视站）");
             }
@@ -25569,7 +25700,9 @@ public class MainActivity extends Activity {
         links.removeAllViews();
         final String ip = lanIp();
         if (ip == null || ip.isEmpty()) return;
-        if (caddyTlsOn()) {
+        boolean caddyOk = caddyInstalled() && caddyTlsOn() && certReady() && httpsProbe(8448);
+        boolean portalOk = portalOn() && certReady() && httpsProbe(8443);
+        if (caddyOk) {
             links.addView(ghostLine("统一导航 https://" + ip + ":8448/ · 内置浏览器打开",
                     () -> openSiteView("https://" + ip + ":8448/")));
             int pc = caddyHttpsProxyCount();
@@ -25578,14 +25711,14 @@ public class MainActivity extends Activity {
                         this::showHttpsProxyListDialog));
             }
         }
-        if (portalOn()) {
+        if (portalOk) {
             links.addView(ghostLine("门户 https://" + ip + ":8443/ · 内置浏览器打开",
                     () -> openSiteView("https://" + ip + ":8443/")));
             links.addView(ghostLine("影视站 https://" + ip + ":8444/ · 内置浏览器打开",
                     () -> openSiteView("https://" + ip + ":8444/")));
         }
         if (certReady()) {
-            final String ca = portalOn() ? "http://" + ip + ":8090/agentos-ca.crt"
+            final String ca = portalOk ? "http://" + ip + ":8090/agentos-ca.crt"
                     : "https://" + ip + ":8448/agentos-ca.crt";
             links.addView(ghostLine("复制 CA 证书地址（装一次，电脑/手机浏览器不再提示不安全）",
                     () -> copyText("CA 地址", ca)));
@@ -25643,16 +25776,20 @@ public class MainActivity extends Activity {
                 } else {
                     startSvcAsync(portalOffCmd());
                     long end = System.currentTimeMillis() + 15000L;
-                    while (System.currentTimeMillis() < end && httpsOn()) {
+                    while (System.currentTimeMillis() < end && (httpsOn() || httpsRunning())) {
                         try { Thread.sleep(300); } catch (InterruptedException e) { break; }
                     }
-                    ok = !httpsOn();
+                    ok = !httpsOn() && !httpsRunning();
                     if (ok) {
                         try { Thread.sleep(500); } catch (InterruptedException ignored) {}
                     }
                 }
             } catch (Throwable t) {
                 ok = false;
+            }
+            /* 3.5.158：证书生成后，已启用的 LanPortal 要重挂 8446 HTTPS（否则只保留旧 HTTP 8086/8087） */
+            if (enable && ok && lanPortalEnabled()) {
+                try { lanPortalStart(); } catch (Throwable ignored) {}
             }
             try {
                 writeCaddyPortal();
@@ -25662,14 +25799,20 @@ public class MainActivity extends Activity {
                 getSharedPreferences("caddyproxy", MODE_PRIVATE).edit()
                         .putString("sig", httpsProxySig()).apply();
             }
-            appendLog("HTTPS 手动开关：" + (enable ? "已开启" : "已关闭") + (ok ? "成功" : "失败"));
+            final String why = (enable && !ok) ? httpsFailReason() : "";
+            appendLog("HTTPS 手动开关：" + (enable ? "已开启" : "已关闭") + (ok ? "成功（已实际探测 HTTPS 入口）" : "失败：" + why));
             final boolean good = ok;
             ui.post(() -> {
                 if (isFinishing()) return;
-                toast(good ? (enable ? "HTTPS 与 SSL 已开启" : "HTTPS 已关闭（http 照旧）")
-                        : (enable ? "HTTPS 没开起来，看任务页日志" : "关闭时有点问题，看任务页日志"));
-                refreshSecuritySubtitle();
-                if (after != null) after.run();
+                toast(good ? (enable ? "HTTPS 与 SSL 已开启（已探测入口可用）" : "HTTPS 已关闭（http 照旧）")
+                        : (enable ? "HTTPS 没开起来：" + why : "关闭时有点问题，看任务页日志"));
+                /* 3.5.158：用后台重新探测后的真实结果重画卡片/弹窗，避免主线程直接探测被系统拦掉 */
+                warmHttpsProbes(() -> {
+                    refreshSecuritySubtitle();
+                    refreshLanPortalSubtitle();
+                    if (mineHttpsSub != null) mineHttpsSub.setText(httpsSubtitle());
+                    if (after != null) after.run();
+                });
             });
         }, "https-toggle").start();
     }
@@ -25679,6 +25822,10 @@ public class MainActivity extends Activity {
      * 影视站详情、Caddy 详情、首页 / 我的弹窗共用；开关一处生效，三个入口一起变。
      */
     private View httpsPanel(final boolean withTitle) {
+        return httpsPanel(withTitle, null);
+    }
+
+    private View httpsPanel(final boolean withTitle, final Runnable onHttpsChanged) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setBackground(round(PANEL, LINE, 10));
@@ -25713,24 +25860,29 @@ public class MainActivity extends Activity {
 
         final Runnable[] refresh = new Runnable[1];
         refresh[0] = () -> {
-            boolean on = httpsOn();
+            boolean run = httpsRunning();
             state.setTextColor(TEXT);
             state.setText(httpsStateText());
-            act.setText(on ? "关掉 HTTPS 与 SSL ›" : "开 HTTPS + SSL（自签证书）›");
-            act.setTextColor(on ? WARN : ACCENT);
+            act.setText(run ? "关掉 HTTPS 与 SSL ›"
+                    : (httpsOn() ? "重试开启 HTTPS + SSL ›" : "开 HTTPS + SSL（自签证书）›"));
+            act.setTextColor(run ? WARN : ACCENT);
             fillHttpsLinks(links);
         };
         act.setOnClickListener(v -> {
-            if (httpsOn()) {
+            Runnable after = () -> {
+                refresh[0].run();
+                if (onHttpsChanged != null) onHttpsChanged.run();
+            };
+            if (httpsRunning()) {
                 new AlertDialog.Builder(this)
                         .setTitle("关掉 HTTPS 与 SSL？")
                         .setMessage("会撤掉 8448 统一导航 HTTPS 与 8443 / 8444 门户 / 影视站 HTTPS；"
                                 + "8091 与 8088 的 http 入口照旧能开，证书文件也留着（下次开不用重签）。")
-                        .setPositiveButton("关掉", (d, w) -> runHttpsToggle(false, state, refresh[0]))
+                        .setPositiveButton("关掉", (d, w) -> runHttpsToggle(false, state, after))
                         .setNegativeButton("算了", null)
                         .show();
             } else {
-                runHttpsToggle(true, state, refresh[0]);
+                runHttpsToggle(true, state, after);
             }
         });
 
@@ -25744,6 +25896,8 @@ public class MainActivity extends Activity {
         box.addView(hint);
 
         refresh[0].run();
+        /* 先按缓存渲染，再后台真实探测一次后重画（主线程不碰网络） */
+        warmHttpsProbes(() -> refresh[0].run());
         return box;
     }
 
@@ -25753,19 +25907,27 @@ public class MainActivity extends Activity {
     }
 
     private String httpsSubtitle() {
-        if (!httpsOn()) return "未开启 · 门户 / 影视站共用自签 SSL";
+        boolean caddyOk = caddyInstalled() && caddyTlsOn() && certReady() && httpsProbe(8448);
+        boolean portalOk = portalOn() && certReady() && httpsProbe(8443);
+        if (!caddyOk && !portalOk) {
+            if (httpsOn()) return "HTTPS 未真正启用 · " + httpsFailReason();
+            return "未开启 · 门户 / 影视站共用自签 SSL";
+        }
         java.util.List<String> a = new java.util.ArrayList<>();
-        if (caddyTlsOn()) {
+        if (caddyOk) {
             a.add("门户 8448");
             int pc = caddyHttpsProxyCount();
             if (pc > 0) a.add("服务 HTTPS " + pc);
         }
-        if (portalOn()) a.add("影视站 8444");
-        return "已开启 · " + String.join(" + ", a)
-                + (certReady() ? " · 证书有效" : " · 证书缺失");
+        if (portalOk) a.add("影视站 8444");
+        return "已开启（已探测）· " + String.join(" + ", a) + " · 证书有效";
     }
 
     private void showHttpsDialog() {
+        showHttpsDialog(null);
+    }
+
+    private void showHttpsDialog(final Runnable onHttpsChanged) {
         if (!Env.ready(getFilesDir())) {
             toast("Debian 环境还没装好，先在「我的」页装一次");
             return;
@@ -25775,13 +25937,14 @@ public class MainActivity extends Activity {
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
         wrap.setPadding(dp(16), dp(8), dp(16), dp(8));
-        wrap.addView(httpsPanel(true));
+        wrap.addView(httpsPanel(true, onHttpsChanged));
         sv.addView(wrap);
-        new AlertDialog.Builder(this)
+        AlertDialog dlg = new AlertDialog.Builder(this)
                 .setTitle("HTTPS 与 SSL 证书")
                 .setView(sv)
                 .setPositiveButton("关闭", null)
                 .show();
+        if (onHttpsChanged != null) dlg.setOnDismissListener(x -> onHttpsChanged.run());
     }
 
     /* ===== 3.4.89 内置 SSH（dropbear，默认关闭） ===== */
@@ -26697,10 +26860,11 @@ public class MainActivity extends Activity {
     private String lanPortalSubtitle() {
         int p = LanPortal.port();
         int hp = LanPortal.httpsPort();
-        String base = LanPortalPolicy.statusText(lanPortalEnabled(), p > 0, p, hp, LanPortal.lastError());
+        boolean httpsOk = p > 0 && hp > 0 && certReady() && httpsProbe(hp);
+        String base = LanPortalPolicy.statusText(lanPortalEnabled(), p > 0, p, httpsOk ? hp : 0, LanPortal.lastError());
         String ip = lanIp();
         if (p > 0 && ip != null && !ip.isEmpty()) {
-            return base + " · " + LanPortalPolicy.portLine(p, hp, ip);
+            return base + " · " + LanPortalPolicy.portLine(p, httpsOk ? hp : 0, ip);
         }
         return base + (p > 0 && (ip == null || ip.isEmpty()) ? " · 连上 WiFi 后电脑可访问" : "");
     }
@@ -26719,18 +26883,22 @@ public class MainActivity extends Activity {
         int p = LanPortal.port();
         boolean on = p > 0;
         int hp = LanPortal.httpsPort();
+        boolean cert = certReady();
+        boolean httpsOk = on && hp > 0 && cert && httpsProbe(hp);
+        String httpsWhy = httpsOk ? "" : (!cert ? "证书未开启"
+                : (hp > 0 ? "HTTPS 探测失败（8446 未响应）" : safeText(LanPortal.httpsError(), "监听失败")));
         String ip = lanIp();
         String host = ip == null || ip.isEmpty() ? "手机IP" : ip;
         if (on) {
-            status.setText("● " + LanPortalPolicy.statusText(true, true, p, hp, LanPortal.lastError()));
-            status.setTextColor(OK);
-            if (hp > 0) {
-                urlTv.setText("电脑打开（HTTPS 加密）：https://" + host + ":" + hp + "/\n"
+            status.setText("● " + LanPortalPolicy.statusText(true, true, p, httpsOk ? hp : 0, LanPortal.lastError()));
+            status.setTextColor(httpsOk ? OK : WARN);
+            if (httpsOk) {
+                urlTv.setText("电脑打开（HTTPS 加密，已探测可用）：https://" + host + ":" + hp + "/\n"
                         + "备用 HTTP：http://" + host + ":" + p + "/\n"
                         + ((ip == null || ip.isEmpty()) ? "（现在没连 WiFi，连上后把「手机IP」换成局域网地址）" : "（点一下复制 HTTPS 地址）"));
             } else {
                 urlTv.setText("电脑打开：http://" + host + ":" + p + "/\n"
-                        + "HTTPS 未启动：" + (certReady() ? safeText(LanPortal.httpsError(), "监听失败") : "证书未开启") + "\n"
+                        + "HTTPS 未启动：" + httpsWhy + "\n"
                         + ((ip == null || ip.isEmpty()) ? "（现在没连 WiFi，连上后把「手机IP」换成局域网地址）" : "（点一下复制地址）"));
             }
             toggle.setText("停止服务");
@@ -26741,15 +26909,15 @@ public class MainActivity extends Activity {
             toggle.setText("启动服务");
         }
         String cs = siteCertSummary();
-        if (on && hp > 0) {
+        if (on && httpsOk) {
             certTv.setText("HTTPS 证书：" + (cs.isEmpty() ? "已就绪（与门户 / 影视站共用）" : cs)
                     + "\n点一下复制 CA 证书下载地址（首次信任用）");
             certTv.setTextColor(ACCENT);
-        } else if (!certReady()) {
+        } else if (!cert) {
             certTv.setText("HTTPS 证书未就绪：点这里打开「HTTPS 与证书」开启（与门户 / 影视站共用同一张证书）");
             certTv.setTextColor(WARN);
         } else {
-            certTv.setText("HTTPS 未能启动：" + safeText(LanPortal.httpsError(), "端口被占用") + "，点这里重试");
+            certTv.setText("HTTPS 未能启动：" + httpsWhy + "，点这里重试");
             certTv.setTextColor(WARN);
         }
         credTv.setText("账号：agentos · 密码：" + lanPortalPassword() + "\n点一下复制账号密码");
@@ -26826,6 +26994,15 @@ public class MainActivity extends Activity {
                 .setPositiveButton("关闭", null)
                 .create();
 
+        /* 3.5.158：弹窗状态以真实 HTTPS 探测为准；探测统一放后台线程，完成后回 UI 刷新 */
+        final Runnable refreshDialogUi = () -> {
+            updateLanPortalDialogUi(status, urlTv, certTv, credTv, pathTv, toggle);
+            refreshLanPortalSubtitle();
+        };
+        final Runnable refreshDialogAsync = () -> warmHttpsProbes(() -> {
+            if (dlg.isShowing()) refreshDialogUi.run();
+        });
+
         urlTv.setOnClickListener(v -> {
             int p = LanPortal.port();
             int hp = LanPortal.httpsPort();
@@ -26848,7 +27025,8 @@ public class MainActivity extends Activity {
             int p = LanPortal.port();
             int hp = LanPortal.httpsPort();
             String ip = lanIp();
-            if (p > 0 && hp > 0) {
+            boolean httpsOk = p > 0 && hp > 0 && certReady() && httpsProbe(hp);
+            if (p > 0 && httpsOk) {
                 if (ip == null || ip.isEmpty()) {
                     toast("现在没连 WiFi：连上 WiFi 后再复制");
                     return;
@@ -26857,13 +27035,32 @@ public class MainActivity extends Activity {
                 return;
             }
             if (!certReady()) {
-                showHttpsDialog();
+                showHttpsDialog(() -> {
+                    if (lanPortalEnabled()) {
+                        try { lanPortalStart(); } catch (Throwable ignored) {}
+                    }
+                    warmHttpsProbes(() -> {
+                        if (dlg.isShowing()) refreshDialogUi.run();
+                        else refreshLanPortalSubtitle();
+                    });
+                });
                 return;
             }
-            boolean ok = lanPortalStart();
-            toast(ok && LanPortal.httpsPort() > 0 ? "HTTPS 已启动" : "HTTPS 仍未启动：" + safeText(LanPortal.httpsError(), "端口被占用"));
-            updateLanPortalDialogUi(status, urlTv, certTv, credTv, pathTv, toggle);
-            refreshLanPortalSubtitle();
+            final boolean ok = lanPortalStart();
+            final int nhp = LanPortal.httpsPort();
+            final String httpsErrNow = safeText(LanPortal.httpsError(), "");
+            if (ok && nhp > 0) {
+                warmHttpsProbes(() -> {
+                    boolean nowOk = httpsProbeCached(nhp);
+                    toast(nowOk ? "HTTPS 8446 已启动（已探测可用）"
+                            : "HTTPS 仍未启动：" + (httpsErrNow.isEmpty() ? "HTTPS 探测失败，请重试" : httpsErrNow));
+                    if (dlg.isShowing()) refreshDialogUi.run();
+                    else refreshLanPortalSubtitle();
+                });
+            } else {
+                toast("HTTPS 仍未启动：" + (httpsErrNow.isEmpty() ? "HTTPS 启动失败，请重试" : httpsErrNow));
+                refreshDialogUi.run();
+            }
         });
         credTv.setOnClickListener(v -> copyText("内网服务台账号密码",
                 "账号：agentos\n密码：" + lanPortalPassword()));
@@ -26880,27 +27077,42 @@ public class MainActivity extends Activity {
                 if (!ok) {
                     // 3.5.146：保留启用标记，重开 App / 重启后按持久化开关自动重试；不偷偷关闭
                     toast("启动失败：" + safeText(LanPortal.lastError(), "端口被占用") + "；已保留开启状态，稍后重试或重开 App");
-                } else {
-                    LanPortalKeepAliveService.start(this);
-                    if (LanPortal.httpsPort() > 0) toast("电脑访问已开启（HTTP + HTTPS，后台守护已启动）");
-                    else toast("电脑访问已开启（HTTP；HTTPS 未启动，后台守护已启动）");
+                    refreshDialogUi.run();
+                    return;
                 }
+                LanPortalKeepAliveService.start(this);
+                final int hpNow = LanPortal.httpsPort();
+                final int pNow = LanPortal.port();
+                final boolean certNow = certReady();
+                final String lpErr = safeText(LanPortal.httpsError(), "");
+                /* 3.5.158：等后台真实探测 8446 后再决定 toast，不再在主线程探测得到假失败 */
+                warmHttpsProbes(() -> {
+                    boolean httpsOk = hpNow > 0 && httpsProbeCached(hpNow);
+                    if (httpsOk) toast("电脑访问已开启（HTTP :" + pNow + " + HTTPS :" + hpNow + "，已探测可用）");
+                    else {
+                        String why = !certNow ? "证书未开启，点上面证书一行去开启 HTTPS"
+                                : (lpErr.isEmpty() ? "HTTPS 探测失败，可点证书一行重试" : lpErr);
+                        toast("电脑访问已开启（HTTP :" + pNow + "；HTTPS 未启动：" + why + "）");
+                    }
+                    if (dlg.isShowing()) refreshDialogUi.run();
+                    else refreshLanPortalSubtitle();
+                });
+                return;
             }
-            updateLanPortalDialogUi(status, urlTv, certTv, credTv, pathTv, toggle);
-            refreshLanPortalSubtitle();
+            refreshDialogUi.run();
         });
         refresh.setOnClickListener(v -> {
             if (lanPortalEnabled()) {
                 boolean ok = LanPortal.port() > 0 || lanPortalStart();
                 if (ok) LanPortalKeepAliveService.start(this);
             }
-            updateLanPortalDialogUi(status, urlTv, certTv, credTv, pathTv, toggle);
-            refreshLanPortalSubtitle();
+            refreshDialogAsync.run();
             toast("已刷新");
         });
 
         updateLanPortalDialogUi(status, urlTv, certTv, credTv, pathTv, toggle);
         dlg.show();
+        refreshDialogAsync.run();
     }
 
     /**
@@ -28499,6 +28711,20 @@ public class MainActivity extends Activity {
                 + " case \"$c\" in *").append(s[1]).append("*) m=1;; esac;"
                 + " if [ \"$m\" = 0 ]; then w=$(readlink /proc/$p/cwd 2>/dev/null);"
                 + " case \"$w\" in *\"/rootfs").append(s[2]).append("\") m=1;; esac; fi;")
+                /* 3.5.158：pid 文件过期/指向 setsid 包装进程时，按端口命令行或 cwd 落在服务目录找回真正的进程并修正 pid 文件
+                   （nginx 这类命令行不带端口的服务，之前会被误报「有人听，但不是登记的进程」） */
+                .append(" if [ -z \"$p\" ] || ! kill -0 $p 2>/dev/null || [ \"$m\" = 0 ]; then ap=;"
+                        + " for d in /proc/[0-9]*; do i=${d#/proc/}; [ \"$i\" = \"$$\" ] && continue;"
+                        + " t=$(tr '\\0' ' ' < $d/cmdline 2>/dev/null); case \"$t\" in \"\") continue;; esac;"
+                        + " case \"$t\" in *create_connection*) continue;; esac;"
+                        + " case \"$t\" in *").append(s[1]).append("*) ap=$i; break;; esac; done;"
+                        + " if [ -z \"$ap\" ]; then for d in /proc/[0-9]*; do i=${d#/proc/}; [ \"$i\" = \"$$\" ] && continue;"
+                        + " t=$(tr '\\0' ' ' < $d/cmdline 2>/dev/null); case \"$t\" in \"\") continue;; esac;"
+                        + " case \"$t\" in *create_connection*) continue;; esac;"
+                        + " w=$(readlink $d/cwd 2>/dev/null);"
+                        + " case \"$w\" in *\"/rootfs").append(s[2]).append("\") ap=$i; break;; esac; done; fi;"
+                        + " if [ -n \"$ap\" ]; then echo · pid 文件写的 ${p:-空} 对不上，已按服务目录找到实际进程 $ap 并修正 pid 文件;"
+                        + " echo $ap > ").append(pidFile).append("; p=$ap; m=1; fi; fi;")
                 .append(" if ").append(probe).append("; then")
                 .append(" if [ -n \"$p\" ] && kill -0 $p 2>/dev/null && [ \"$m\" = 1 ]; then echo ✓ 端口 ").append(s[1])
                 .append(" 有人听（pid $p，命令行里带着这个端口，就是这条服务）")
@@ -29369,7 +29595,9 @@ public class MainActivity extends Activity {
         View sshCard = bigCard("term", "SSH 远程登录", sshSubtitle(), ACCENT, v -> showSshDialog());
         page.addView(sshCard);
         sshMineSub = findCardSub(sshCard);
-        page.addView(bigCard("web", "HTTPS 与 SSL 证书", httpsSubtitle(), ACCENT, v -> showHttpsDialog()));
+        View mineHttpsCard = bigCard("web", "HTTPS 与 SSL 证书", httpsSubtitle(), ACCENT, v -> showHttpsDialog());
+        page.addView(mineHttpsCard);
+        mineHttpsSub = findCardSub(mineHttpsCard);
 
         page.addView(sectionTitle("保持运行"));
         page.addView(bigCard("keep", "后台保活引导", "锁住卡片、允许自启动、免省电清理", WARN,
@@ -30165,6 +30393,8 @@ public class MainActivity extends Activity {
         if (i == 5) { refreshNotifyState(); refreshBatteryState(); }
         if (i == 3) refreshBackupInfo();
         if (i == 4) fsOpen(fsPath);
+        /* 3.5.158：概览/功能/我的页进入时后台真实探测 HTTPS 入口后刷新卡片副标题 */
+        if (i == 6 || i == 7 || i == 9) refreshHttpsUiAsync();
         /* 3.5.130：记录单页渲染超过 300ms 的页面与子 View 数量（Logcat tag AgentOSPerf） */
         View pv;
         String pn;
