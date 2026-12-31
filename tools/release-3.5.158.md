@@ -41,6 +41,12 @@
 - **d803a8e7（vivo X21A）**：3.5.158 / 449 安装成功（lastUpdateTime `2026-12-31 23:19:17`）。
 - **192.168.0.141:5555（V2055A）**：仍处于 `com.pdfreader.lite` PDF 阅读器前台，不打断，未升级。
 
+## 追加验证（2026-12-31 23:20–23:35）
+- **KBUSQGGE998HH6R4 接收端 1.0.27/28**：全量 86 项 E2E `86 PASS / 0 FAIL / 0 WARN`；字幕 `16/16 matched`；API 20 项 `pass=20 fail=0`（远程音量 35、静音/音量 0、Seek 2s、Pause/Play、AutoNext ep2、Previous/Next、SetNextAVTransportURI ep3、NextURI 清理、Stop、队列预载）。日志目录 `artifacts/3.5.158-real/receiver-kbus/`。
+- **主机 harness 复跑**：`BackgroundNextChainHarness` 116/0 PASS、`BackgroundNextHarness` PASS、`AudioResumeHarness` 75/0 PASS；`CastQueueHarness` 94/1（唯一失败为旧版本号断言 3.5.156/446，功能项全过）。
+- **2020ba9a 深浅主题 UI**：深色/浅色切换正常（`ui_theme` → `recreate()`）；截图 `V2020_158_dark_home/me/store/more_sheet/service_detail/settings/cast_panel.png` 与 `V2020_158_light_home/me_light/store/more_sheet/service_detail.png`（均位于 `artifacts/3.5.155-real/ui/`）；服务详情深色显示 `端口 8091 · 运行中`。
+- **低电保护**：d803a8e7 电量 21% 充电中，保持息屏暂停一切操作直至 ≥50%。
+
 ## 已知说明
 - 平板 LanPortal HTTP 实际端口为 8087（偏好设置 port=8087），HTTPS 固定 8446；本版按实际端口验证与展示。
 - 历史日志（升级前旧命令重复拉起 nginx 留下的 `bind() Address already in use`）仍在 `/tmp/agentos-svc-8091.log` 中，自检日志尾巴会显示该历史片段；服务实际运行与本次检测已正常。

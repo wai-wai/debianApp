@@ -16,9 +16,14 @@
 - d803a8e7（X21A）：3.5.158/449 安装成功（lastUpdateTime 23:19:17）。
 - V2055A：仍为 PDF 阅读器前台，未打断未升级。
 
+## 本轮追加（23:20–23:35）
+- **KBUSQGGE998HH6R4（V1986A，V1.0.27/28）**：接收端全量控制点 E2E `86 PASS / 0 FAIL / 0 WARN`（`artifacts/3.5.158-real/receiver-kbus/e2e-86.log`、`e2e-results.{json,md}`）；字幕 E2E `16/16 matched`（`subtitle-run.log`）；API 20 项（远程 SetVolume/GetVolume、静音、Seek、Pause/Play、AutoNext ep2、Previous 回 ep1、SetNextAVTransportURI ep3→Next、NextURI 清理、Stop、音量保持 0/mute 1）`pass=20 fail=0`（`api-e2e-kbus.log`、`api_e2e_kbus.py`）。
+- **主 App 3.5.158 源码复跑主机 harness**：`BackgroundNextChainHarness` 116 PASS/0 FAIL、`BackgroundNextHarness` 全 PASS、`AudioResumeHarness` 75 PASS/0 FAIL、`CastQueueHarness` 94 PASS/1 FAIL（唯一失败是旧断言固定版本 3.5.156/446 的版本号检查，非功能回归；其余队列/预载/清除逻辑全过）。
+- **2020ba9a 浅/深色 UI 截图**：外观主题切换（跟随系统/浅色/深色，`ui_theme`，`recreate()` 生效）实测正常；深色：`V2020_158_dark_home.png`、`V2020_158_dark_me.png`、`V2020_158_dark_store.png`、`V2020_158_dark_more_sheet.png`、`V2020_158_dark_service_detail.png`、`V2020_158_dark_settings.png`；浅色：`V2020_158_light_home.png`、`V2020_158_me_light.png`、`V2020_158_light_store.png`、`V2020_158_light_more_sheet.png`、`V2020_158_light_service_detail.png`；另 `V2020_158_dark_cast_panel.png`。首页/详情/商店/更多菜单 Sheet/设置/我的均有深色证据，浅色有首页/我的/商店/更多菜单 Sheet/详情；服务详情深色回显 `端口 8091 · 运行中 · 已跑 19 分钟`、浅色正常；截图后主题已切回浅色（音量保持 0）。
+- **设备电量/占用**：d803a8e7 电量 21%（充电中，仍 Asleep，禁止唤醒/测试直到 ≥50%）；V2055A 仍在 `com.pdfreader.lite/.MainActivity`，未打断未升级；2020/KBUS/平板电量充足继续。
+
 ## 本轮未完成 / 下轮待办
-- 2020/KBUS/d803 已升级 3.5.158；V2055A 仍被 PDF 阅读器占用未装。
-- 2020 自检/守卫一键修复/导出日志/maccms 接口已验证；仍待做：maccms 离页 EP2→EP3→EP4 连续后台自动连播/取消/超时提示、浅/深色 UI 截图。
-- d803/KBUS 接收端 1.0.27 86 项 E2E + 字幕 16 + 音频续播/队列编辑预取未做。
+- 2020 仍待真机跑：maccms 离页后 EP2→EP3→EP4 连续后台自动连播全链路（策略与音频续播已由主机 harness 覆盖：BackgroundNextChain 116 PASS、AudioResume 75 PASS；KBUS API 20 项已覆盖远程音量/Seek/AutoNext/Previous/Next/队列预载/Stop）。
 - 平板安装队列杀进程恢复/重试、宽屏浅/深色 UI 补充截图本轮未重做；历史 3.5.157 已装成 maccms 的失败证据保留在 `artifacts/3.5.157-real/pad-maccms-failure/`。
+- d803 暂停到电量 ≥50%；V2055A 待退出 PDF 后升级 3.5.158/449 + 接收端 1.0.27。
 - 已知：`/tmp/agentos-svc-8091.log` 残留升级前重复拉起 nginx 的 `bind() Address already in use` 历史片段，服务运行与自检已正常；后续可在服务成功重启后截断历史日志。
