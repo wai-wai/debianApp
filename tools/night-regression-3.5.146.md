@@ -14,8 +14,8 @@
 | LanPortal 默认关闭/持久化/开机恢复/回收恢复/低电不拉起 | PASS（`LanPortalPolicy` 纯 JVM 10 项 + `BootReceiver`/`MainActivity`/`LanPortalKeepAliveService`/Manifest 接线断言，共 29/29） | `artifacts/3.5.146-integration/hostmatch/Fix35146Harness.java`、`hostmatch.log` |
 | 旧 harness 回归 | PASS 39/39（`Fix35144Harness` 在 3.5.146 classes 上重跑） | `artifacts/3.5.146-integration/hostmatch/hostmatch-35144-rerun.log` |
 | 主 App clean 离线构建 | PASS 437/3.5.146；192,179,821 B；SHA-256 `0a1aa312…8831ee`；aapt 437/3.5.146；ajax 资产在包内；12 分卷重组一致 | `artifacts/3.5.146-main/clean-build.log`、`split.log` |
-| 接收端 1.0.17 单测/构建 | @@RECV_TEST_ROW@@ | @@RECV_TEST_EVIDENCE@@ |
-| 主 Release 13 附件逐卷校验 / 清 3.5.145 旧附件 | @@RELEASE_RESULT@@ | `release-verify.log`、`cleanup-35145.log` |
+| 接收端 1.0.17 单测/构建 | PASS：`:domain:test --offline` **90 tests / 0 failures / 0 errors**（`SubtitleTextCodecTest` 18 例，新增 Big5/UTF-16 7 例）；`:app:assembleDebug --offline` BUILD SUCCESSFUL，aapt 复核 `com.agentos.castreceiver` 18 / 1.0.17，APK 7,175,339 B / SHA-256 `6e946dc7…a33d95`，无新增危险权限 | `artifacts/castreceiver-1.0.17/domain-test.log`、`app-assemble-debug.log`、`SHA256SUMS.txt` |
+| 主 Release 13 附件逐卷校验 / 清 3.5.145 旧附件 | PASS：主 Release v3.5.146 13 附件（manifest `4473418` + parts `4473442/4473447/4473448/4473450/4473456/4473458/4473460/4473461/4473463/4473467/4473468/4473470`）匿名逐卷下载 SHA-256 全一致 `ALL_ATTACHMENTS_MATCH=True count=13 total_part_bytes=192179821`；旧 v3.5.145 13 附件已删 `left 0`；接收端 Release castreceiver-v1.0.17 附件 `4473396`/`4473397` 匿名下载 APK SHA-256 一致 | `release-verify.log`、`cleanup-35145.log` |
 
 ## 保留真机清单（设备上线后补测）
 
