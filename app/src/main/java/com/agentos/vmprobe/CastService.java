@@ -1344,6 +1344,38 @@ public class CastService extends Service {
         updateNotification(false);
     }
 
+    /** 3.5.150：队列编辑后同步当前历史会话的播放模式/队列快照/当前下标（已完成项由历史条目保留）。 */
+    void onQueueEdited(String mode, List<String> queue, int index) {
+        if (!active) return;
+        histPlayMode = CastHistoryStore.normalizePlayMode(mode);
+        histPlaylistIndex = index;
+        histQueue = new ArrayList<>();
+        if (queue != null) {
+            for (String one : queue) {
+                String q = safe(one).trim();
+                if (!q.isEmpty() && histQueue.size() < 100) histQueue.add(q);
+            }
+        }
+        if (!historyRecorded) {
+            try {
+                long now = System.currentTimeMillis();
+                CastHistoryStore.Entry e = buildHistoryEntry("playing", "队列内容已更新", posMs, durMs, now);
+                CastHistoryStore.recordAsync(this, e);
+            } catch (Throwable ignored) {
+            }
+        }
+        notifyState();
+    }
+
+    /** 由 LanCastBridge 调用：队列编辑写回主线程历史会话；服务不在时返回 false。 */
+    static boolean notifyQueueEdited(String mode, List<String> queue, int index) {
+        final CastService s = instance;
+        if (s == null || !s.active) return false;
+        final ArrayList<String> q = queue == null ? new ArrayList<String>() : new ArrayList<>(queue);
+        s.main.post(() -> s.onQueueEdited(mode, q, index));
+        return true;
+    }
+
     /** 由 LanCastBridge 调用：把预载推进通知投递到主线程；服务实例不存在时返回 false 供调用方回退记录。 */
     static boolean notifyPlaylistPromoted(String nextTitle, String nextPath, String nextMime, String nextKind,
                                           String mode, List<String> queue, int nextIndex) {

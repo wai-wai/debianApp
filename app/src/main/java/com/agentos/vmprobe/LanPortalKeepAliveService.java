@@ -186,6 +186,9 @@ public class LanPortalKeepAliveService extends Service {
                     new File(getFilesDir(), "rootfs/root/share"));
         }
         @Override public boolean castHistoryDelete(String id) { return CastHistoryStore.delete(LanPortalKeepAliveService.this, id); }
+        @Override public LanCastBridge.QueueEditResult castQueueEdit(String action, int index, int revision, String mode) {
+            return LanCastBridge.editQueue(LanPortalKeepAliveService.this, action, index, revision, mode);
+        }
         @Override public boolean castHistoryClear() { return CastHistoryStore.clear(LanPortalKeepAliveService.this); }
         @Override public String maccmsGuardStatus() {
             return MaccmsSiteGuard.statusJson(MaccmsSiteGuard.inspectAuto(LanPortalKeepAliveService.this));

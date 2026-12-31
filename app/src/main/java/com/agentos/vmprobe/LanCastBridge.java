@@ -70,6 +70,12 @@ public final class LanCastBridge {
     private static Context appCtx;
     private static Thread syncThread;
     private static final Object SYNC_LOCK = new Object();
+    /** 3.5.150：预载下发串行队列，保证旧 SetNext 不会晚于新覆盖请求到达接收端。 */
+    private static final ExecutorService PREFETCH_EXEC = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "dlna-next-prefetch");
+        t.setDaemon(true);
+        return t;
+    });
 
     private static final class ProbeState {
         final boolean online;
@@ -182,12 +188,16 @@ public final class LanCastBridge {
         final String path;
         final String kind;
         final String udn;
-        final int playlistIndex;
+        int playlistIndex;
         // 3.5.138：完整播放列表快照（文件/相对路径/MIME 平行列表，可为空），用于接收端自动推进后继续预载再下一项。
         final List<File> playlistFiles;
         final List<String> playlistRels;
         final List<String> playlistMimes;
-        final String mode;
+        final Map<String, Long> queueDurations = new HashMap<>();
+        int queueRevision = 1;
+        String manualNextRel = "";
+        int prefetchGen = 0;
+        String mode;
         final String histId;
         final String lanIp;
         final int portalPort;
@@ -229,9 +239,9 @@ public final class LanCastBridge {
             this.kind = kind == null ? "" : kind;
             this.udn = udn == null ? "" : udn;
             this.playlistIndex = playlistIndex;
-            this.playlistFiles = playlistFiles == null ? Collections.<File>emptyList() : playlistFiles;
-            this.playlistRels = playlistRels == null ? Collections.<String>emptyList() : playlistRels;
-            this.playlistMimes = playlistMimes == null ? Collections.<String>emptyList() : playlistMimes;
+            this.playlistFiles = playlistFiles == null ? new ArrayList<File>() : new ArrayList<>(playlistFiles);
+            this.playlistRels = playlistRels == null ? new ArrayList<String>() : new ArrayList<>(playlistRels);
+            this.playlistMimes = playlistMimes == null ? new ArrayList<String>() : new ArrayList<>(playlistMimes);
             this.mode = mode == null ? "seq" : mode;
             this.histId = histId == null ? "" : histId;
             this.lanIp = lanIp == null ? "" : lanIp;
@@ -697,7 +707,7 @@ public final class LanCastBridge {
         }
         // 3.5.138：播放列表可定位时，下一项按顺序/单曲/随机/列表循环策略计算，覆盖页面附带的 nextRel。
         if (plN > 0 && r.playlistIndex >= 0 && r.playlistIndex < plN) {
-            int ni = nextIndex(plRels, r.playlistIndex, playMode);
+            int ni = CastQueuePolicy.nextIndexFor(plRels, r.playlistIndex, playMode, "");
             if (ni >= 0) {
                 nextFile = plFiles.get(ni);
                 nextRel = plRels.get(ni);
@@ -850,8 +860,12 @@ public final class LanCastBridge {
      * 列表为空 / 下标越界返回 -1。
      */
     static int nextIndex(List<String> rels, int idx, String mode) {
-        if (rels == null || rels.isEmpty()) return -1;
-        return AudioResumePolicy.nextQueueIndex(rels.size(), idx, mode);
+        return CastQueuePolicy.nextIndexFor(rels, idx, mode, "");
+    }
+
+    /** 3.5.150：带手动下一项覆盖的下一项下标（one 模式手动置下一项后播到该项即恢复单曲循环）。 */
+    static int nextIndex(List<String> rels, int idx, String mode, String manualNextRel) {
+        return CastQueuePolicy.nextIndexFor(rels, idx, mode, manualNextRel);
     }
 
     /** 比对两个 token URL 是否指向同一媒体（精确相等优先；退化到 /castmedia/<token>/ 段匹配）。 */
@@ -940,13 +954,15 @@ public final class LanCastBridge {
         String curMime = cur == null ? "" : (cur.mime == null ? "" : cur.mime);
         String curKind = curMime.startsWith("audio/") ? "audio" : (curMime.startsWith("image/") ? "image" : "video");
         if (curMime.isEmpty()) curKind = a.kind;
-        // 3) 按策略计算再下一项。
+        // 3) 按策略计算再下一项（手动下一项覆盖已在推进到该项后消费，恢复 one 单曲循环等模式语义）。
+        String afterMode = a.mode;
+        String afterManual = "";
         File afterFile = null;
         String afterRel = "";
         String afterMime = "";
         String afterKind = "";
         if (newIdx >= 0 && newIdx < a.playlistRels.size()) {
-            int ni = nextIndex(a.playlistRels, newIdx, a.mode);
+            int ni = CastQueuePolicy.nextIndexFor(a.playlistRels, newIdx, afterMode, afterManual);
             if (ni >= 0 && ni < a.playlistFiles.size() && ni < a.playlistMimes.size()) {
                 afterFile = a.playlistFiles.get(ni);
                 afterRel = a.playlistRels.get(ni);
@@ -960,6 +976,11 @@ public final class LanCastBridge {
                 a.playlistFiles, a.playlistRels, a.playlistMimes, a.mode, "", a.lanIp, a.portalPort);
         na.subtitleState = curSub != null ? "loading" : "none";
         na.lastPromotedUri = uri;
+        na.queueRevision = a.queueRevision + 1;
+        na.queueDurations.putAll(a.queueDurations);
+        if (cur != null && cur.mime != null) {
+            // 当前项提升后沿用预载时已知的元信息（时长在后续状态轮询中补齐）。
+        }
         if (afterFile != null && afterFile.isFile() && !afterRel.isEmpty()) {
             long expiresAt = now + TOKEN_TTL_MS;
             String afterToken = randomHex(16);
@@ -1044,43 +1065,67 @@ public final class LanCastBridge {
     }
 
     private static void firePrefetch(final DlnaSender.Device dev, final Active a) {
-        if (dev == null || a == null || a.nextMedia == null) return;
-        final String prefetchUrl = a.nextUrl;
-        final String prefetchMime = a.nextMedia.mime;
-        final String prefetchTitle = a.nextTitle.isEmpty() ? a.nextMedia.filename : a.nextTitle;
-        final String prefetchSubUrl = a.nextSubtitleUrl;
-        final String prefetchSubName = a.nextSubtitleName;
-        final String prefetchSubMime = a.nextSubtitleMime;
-        Thread pf = new Thread(() -> {
-            try {
-                Thread.sleep(700);
-            } catch (InterruptedException ie) {
-                Thread.currentThread().interrupt();
-                return;
-            }
-            try {
-                String didl = DlnaSender.buildDidlForNext(prefetchTitle, prefetchUrl, prefetchMime,
-                        prefetchSubUrl, prefetchSubName, prefetchSubMime, "zh-CN", "auto");
-                DlnaSender.Result pr = DlnaSender.setNextAVTransportURI(dev, prefetchUrl, didl);
-                synchronized (LOCK) {
-                    if (active == a) {
-                        a.prefetchOk = pr.ok;
-                        a.nextSupported = pr.ok || !pr.isFault();
-                    }
+        if (dev == null || a == null) return;
+        final int gen = a.prefetchGen;
+        final String prefetchUrl = a.nextUrl == null ? "" : a.nextUrl;
+        final String prefetchMime = a.nextMedia == null ? "" : (a.nextMedia.mime == null ? "" : a.nextMedia.mime);
+        final String prefetchTitle = a.nextMedia == null ? ""
+                : (a.nextTitle.isEmpty() ? a.nextMedia.filename : a.nextTitle);
+        final String prefetchSubUrl = a.nextSubtitleUrl == null ? "" : a.nextSubtitleUrl;
+        final String prefetchSubName = a.nextSubtitleName == null ? "" : a.nextSubtitleName;
+        final String prefetchSubMime = a.nextSubtitleMime == null ? "" : a.nextSubtitleMime;
+        final boolean hasNext = a.nextMedia != null && !prefetchUrl.isEmpty();
+        try {
+            PREFETCH_EXEC.execute(() -> {
+                try {
+                    Thread.sleep(250);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    return;
                 }
-                Log.i(TAG, "preload next uri ok=" + pr.ok + (pr.ok ? "" : " err=" + pr.error));
-            } catch (Throwable t) {
                 synchronized (LOCK) {
-                    if (active == a) {
-                        a.prefetchOk = false;
-                        a.nextSupported = false;
-                    }
+                    if (active != a || a.prefetchGen != gen) return;
                 }
-                Log.w(TAG, "preload next uri skipped: " + t.getClass().getSimpleName());
+                try {
+                    DlnaSender.Result pr;
+                    if (hasNext) {
+                        String didl = DlnaSender.buildDidlForNext(prefetchTitle, prefetchUrl, prefetchMime,
+                                prefetchSubUrl, prefetchSubName, prefetchSubMime, "zh-CN", "auto");
+                        pr = DlnaSender.setNextAVTransportURI(dev, prefetchUrl, didl);
+                    } else {
+                        // 3.5.150：编辑后没有下一项时清空接收端旧预载；旧接收端不支持则静默降级。
+                        pr = DlnaSender.clearNextAVTransportURI(dev);
+                    }
+                    synchronized (LOCK) {
+                        if (active == a && a.prefetchGen == gen) {
+                            if (hasNext) {
+                                a.prefetchOk = pr.ok;
+                                a.nextSupported = pr.ok || !pr.isFault();
+                            } else {
+                                a.prefetchOk = false;
+                                a.nextSupported = pr.ok || !pr.isFault();
+                            }
+                        }
+                    }
+                    Log.i(TAG, "preload next uri " + (hasNext ? "ok=" : "clear ok=") + pr.ok
+                            + (pr.ok ? "" : " err=" + pr.error));
+                } catch (Throwable t) {
+                    synchronized (LOCK) {
+                        if (active == a && a.prefetchGen == gen) {
+                            a.prefetchOk = false;
+                            a.nextSupported = false;
+                        }
+                    }
+                    Log.w(TAG, "preload next uri skipped: " + t.getClass().getSimpleName());
+                }
+            });
+        } catch (Throwable t) {
+            synchronized (LOCK) {
+                if (active == a && a.prefetchGen == gen) {
+                    a.prefetchOk = false;
+                }
             }
-        }, "dlna-next-prefetch");
-        pf.setDaemon(true);
-        pf.start();
+        }
     }
 
     private static boolean deviceMatchesKey(DlnaSender.Device d, String key) {
@@ -1741,6 +1786,25 @@ public final class LanCastBridge {
                 .append(",\"nextPrefetched\":").append(nextPrefetched)
                 .append(",\"nextSupported\":").append(nextSupported)
                 .append(",\"mode\":\"").append(js(playModeOut)).append("\"");
+        // 3.5.150：完整播放队列快照（当前项/下一项/已预载标记、序号/标题/时长、编辑版本号）。
+        String queueJson = "[]";
+        int queueRev = 0;
+        String queueMode = playModeOut;
+        synchronized (LOCK) {
+            if (a != null) {
+                if (s != null && s.active && s.durMs > 0 && a.playlistIndex >= 0
+                        && a.playlistIndex < a.playlistRels.size()) {
+                    String curRel = safeStr(a.playlistRels.get(a.playlistIndex));
+                    if (!curRel.isEmpty()) a.queueDurations.put(curRel, s.durMs);
+                }
+                queueJson = queueJsonLocked(a);
+                queueRev = a.queueRevision;
+                queueMode = a.mode;
+            }
+        }
+        sb.append(",\"queueRevision\":").append(queueRev)
+                .append(",\"queueMode\":\"").append(js(queueMode)).append("\"")
+                .append(",\"queue\":").append(queueJson);
         LastEnd le;
         synchronized (LOCK) {
             le = lastEnd;
@@ -1759,6 +1823,281 @@ public final class LanCastBridge {
                     .append("\",\"path\":\"").append(js(le.path)).append("\"}");
         }
         sb.append("}");
+        return sb.toString();
+    }
+
+    private static String safeStr(String v) {
+        return v == null ? "" : v;
+    }
+
+    /** 调用方持 LOCK：生成完整播放队列 JSON（不暴露 token/URL）。 */
+    private static String queueJsonLocked(Active a) {
+        if (a == null || a.playlistRels == null || a.playlistRels.isEmpty()) return "[]";
+        int n = a.playlistRels.size();
+        int cur = a.playlistIndex;
+        int ni = CastQueuePolicy.nextIndexFor(a.playlistRels, cur, a.mode, a.manualNextRel);
+        boolean prefetched = a.nextMedia != null && a.prefetchOk;
+        StringBuilder q = new StringBuilder(256);
+        q.append('[');
+        for (int i = 0; i < n; i++) {
+            if (i > 0) q.append(',');
+            String rel = safeStr(a.playlistRels.get(i));
+            String mime = i < a.playlistMimes.size() ? safeStr(a.playlistMimes.get(i)) : "";
+            String title = "";
+            if (i < a.playlistFiles.size() && a.playlistFiles.get(i) != null) {
+                title = a.playlistFiles.get(i).getName();
+            }
+            if (title.isEmpty()) title = CastQueuePolicy.baseName(rel);
+            String kind = CastQueuePolicy.kindOf(mime, rel);
+            long dur = 0;
+            Long known = a.queueDurations.get(rel);
+            if (known != null) dur = Math.max(0L, known);
+            boolean isCur = i == cur;
+            boolean isNext = i == ni && ni >= 0;
+            q.append("{\"index\":").append(i)
+                    .append(",\"rel\":\"").append(js(rel)).append("\"")
+                    .append(",\"title\":\"").append(js(title)).append("\"")
+                    .append(",\"mime\":\"").append(js(mime)).append("\"")
+                    .append(",\"kind\":\"").append(js(kind)).append("\"")
+                    .append(",\"durationMs\":").append(dur)
+                    .append(",\"current\":").append(isCur)
+                    .append(",\"next\":").append(isNext)
+                    .append(",\"prefetched\":").append(isNext && prefetched)
+                    .append("}");
+        }
+        q.append(']');
+        return q.toString();
+    }
+
+    /** 3.5.150：队列编辑结果（由 LanPortal /api/cast/queue 映射 JSON）。 */
+    static final class QueueEditResult {
+        boolean ok;
+        int httpStatus = 200;
+        String error = "";
+        String message = "";
+        String action = "";
+        boolean needsRestart;
+        boolean needsStop;
+        boolean nextChanged;
+        int index = -1;
+        String startRel = "";
+        int startIndex = -1;
+        String mode = "";
+        String playlistText = "";
+        String playlistJson = "[]";
+        int queueRevision;
+        String statusJson = "";
+    }
+
+    private static CastQueuePolicy.State stateOfLocked(Active a) {
+        CastQueuePolicy.State st = new CastQueuePolicy.State();
+        st.mode = CastQueuePolicy.normalizeMode(a.mode);
+        st.current = a.playlistIndex;
+        st.manualNextRel = safeStr(a.manualNextRel);
+        int n = Math.min(a.playlistRels.size(), Math.min(a.playlistFiles.size(), a.playlistMimes.size()));
+        for (int i = 0; i < n; i++) {
+            String rel = safeStr(a.playlistRels.get(i));
+            String mime = safeStr(a.playlistMimes.get(i));
+            File f = a.playlistFiles.get(i);
+            String title = f != null ? f.getName() : CastQueuePolicy.baseName(rel);
+            Long d = a.queueDurations.get(rel);
+            st.items.add(new CastQueuePolicy.Item(rel, title, mime, CastQueuePolicy.kindOf(mime, rel),
+                    d == null ? 0L : d));
+        }
+        return CastQueuePolicy.normalized(st);
+    }
+
+    /** 写回 Active 的队列快照、重算下一项、作废旧 token 并重新登记预载 token；调用方持 LOCK。 */
+    private static void applyQueueStateLocked(Active a, CastQueuePolicy.State st, Context ctx) {
+        List<File> files = new ArrayList<>();
+        List<String> rels = new ArrayList<>();
+        List<String> mimes = new ArrayList<>();
+        for (CastQueuePolicy.Item it : st.items) {
+            String rel = safeStr(it.rel);
+            File f = null;
+            int old = a.playlistRels.indexOf(rel);
+            if (old >= 0 && old < a.playlistFiles.size()) f = a.playlistFiles.get(old);
+            if (f == null || !f.isFile()) {
+                // 相对路径无法在此安全解析时保留旧 File 或跳过；当前队列最初由 LanPortal 校验过存在性。
+                if (old < 0) continue;
+            }
+            files.add(f);
+            rels.add(rel);
+            mimes.add(safeStr(it.mime));
+            if (it.durationMs > 0) a.queueDurations.put(rel, it.durationMs);
+        }
+        a.playlistFiles.clear();
+        a.playlistFiles.addAll(files);
+        a.playlistRels.clear();
+        a.playlistRels.addAll(rels);
+        a.playlistMimes.clear();
+        a.playlistMimes.addAll(mimes);
+        a.mode = CastQueuePolicy.normalizeMode(st.mode);
+        a.playlistIndex = st.current >= 0 && st.current < rels.size() ? st.current : -1;
+        a.manualNextRel = safeStr(st.manualNextRel);
+        a.queueRevision++;
+        // 作废旧预载 token，防止旧 URL 继续有效。
+        a.nextMedia = null;
+        a.nextUrl = "";
+        a.nextRel = "";
+        a.nextTitle = "";
+        a.nextSubtitleFile = null;
+        a.nextSubtitleName = "";
+        a.nextSubtitleMime = "";
+        a.nextSubtitleToken = "";
+        a.nextSubtitleUrl = "";
+        a.prefetchOk = false;
+        a.prefetchGen++;
+        // 重新登记下一项 token（复用现有预载 token 机制，不重复登记当前 token）。
+        int ni = CastQueuePolicy.nextIndexFor(a.playlistRels, a.playlistIndex, a.mode, a.manualNextRel);
+        if (ni >= 0 && ni < a.playlistRels.size() && ni < a.playlistFiles.size() && ni < a.playlistMimes.size()) {
+            File nf = a.playlistFiles.get(ni);
+            String nrel = safeStr(a.playlistRels.get(ni));
+            String nmime = safeStr(a.playlistMimes.get(ni));
+            if (nf != null && nf.isFile() && !nrel.isEmpty()) {
+                long expiresAt = System.currentTimeMillis() + TOKEN_TTL_MS;
+                String token = randomHex(16);
+                String url = "http://" + a.lanIp + ":" + a.portalPort + "/castmedia/" + token
+                        + "/" + urlEncPath(nf.getName());
+                TokenMedia tm = new TokenMedia(nf, nf.getName(), nmime, token, expiresAt);
+                String nkind = CastQueuePolicy.kindOf(nmime, nrel);
+                SubtitlePick pick = resolveSubtitle(nf, nrel, nkind, "auto");
+                a.nextMedia = tm;
+                a.nextUrl = url;
+                a.nextRel = nrel;
+                a.nextTitle = nf.getName();
+                if (pick.error == null && pick.file != null) {
+                    String subTok = randomHex(16);
+                    a.nextSubtitleToken = subTok;
+                    a.nextSubtitleUrl = "http://" + a.lanIp + ":" + a.portalPort + "/castmedia/" + token
+                            + "/subtitle/" + subTok + "/" + urlEncPath(pick.name);
+                    a.nextSubtitleFile = pick.file;
+                    a.nextSubtitleName = pick.name;
+                    a.nextSubtitleMime = pick.mime;
+                }
+            }
+        }
+        if (ctx != null) {
+            final ArrayList<String> q = new ArrayList<>(a.playlistRels);
+            CastService.notifyQueueEdited(a.mode, q, a.playlistIndex);
+        }
+    }
+
+    /**
+     * 3.5.150：编辑当前投屏播放队列。
+     * 支持 move_up / move_down / remove / play_next(set_next) / play / play_now / mode。
+     * - 非当前项移动/移除/置为下一项/切换模式：立即写回会话队列，重算下一项并 best-effort 覆盖预载；
+     * - 立即播放/移除当前项：返回 needsRestart/startRel/playlist，由调用方停旧会话并按现有 /api/cast/start 流程开新会话；
+     * - 队列移空：返回 needsStop，调用方停止并中文提示。
+     */
+    static QueueEditResult editQueue(Context ctx, String actionRaw, int index, int revision, String modeArg) {
+        QueueEditResult r = new QueueEditResult();
+        String action = safeStr(actionRaw).trim().toLowerCase(Locale.ROOT);
+        if ("set_next".equals(action) || "next".equals(action)) action = "play_next";
+        if ("play_now".equals(action) || "play".equals(action)) action = "play";
+        r.action = action;
+        if (!"move_up".equals(action) && !"move_down".equals(action) && !"remove".equals(action)
+                && !"play_next".equals(action) && !"play".equals(action) && !"mode".equals(action)) {
+            r.httpStatus = 400;
+            r.error = "不支持的队列操作，仅支持上移/下移/移除/下一项/立即播放/切换模式";
+            return r;
+        }
+        Active a;
+        DlnaSender.Device dev;
+        synchronized (LOCK) {
+            a = active;
+            if (a == null) {
+                r.httpStatus = 409;
+                r.error = "当前没有进行中的投屏播放队列";
+                return r;
+            }
+            if (revision > 0 && revision != a.queueRevision) {
+                r.httpStatus = 409;
+                r.error = "队列已被其他操作更新，请刷新队列后重试";
+                return r;
+            }
+            dev = cacheDevices.get(a.udn);
+            CastQueuePolicy.State st = stateOfLocked(a);
+            CastQueuePolicy.Result pr;
+            if ("mode".equals(action)) {
+                pr = CastQueuePolicy.setMode(st, modeArg);
+            } else if ("move_up".equals(action)) {
+                pr = CastQueuePolicy.moveUp(st, index);
+            } else if ("move_down".equals(action)) {
+                pr = CastQueuePolicy.moveDown(st, index);
+            } else if ("remove".equals(action)) {
+                pr = CastQueuePolicy.remove(st, index);
+            } else if ("play_next".equals(action)) {
+                pr = CastQueuePolicy.playNext(st, index);
+            } else {
+                pr = CastQueuePolicy.playNow(st, index);
+            }
+            if (pr == null || !pr.ok) {
+                r.httpStatus = 409;
+                r.error = pr == null || pr.error.isEmpty() ? "队列操作失败，请刷新后重试" : pr.error;
+                return r;
+            }
+            r.action = action;
+            r.message = pr.message;
+            r.needsRestart = pr.needsRestart;
+            r.needsStop = pr.needsStop;
+            r.nextChanged = pr.nextChanged;
+            r.index = pr.index;
+            if (pr.state.items.isEmpty()) {
+                // 空队列：写回会话队列（历史记录保留），由调用方停止会话；best-effort 清空接收端预载。
+                applyQueueStateLocked(a, pr.state, ctx);
+                if (dev != null) firePrefetch(dev, a);
+                r.startIndex = -1;
+                r.startRel = "";
+                r.mode = a.mode;
+                r.playlistText = "";
+                r.queueRevision = a.queueRevision;
+                r.playlistJson = queueJsonLocked(a);
+                r.index = -1;
+                r.ok = true;
+                return r;
+            }
+            CastQueuePolicy.State after = pr.state;
+            // 先保存文件引用再重排（applyQueueStateLocked 会按 rel 查找旧文件）。
+            applyQueueStateLocked(a, after, ctx);
+            r.mode = a.mode;
+            r.startIndex = a.playlistIndex;
+            r.startRel = a.playlistIndex >= 0 && a.playlistIndex < a.playlistRels.size()
+                    ? a.playlistRels.get(a.playlistIndex) : "";
+            r.playlistText = joinLines(a.playlistRels);
+            r.queueRevision = a.queueRevision;
+            r.playlistJson = queueJsonLocked(a);
+            r.startIndex = a.playlistIndex;
+            // 3.5.150：任何会改变下一项的编辑都 best-effort 覆盖/清空接收端旧预载。
+            if (dev != null) firePrefetch(dev, a);
+            if (pr.needsRestart) {
+                r.ok = true;
+                r.statusJson = "";
+                return r;
+            }
+            r.ok = true;
+            r.statusJson = "";
+        }
+        if (r.ok && !r.needsRestart) {
+            try {
+                r.statusJson = statusJson(ctx);
+            } catch (Throwable ignored) {
+                r.statusJson = "";
+            }
+        }
+        Log.i(TAG, "queue edit action=" + action + " idx=" + index + " ok=" + r.ok
+                + " restart=" + r.needsRestart + " stop=" + r.needsStop + " rev=" + r.queueRevision);
+        return r;
+    }
+
+    private static String joinLines(List<String> list) {
+        StringBuilder sb = new StringBuilder();
+        if (list != null) {
+            for (int i = 0; i < list.size(); i++) {
+                if (i > 0) sb.append('\n');
+                sb.append(safeStr(list.get(i)));
+            }
+        }
         return sb.toString();
     }
 

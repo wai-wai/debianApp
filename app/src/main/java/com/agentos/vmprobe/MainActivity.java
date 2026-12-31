@@ -26371,6 +26371,11 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public LanCastBridge.QueueEditResult castQueueEdit(String action, int index, int revision, String mode) {
+                return LanCastBridge.editQueue(MainActivity.this, action, index, revision, mode);
+            }
+
+            @Override
             public String castHistoryJson(int limit) {
                 return CastHistoryStore.json(MainActivity.this, limit, lanPortalShareDir());
             }
