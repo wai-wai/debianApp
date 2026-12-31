@@ -53,7 +53,7 @@ import javax.xml.parsers.DocumentBuilderFactory;
  *
  * <p>日志只记动作、状态与错误码，不打印带会话令牌的代理 URL，也不打印 Cookie/Referer。
  */
-final class DlnaSender {
+public final class DlnaSender {
 
     private static final String TAG = "DlnaSender";
     private static final String SSDP_ADDR = "239.255.255.250";
@@ -689,27 +689,45 @@ final class DlnaSender {
         return callRaw(controlUrl, serviceType, action, args, SOAP_TIMEOUT_MS);
     }
 
+    /**
+     * 3.5.148：构造 UPnP SOAP 请求信封（纯字符串，供 RenderingControl/AVTransport 复用与主机 harness 验证）。
+     */
+    public static String buildSoapEnvelope(String serviceType, String action, LinkedHashMap<String, String> args) {
+        StringBuilder body = new StringBuilder(512);
+        body.append("<?xml version=\"1.0\" encoding=\"utf-8\"?>")
+                .append("<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" ")
+                .append("s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\">")
+                .append("<s:Body><u:").append(action).append(" xmlns:u=\"")
+                .append(escXml(serviceType)).append("\">");
+        if (args != null) {
+            for (Map.Entry<String, String> e : args.entrySet()) {
+                body.append("<").append(e.getKey()).append(">")
+                        .append(escXml(e.getValue()))
+                        .append("</").append(e.getKey()).append(">");
+            }
+        }
+        body.append("</u:").append(action).append("></s:Body></s:Envelope>");
+        return body.toString();
+    }
+
+    /** 3.5.148：getVolume 的 RenderingControl 响应当前音量（-1 未知）。 */
+    static int currentVolume(Result r) {
+        return r == null || !r.ok ? -1 : CastVolumePolicy.parseCurrentVolume(r.body);
+    }
+
+    /** 3.5.148：getMute 的 RenderingControl 响应静音状态（-1 未知）。 */
+    static int currentMute(Result r) {
+        return r == null || !r.ok ? -1 : CastVolumePolicy.parseCurrentMute(r.body);
+    }
+
     static Result callRaw(String controlUrl, String serviceType, String action,
                           LinkedHashMap<String, String> args, int timeoutMs) {
         Result r = new Result();
         if (controlUrl == null || controlUrl.isEmpty()) return Result.fail("设备缺少服务控制地址");
         HttpURLConnection conn = null;
         try {
-            StringBuilder body = new StringBuilder(512);
-            body.append("<?xml version=\"1.0\" encoding=\"utf-8\"?>")
-                    .append("<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" ")
-                    .append("s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\">")
-                    .append("<s:Body><u:").append(action).append(" xmlns:u=\"")
-                    .append(escXml(serviceType)).append("\">");
-            if (args != null) {
-                for (Map.Entry<String, String> e : args.entrySet()) {
-                    body.append("<").append(e.getKey()).append(">")
-                            .append(escXml(e.getValue()))
-                            .append("</").append(e.getKey()).append(">");
-                }
-            }
-            body.append("</u:").append(action).append("></s:Body></s:Envelope>");
-            byte[] bytes = body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            String body = buildSoapEnvelope(serviceType, action, args);
+            byte[] bytes = body.getBytes(java.nio.charset.StandardCharsets.UTF_8);
 
             URL u = new URL(controlUrl);
             conn = (HttpURLConnection) u.openConnection();

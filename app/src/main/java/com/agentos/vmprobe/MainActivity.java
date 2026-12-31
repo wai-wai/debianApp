@@ -683,6 +683,18 @@ public class MainActivity extends Activity {
                     openSiteView(snap.pageUrl);
                 }
             }
+            @Override public void onVolumeDown() {
+                CastService s = CastService.peek();
+                if (s != null) s.adjustVolume(-CastVolumePolicy.STEP);
+            }
+            @Override public void onVolumeUp() {
+                CastService s = CastService.peek();
+                if (s != null) s.adjustVolume(CastVolumePolicy.STEP);
+            }
+            @Override public void onMuteToggle() {
+                CastService s = CastService.peek();
+                if (s != null) s.toggleMute();
+            }
         });
     }
 

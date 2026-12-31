@@ -178,6 +178,8 @@ public class CastService extends Service {
         /** 3.5.119：LanPortal 面板状态（音量 -1 表示未知） */
         public int volume = -1;
         public boolean volumeKnown;
+        /** 3.5.148：远程音量错误/降级中文提示（旧接收端、离线等），不影响播放主链路。 */
+        public String volumeError = "";
         public boolean canSeek;
         public boolean canPause;
         public boolean canVolume;
@@ -255,6 +257,11 @@ public class CastService extends Service {
     private boolean muted;
     private int volume = -1;
     private boolean volumeKnown;
+    /** 3.5.148：远程音量同步/错误状态（仅来自接收端 RenderingControl，不读取本机媒体音量）。 */
+    private boolean volumeUnsupported;
+    private String volumeError = "";
+    private long lastVolumeSyncAt;
+    private long volumeOpAt;
     /** 3.5.119：Seek 成功后短暂锁定进度，避免接收端异步生效期间轮询回跳旧位置 */
     private long posGuardUntil = 0;
     private long posGuardMs = 0;
@@ -767,9 +774,7 @@ public class CastService extends Service {
         posMs = startPos;
         durMs = startDur;
         state = "TRANSITIONING";
-        muted = false;
-        volume = -1;
-        volumeKnown = false;
+        resetVolumeState();
         posGuardUntil = 0;
         posGuardMs = 0;
         eventsHint = "";
@@ -1100,6 +1105,8 @@ public class CastService extends Service {
             try { l.onCastReconnected(); } catch (Throwable ignored) {}
         }
         startPolling(g);
+        // 3.5.148：断线重连恢复后重新读取接收端真实音量/静音。
+        if (d != null) refreshVolumeAsync(g, d);
     }
 
     private void clearReconnectRunnable() {
@@ -1180,6 +1187,7 @@ public class CastService extends Service {
         directMime = "";
         state = "";
         eventsHint = "";
+        resetVolumeState();
         autoNextWaiting = false;
         autoNextActive = false;
         autoNextRequestGen = 0;
@@ -1804,14 +1812,31 @@ public class CastService extends Service {
         final int g = gen;
         final DlnaSender.Device d = device;
         final int localCur = volumeKnown ? volume : -1;
+        volumeOpAt = System.currentTimeMillis();
         try {
             exec.execute(() -> {
-                DlnaSender.Result gv = DlnaSender.getVolume(d);
-                if (!gv.ok) {
+                if (d.rcControlUrl == null || d.rcControlUrl.isEmpty()) {
+                    final String ce = CastVolumePolicy.classifyError("", false);
                     main.post(() -> {
                         if (!active || g != gen) return;
-                        lastError = "该设备不支持音量控制（未返回音量状态）";
-                        notifyNotice("该设备不支持音量控制（未返回音量状态）");
+                        volumeError = ce;
+                        volumeUnsupported = true;
+                        notifyState();
+                        notifyNotice(ce);
+                    });
+                    return;
+                }
+                DlnaSender.Result gv;
+                try { gv = DlnaSender.getVolume(d); } catch (Throwable e) { gv = DlnaSender.Result.fail(e.getMessage()); }
+                if (!gv.ok) {
+                    final String ce = CastVolumePolicy.classifyError(safe(gv.error), true);
+                    final boolean old = CastVolumePolicy.isOldReceiverError(safe(gv.error));
+                    main.post(() -> {
+                        if (!active || g != gen) return;
+                        volumeError = ce;
+                        if (old) volumeUnsupported = true;
+                        notifyState();
+                        notifyNotice(ce);
                     });
                     return;
                 }
@@ -1821,37 +1846,53 @@ public class CastService extends Service {
                     final String why = "读取电视音量失败：设备未返回当前音量，无法加减";
                     main.post(() -> {
                         if (!active || g != gen) return;
-                        lastError = why;
+                        volumeError = why;
+                        notifyState();
                         notifyNotice(why);
                     });
                     return;
                 }
-                /* 3.5.133：下限/上限兜底——到 0 不再往下减、到 100 不再往上加，避免越界与冗余请求 */
-                int target = Math.max(0, Math.min(100, cur + delta));
+                int target = CastVolumePolicy.stepVolume(cur, delta);
                 if (target == cur) {
                     final String edge = delta < 0 ? "已是最低音量（0）" : "已是最高音量（100）";
                     main.post(() -> {
                         if (!active || g != gen) return;
-                        lastError = "";
+                        volumeError = "";
+                        notifyState();
                         notifyNotice(edge);
                     });
                     return;
                 }
-                DlnaSender.Result sv = DlnaSender.setVolume(d, target);
+                DlnaSender.Result sv;
+                try { sv = DlnaSender.setVolume(d, target); } catch (Throwable e) { sv = DlnaSender.Result.fail(e.getMessage()); }
+                int muteAfter = -1;
+                if (sv.ok) {
+                    try {
+                        DlnaSender.Result gm = DlnaSender.getMute(d);
+                        if (gm != null && gm.ok) muteAfter = CastVolumePolicy.parseCurrentMute(gm.body);
+                    } catch (Throwable ignored) {
+                    }
+                }
                 final int tv = target;
+                final int fm = muteAfter;
+                final DlnaSender.Result fsv = sv;
                 main.post(() -> {
                     if (!active || g != gen) return;
-                    if (sv.ok) {
-                        lastError = "";
+                    if (fsv.ok) {
                         volume = tv;
                         volumeKnown = true;
-                        /* 音量被调高后接收端通常自动取消静音；本地静音状态一并对齐，避免状态错乱 */
-                        if (tv > 0 && muted) muted = false;
+                        volumeError = "";
+                        volumeUnsupported = false;
+                        lastVolumeSyncAt = System.currentTimeMillis();
+                        if (fm >= 0) muted = fm == 1;
                         notifyState();
                         notifyNotice("电视音量 " + tv);
                     } else {
-                        lastError = "音量调节失败：" + safe(sv.error);
-                        notifyNotice("音量调节失败：" + safe(sv.error));
+                        String msg = CastVolumePolicy.classifyError(safe(fsv.error), true);
+                        volumeError = msg;
+                        if (CastVolumePolicy.isOldReceiverError(safe(fsv.error))) volumeUnsupported = true;
+                        notifyNotice(msg);
+                        notifyState();
                     }
                 });
             });
@@ -1864,20 +1905,37 @@ public class CastService extends Service {
         final int g = gen;
         final DlnaSender.Device d = device;
         final boolean target = !muted;
+        volumeOpAt = System.currentTimeMillis();
         try {
             exec.execute(() -> {
-                DlnaSender.Result r = DlnaSender.setMute(d, target);
+                if (d.rcControlUrl == null || d.rcControlUrl.isEmpty()) {
+                    final String ce = CastVolumePolicy.classifyError("", false);
+                    main.post(() -> {
+                        if (!active || g != gen) return;
+                        volumeError = ce;
+                        volumeUnsupported = true;
+                        notifyState();
+                        notifyNotice(ce);
+                    });
+                    return;
+                }
+                DlnaSender.Result r;
+                try { r = DlnaSender.setMute(d, target); } catch (Throwable e) { r = DlnaSender.Result.fail(e.getMessage()); }
+                final DlnaSender.Result fr = r;
                 main.post(() -> {
                     if (!active || g != gen) return;
-                    if (r.ok) {
+                    if (fr.ok) {
                         muted = target;
-                        lastError = "";
+                        volumeError = "";
+                        volumeUnsupported = false;
+                        lastVolumeSyncAt = System.currentTimeMillis();
                         notifyState();
                         updateNotification(true);
                         notifyNotice(muted ? "已静音" : "已取消静音");
                     } else {
-                        String msg = "静音切换失败：" + safe(r.error);
-                        lastError = msg;
+                        String msg = CastVolumePolicy.classifyError(safe(fr.error), true);
+                        volumeError = msg;
+                        if (CastVolumePolicy.isOldReceiverError(safe(fr.error))) volumeUnsupported = true;
                         notifyNotice(msg);
                         notifyState();
                     }
@@ -1980,27 +2038,37 @@ public class CastService extends Service {
                 return;
             }
             if ("volume".equals(act)) {
+                if (isImage) { out.error = "图片投屏不支持远程音量控制"; latch.countDown(); return; }
                 if (d.rcControlUrl == null || d.rcControlUrl.isEmpty()) {
-                    out.error = "该设备不支持音量控制（未提供 RenderingControl）";
+                    out.error = CastVolumePolicy.classifyError("", false);
                     latch.countDown();
                     return;
                 }
+                volumeOpAt = System.currentTimeMillis();
                 try {
                     exec.execute(() -> {
                         int targetVol = -1;
                         DlnaSender.Result r;
                         String okMsg;
+                        int muteAfter = -1;
                         final int localCur = volumeKnown ? volume : -1;
                         try {
                             if (volumeSet >= 0) {
-                                targetVol = Math.max(0, Math.min(100, volumeSet));
+                                targetVol = CastVolumePolicy.clamp(volumeSet);
                                 r = DlnaSender.setVolume(d, targetVol);
                                 okMsg = "电视音量 " + targetVol;
+                                if (r != null && r.ok) {
+                                    try {
+                                        DlnaSender.Result gm = DlnaSender.getMute(d);
+                                        if (gm != null && gm.ok) muteAfter = CastVolumePolicy.parseCurrentMute(gm.body);
+                                    } catch (Throwable ignored) {
+                                    }
+                                }
                             } else {
                                 DlnaSender.Result gv = DlnaSender.getVolume(d);
                                 if (!gv.ok) {
                                     r = gv;
-                                    okMsg = "读取电视音量失败：" + safe(gv.error);
+                                    okMsg = CastVolumePolicy.classifyError(safe(gv.error), true);
                                 } else {
                                     int cur = parseCurrentVolume(gv.body);
                                     if (cur < 0 && localCur >= 0) cur = localCur;
@@ -2008,7 +2076,7 @@ public class CastService extends Service {
                                         r = DlnaSender.Result.fail("读取电视音量失败：设备未返回当前音量");
                                         okMsg = "读取电视音量失败：设备未返回当前音量";
                                     } else if (volumeDelta != 0) {
-                                        targetVol = Math.max(0, Math.min(100, cur + volumeDelta));
+                                        targetVol = CastVolumePolicy.stepVolume(cur, volumeDelta);
                                         if (targetVol == cur) {
                                             /* 3.5.133：已到最低/最高边界，不再发冗余请求，避免越界与卡死 */
                                             r = new DlnaSender.Result();
@@ -2021,34 +2089,44 @@ public class CastService extends Service {
                                     } else {
                                         r = gv;
                                         targetVol = cur;
+                                        try {
+                                            DlnaSender.Result gm = DlnaSender.getMute(d);
+                                            if (gm != null && gm.ok) muteAfter = CastVolumePolicy.parseCurrentMute(gm.body);
+                                        } catch (Throwable ignored) {
+                                        }
                                         okMsg = "当前电视音量 " + cur;
                                     }
                                 }
                             }
                         } catch (Throwable e) {
                             r = DlnaSender.Result.fail(e.getMessage());
-                            okMsg = "音量控制失败：" + safe(e.getMessage());
+                            okMsg = CastVolumePolicy.classifyError(safe(e.getMessage()), true);
                         }
                         final DlnaSender.Result fr = r;
                         final int fv = targetVol;
-                        final String fm = okMsg;
+                        final int fm = muteAfter;
+                        final String fmMsg = okMsg;
                         main.post(() -> {
                             try {
                                 if (!active || gen != g) { out.error = "投屏会话已结束"; return; }
-                                if (fr.ok) {
+                                if (fr != null && fr.ok) {
                                     if (fv >= 0) {
                                         volume = fv;
                                         volumeKnown = true;
-                                        /* 音量调高后接收端通常自动取消静音；本地静音状态一并对齐 */
-                                        if (fv > 0 && muted) muted = false;
                                     }
-                                    lastError = "";
+                                    if (fm >= 0) muted = fm == 1;
+                                    volumeError = "";
+                                    volumeUnsupported = false;
+                                    lastVolumeSyncAt = System.currentTimeMillis();
                                     notifyState();
                                     out.ok = true;
-                                    out.message = fm;
+                                    out.message = fmMsg;
                                 } else {
-                                    String msg = "音量调节失败：" + safe(fr.error);
-                                    lastError = msg;
+                                    String raw = fr == null ? "" : safe(fr.error);
+                                    String msg = CastVolumePolicy.classifyError(raw, true);
+                                    volumeError = msg;
+                                    if (CastVolumePolicy.isOldReceiverError(raw)) volumeUnsupported = true;
+                                    if (fv < 0 && fmMsg != null && !fmMsg.isEmpty()) msg = fmMsg;
                                     notifyNotice(msg);
                                     notifyState();
                                     out.error = msg;
@@ -2057,18 +2135,20 @@ public class CastService extends Service {
                         });
                     });
                 } catch (Throwable e) {
-                    out.error = "音量调节失败：" + safe(e.getMessage());
+                    out.error = CastVolumePolicy.classifyError(safe(e.getMessage()), true);
                     latch.countDown();
                 }
                 return;
             }
             if ("mute".equals(act)) {
+                if (isImage) { out.error = "图片投屏不支持静音控制"; latch.countDown(); return; }
                 if (d.rcControlUrl == null || d.rcControlUrl.isEmpty()) {
-                    out.error = "该设备不支持静音控制（未提供 RenderingControl）";
+                    out.error = CastVolumePolicy.classifyError("", false);
                     latch.countDown();
                     return;
                 }
                 final boolean target = muteTarget >= 0 ? muteTarget == 1 : !muted;
+                volumeOpAt = System.currentTimeMillis();
                 try {
                     exec.execute(() -> {
                         DlnaSender.Result r;
@@ -2078,16 +2158,20 @@ public class CastService extends Service {
                         main.post(() -> {
                             try {
                                 if (!active || gen != g) { out.error = "投屏会话已结束"; return; }
-                                if (fr.ok) {
+                                if (fr != null && fr.ok) {
                                     muted = target;
-                                    lastError = "";
+                                    volumeError = "";
+                                    volumeUnsupported = false;
+                                    lastVolumeSyncAt = System.currentTimeMillis();
                                     notifyState();
                                     updateNotification(true);
                                     out.ok = true;
                                     out.message = target ? "已静音" : "已取消静音";
                                 } else {
-                                    String msg = "静音切换失败：" + safe(fr.error);
-                                    lastError = msg;
+                                    String raw = fr == null ? "" : safe(fr.error);
+                                    String msg = CastVolumePolicy.classifyError(raw, true);
+                                    volumeError = msg;
+                                    if (CastVolumePolicy.isOldReceiverError(raw)) volumeUnsupported = true;
                                     notifyNotice(msg);
                                     notifyState();
                                     out.error = msg;
@@ -2096,7 +2180,7 @@ public class CastService extends Service {
                         });
                     });
                 } catch (Throwable e) {
-                    out.error = "静音切换失败：" + safe(e.getMessage());
+                    out.error = CastVolumePolicy.classifyError(safe(e.getMessage()), true);
                     latch.countDown();
                 }
                 return;
@@ -2128,11 +2212,17 @@ public class CastService extends Service {
     }
 
     private static int parseCurrentVolume(String body) {
-        try {
-            return Integer.parseInt(DlnaSender.tag(body, "CurrentVolume").trim());
-        } catch (Throwable e) {
-            return -1;
-        }
+        return CastVolumePolicy.parseCurrentVolume(body);
+    }
+
+    private void resetVolumeState() {
+        muted = false;
+        volume = -1;
+        volumeKnown = false;
+        volumeUnsupported = false;
+        volumeError = "";
+        lastVolumeSyncAt = 0;
+        volumeOpAt = 0;
     }
 
     private boolean directImageMode() {
@@ -2140,21 +2230,71 @@ public class CastService extends Service {
                 && directMime.toLowerCase(Locale.ROOT).startsWith("image/");
     }
 
+    /**
+     * 3.5.148：从接收端 RenderingControl 读取真实音量/静音（仅 SOAP，不读取本机媒体音量）。
+     * 用于新投屏、断线重连恢复、轮询周期同步；失败仅记录中文降级提示，不影响播放主链路。
+     */
     private void refreshVolumeAsync(final int g, final DlnaSender.Device d) {
-        if (d == null || d.rcControlUrl == null || d.rcControlUrl.isEmpty()) return;
-        if (directImageMode()) return;
+        if (d == null) return;
+        final boolean hasRc = d.rcControlUrl != null && !d.rcControlUrl.isEmpty();
+        if (!hasRc) {
+            volumeUnsupported = true;
+            volumeKnown = false;
+            volume = -1;
+            volumeError = CastVolumePolicy.classifyError("", false);
+            notifyState();
+            return;
+        }
+        final long startedAt = System.currentTimeMillis();
+        lastVolumeSyncAt = startedAt;
         try {
             exec.execute(() -> {
                 DlnaSender.Result gv;
-                try { gv = DlnaSender.getVolume(d); } catch (Throwable e) { return; }
-                if (!gv.ok) return;
-                final int v = parseCurrentVolume(gv.body);
-                if (v < 0) return;
+                try { gv = DlnaSender.getVolume(d); } catch (Throwable e) { gv = DlnaSender.Result.fail(e.getMessage()); }
+                final int fv = (gv != null && gv.ok) ? CastVolumePolicy.parseCurrentVolume(gv.body) : -1;
+                int mv = -1;
+                if (gv != null && gv.ok) {
+                    try {
+                        DlnaSender.Result gm = DlnaSender.getMute(d);
+                        if (gm != null && gm.ok) mv = CastVolumePolicy.parseCurrentMute(gm.body);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                final int fm = mv;
+                final boolean ok = gv != null && gv.ok && fv >= 0;
+                final String rawErr = gv == null ? "" : (gv.ok ? "" : safe(gv.error));
                 main.post(() -> {
-                    if (active && gen == g && !volumeKnown) {
-                        volume = v;
+                    if (!active || gen != g) return;
+                    if (!CastVolumePolicy.shouldApplySync(startedAt, volumeOpAt)) return;
+                    boolean changed = false;
+                    if (ok) {
+                        if (!volumeKnown || volume != fv) changed = true;
+                        volume = fv;
                         volumeKnown = true;
-                        notifyState();
+                        volumeUnsupported = false;
+                        if (!(volumeError == null || volumeError.isEmpty())) {
+                            volumeError = "";
+                            changed = true;
+                        }
+                        if (fm >= 0) {
+                            boolean nm = fm == 1;
+                            if (muted != nm) {
+                                muted = nm;
+                                changed = true;
+                            }
+                        }
+                        if (changed) notifyState();
+                    } else {
+                        String ce = CastVolumePolicy.classifyError(rawErr, true);
+                        boolean old = CastVolumePolicy.isOldReceiverError(rawErr);
+                        if (!ce.equals(volumeError) || volumeUnsupported != old || volumeKnown) {
+                            volumeError = ce;
+                            volumeUnsupported = old;
+                            volumeKnown = false;
+                            volume = -1;
+                            changed = true;
+                        }
+                        if (changed) notifyState();
                     }
                 });
             });
@@ -2187,6 +2327,7 @@ public class CastService extends Service {
         device = newDev;
         session = null;
         state = "TRANSITIONING";
+        resetVolumeState();
         autoNextWaiting = false;
         autoNextActive = false;
         autoNextRequestGen = 0;
@@ -2234,6 +2375,7 @@ public class CastService extends Service {
                         if (!out.seekOk) notifyNotice("已切到新设备，但起始进度未能同步");
                         attachEvents(g);
                         startPolling(g);
+                        refreshVolumeAsync(g, newDev);
                     }));
                 });
             });
@@ -2450,6 +2592,12 @@ public class CastService extends Service {
                 if (sess != null) {
                     try { proxy.touchSession(sess.sessionId); } catch (Throwable ignored) {}
                 }
+                // 3.5.148：轮询周期同步接收端真实音量/静音（仅 RenderingControl，不读本机媒体音量）。
+                if (d.rcControlUrl != null && !d.rcControlUrl.isEmpty()
+                        && !directImageMode() && !reconnecting
+                        && CastVolumePolicy.shouldSync(lastVolumeSyncAt, System.currentTimeMillis())) {
+                    refreshVolumeAsync(g, d);
+                }
                 try {
                     exec.execute(() -> {
                         DlnaSender.TransportStatus st = DlnaSender.status(d);
@@ -2611,10 +2759,12 @@ public class CastService extends Service {
         s.mime = directMode ? directMime : "";
         s.volume = directImageMode() ? -1 : volume;
         s.volumeKnown = !directImageMode() && volumeKnown;
+        s.volumeError = directImageMode() ? "" : (volumeError == null ? "" : volumeError);
         s.canSeek = active && device != null && !directImageMode();
         s.canPause = active && device != null && !directImageMode();
         s.canVolume = active && device != null && !directImageMode()
-                && device.rcControlUrl != null && !device.rcControlUrl.isEmpty();
+                && device.rcControlUrl != null && !device.rcControlUrl.isEmpty()
+                && !volumeUnsupported;
         // 3.5.140：断线重连状态回显。
         s.reconnecting = reconnecting;
         s.retryCount = retryCount;

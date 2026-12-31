@@ -1,0 +1,96 @@
+# 夜间真机回归 3.5.148（主 App 439）+ 接收端 1.0.19（vc 20）+ 3.5.147 遗留
+
+时间：2026-12-31 10:15 起（含 3.5.147 遗留）；当前 **adb devices 全部离线**，按约定只做纯软件推进与主机验证，以下真机项留待设备上线逐项销账。测试期间若设备上线，继续按媒体音量 0/静音执行。
+
+## 3.5.148 主机验证结果（本轮）
+
+| 项目 | 结果 | 证据 |
+| --- | --- | --- |
+| 发送端 RenderingControl 请求构造 Get/SetVolume、Get/SetMute、0/100 边界、XML 转义 | PASS（`CastVolumeHarness` 114/114） | `artifacts/3.5.148-integration/hostmatch/cast-volume.log` |
+| 响应解析（CurrentVolume/CurrentMute、命名空间、越界夹取、布尔文本、非法/缺失） | PASS（114/114） | `cast-volume.log` |
+| 0~100 夹取/步进边界、静音独立保留、取消静音恢复原音量、调音量不清静音 | PASS（114/114） | `cast-volume.log` |
+| 新投屏/断线重连读取、5 秒轮询节流、旧轮询响应不覆盖新命令、停止/新投屏清理 | PASS（114/114） | `cast-volume.log` |
+| 旧接收端（401/500/501/701/Invalid Action）与离线/超时中文降级及恢复 | PASS（114/114） | `cast-volume.log` |
+| 发送端接线：DlnaSender/CastService/LanPortal `/api/cast/volume`/滑条/CastMiniBar/MainActivity/LanCastBridge | PASS（114/114 源码接线断言） | `cast-volume.log` |
+| LanPortal 生成 JS 语法（`recent.js` / `castui.js`） | PASS（`node --check` exit 0） | `artifacts/3.5.148-integration/hostmatch/recent.js`、`castui.js` |
+| 旧 3.5.147 音频续播 harness 回归 | PASS（`AudioResumeHarness` 75/75） | `artifacts/3.5.148-integration/hostmatch/old/audio-resume-regression.log` |
+| 主 App clean 离线构建 | PASS 439/3.5.148；192,196,205 B；SHA-256 `5fb663b3…5f8319a`；aapt 439/3.5.148；12 分卷重组一致 | `artifacts/3.5.148-main/clean-build.log`、`split.log` |
+| 接收端 1.0.19 单测/构建 | PASS：`:domain:test --offline` **124 tests / 0 failures / 0 errors**（新增 18 例，旧 106 例无回归）；`:app:assembleDebug --offline` BUILD SUCCESSFUL；aapt 复核 `com.agentos.castreceiver` 20 / 1.0.19，权限与 1.0.18 一致无新增危险权限；APK 7,063,932 B / SHA-256 `f7003ad7…a03c7e` | `artifacts/castreceiver-1.0.19/domain-test.log`、`app-assemble-debug.log`、`SHA256SUMS.txt` |
+| 主 Release 13 附件逐卷匿名校验 / 清 v3.5.147 旧附件 | PASS：主 Release `v3.5.148` 13 附件（manifest `4475551` + parts `4475560/4475565/4475570/4475580/4475589/4475602/4475607/4475610/4475611/4475615/4475621/4475629`）匿名逐卷下载 SHA-256 全一致 `ALL_ATTACHMENTS_MATCH=True count=13 total_part_bytes=192196205 manifest_sha256=5fb663b3…5f8319a`；旧 `v3.5.147` 13 附件已删 `left 0` | `artifacts/3.5.148-main/release-verify.log`、`cleanup-35147.log` |
+| 接收端 1.0.19 Release 匿名校验 | PASS：接收端 Release `castreceiver-v1.0.19` 附件 `4475426`/`4475429` 匿名下载 APK SHA-256 `f7003ad7…a03c7e` 一致 | `artifacts/castreceiver-1.0.19/release-verify.log` |
+
+## 3.5.147 主机验证结果（历史）
+
+| 项目 | 结果 | 证据 |
+| --- | --- | --- |
+| 音频投屏 `startMs` 规则（正数保留 / 负数忽略 / 超长夹取 / 非法中文提示 / 图片强制 0 / 音频不归零 / 视频保留） | PASS（`AudioResumeHarness` 75/75） | `artifacts/3.5.147-integration/hostmatch/audio-resume.log` |
+| 音频进度周期落盘节流 + 历史 `kind/playMode/queue/playlistIndex` 持久化 + 同 id 覆盖置顶 | PASS（75/75；`audio-resume.log`） | `AudioResumeHarness.java`、`audio-resume.log` |
+| 历史卡片「上次听到 mm:ss · 接着听 / 从头播放」、toast 字段 `resumedFromMs/startMsApplied/startMsIgnored/startMsNote` 一致 | PASS（75/75 + 两段生成 JS `node --check` 通过） | `recent.js`、`castui.js`、`audio-resume.log` |
+| 回本地恢复：停止 / 自然播完 / 失败 audio seek 到远端位置（末尾 300ms→0）+ 原播放状态恢复；无历史 / 显式从头 / 停止清理 | PASS（75/75，含源码接线断言） | `AudioResumeHarness.java`、`audio-resume.log` |
+| 队列推进 seq/list/one/shuffle 与预载切换：旧项写 `completed` 结束进度、新项下标/队列/模式/进度同步 | PASS（75/75） | `audio-resume.log` |
+| LanPortal 生成 JS 换行转义修复（4 处 `join('\n')`→`join('\\n')`） + 导出脚本语法校验 | PASS（`recent.js` / `castui.js` 均 exit 0） | `artifacts/3.5.147-integration/hostmatch/recent.js`、`castui.js` |
+| 主 App clean 离线构建 | PASS 438/3.5.147；192,179,821 B；SHA-256 `273a9fb9…88bce8`；aapt 438/3.5.147；12 分卷重组一致 | `artifacts/3.5.147-main/clean-build.log`、`split.log` |
+| 接收端 1.0.18 单测/构建 | PASS：`:domain:test --offline` **106 tests / 0 failures / 0 errors**（新增 `CastSessionAudioPendingSeekTest` 9 例 + `CastSessionPreviousTest` 7 例）；`:app:assembleDebug --offline` BUILD SUCCESSFUL；aapt 复核 `com.agentos.castreceiver` 19 / 1.0.18，无新增危险权限；APK 7,697,558 B / SHA-256 `374eb933…a68d2a` | `artifacts/castreceiver-1.0.18/domain-test.log`、`app-assemble-debug.log`、`SHA256SUMS.txt` |
+| 主 Release 13 附件逐卷匿名校验 / 清 v3.5.146 旧附件 | PASS：主 Release `v3.5.147` 13 附件（manifest `4474790` + parts `4474791/4474797/4474801/4474805/4474806/4474807/4474808/4474809/4474810/4474814/4474818/4474820`）匿名逐卷下载 SHA-256 全一致 `ALL_ATTACHMENTS_MATCH=True count=13 total_part_bytes=192179821`；旧 `v3.5.146` 13 附件已删 `left 0` | `artifacts/3.5.147-main/release-verify.log`、`cleanup-35146.log` |
+| 接收端 1.0.18 Release 匿名校验 | PASS：接收端 Release `castreceiver-v1.0.18` 附件 `4474748`/`4474752` 匿名下载 APK SHA-256 `374eb933…a68d2a` 一致 | `artifacts/castreceiver-1.0.18/release-verify.log` |
+
+## 保留真机清单（设备上线后补测）
+
+### 0) 远程音量/静音（3.5.148 / 接收端 1.0.19）
+
+- [ ] 四台设备安装主 App 3.5.148/439 与接收端 1.0.19/vc20，核对 `base.apk` SHA-256/MD5；X500 只装接收端（勿动 vmprobe）。
+- [ ] LanPortal 投屏控制面板：滑条显示接收端当前真实音量（新投屏即读取）、拖动松手设置成功；+/- 每次 5 并夹取 0/100 边界中文提示；静音/取消静音按钮文案正确；`音量 N%` / `已静音 · 音量 N%` 显示与接收端一致。
+- [ ] `/api/cast/volume` 直调验证：`get`、`set&volume=40`、`set&volume=150` 夹取 100、`set&volume=-3` 夹取 0、`set&volume=abc` 返回 400 中文、`mute&muted=1/0/true/false`、缺参数/非法参数中文、无会话/非直连/图片会话 409/502 中文。
+- [ ] 轮询同步：在接收端本机遥控/按键改变音量与静音，1~2 个 1.5s 状态周期 + 5s 节流内面板与 CastMiniBar 自动更新为真实值；发送端本地媒体音量变化不影响面板接收端音量。
+- [ ] 断线重连：投屏中断网/重启接收端使其进入重连并恢复后，自动重新读取真实音量/静音并清除旧错误；旧轮询响应不覆盖刚设置的值。
+- [ ] 新投屏/切设备读取当前值；停止投屏/结束/新投屏后旧音量/静音/错误状态清除，迷你条与面板不残留；图片投屏隐藏音量控件且接口中文拒绝。
+- [ ] 旧接收端/离线降级：对旧版接收端或断网设备操作音量/静音返回中文「旧版接收端…升级 1.0.18+」/「接收端离线…」提示，播放不中断、不崩溃；恢复后轮询可清除降级。
+- [ ] CastMiniBar：静音切换、音量 +/- 快捷操作生效并同步接收端与面板；静音图标/文案在取消后恢复；无 rc 或旧设备中文提示且不崩。
+- [ ] 接收端 1.0.19：远端 SetVolume 真正只改播放器软件音量（系统铃声/媒体音量不变）；静音时有效输出 0、存储音量保留，取消静音恢复原音量；0/100 边界正确。
+- [ ] 接收端 1.0.19：GENA LastChange 音量/静音事件订阅初始值与 GetVolume/GetMute 一致；快速连续变化 300ms 合并推送最新值、相同状态去重；断线/退订不影响会话状态。
+- [ ] 接收端 1.0.19：`GetCurrentTransportActions`、`ConnectionManager:GetProtocolInfo`、`SelectPreset`、`GetVolumeDBRange` 回显与 SCPD 一致；`SetVolumeDB/GetVolumeDB` 602；既有 86 项控制点 E2E 不回归。
+- [ ] 接收端 1.0.19：播放页本机音量键 ±10 与 OSD 中文/数值、诊断导出含来源（远端/本机）与当前值/有效输出/静音状态；不改变系统媒体音量。
+
+### 1) 音频投屏断点续播（3.5.147 / 接收端 1.0.18）
+
+- [ ] 四台设备安装主 App 3.5.147/438 与接收端 1.0.18/vc19，核对 `base.apk` SHA-256/MD5；X500 只装接收端（勿动 vmprobe）。
+- [ ] LanPortal 音频列表投屏：本地音频播到中段点投屏，请求带 `startMs`；接收端从该位置续播，不从头播放。
+- [ ] 音频播放队列投屏：seq/list/one/shuffle 四种模式，当前项 `startMs` 生效、下一项预载与切换写入 `completed`，队列/下标/模式同步到历史。
+- [ ] 非法 / 超长 / 负数 / 图片规则：负数忽略；超长夹取到时长；非法字符串中文提示「起始进度格式无效，已忽略，从头播放」；图片强制 0；音频不被强制归零、视频保留 `startMs`。
+- [ ] 音频投屏期间周期进度落盘：停留 ≥5 秒并前进 ≥2 秒后历史刷新为「投屏中」；历史卡片显示「上次听到 mm:ss · 接着听 / 从头播放」。
+- [ ] 历史卡片「接着听」按队列/模式续播（toast 显示「已从 mm:ss 接着听」，ignored 显示原因）；「从头播放」明确从 0 开始。
+- [ ] 停止投屏 / 自然播完 / 投屏失败回本地：本地 audio seek 到远端位置并按原播放状态恢复（原在播则继续，原暂停则保持暂停）；末尾 300ms 归 0；无历史从 0；停止后清理待恢复状态。
+- [ ] 回显一致性：`resumedFromMs` / `startMsApplied` / `startMsIgnored` / `startMsNote` 在首页、播放页、历史卡片与 toast 字段一致。
+- [ ] 接收端 1.0.18：纯音频投屏显示居中音频卡片（标题、封面或音乐图标占位、中文状态、上一项/播放暂停/下一项/停止）；上一项仅历史非空时可用并恢复上一项（保留已预载下一项、连续回退至耗尽）；下一项仅预载时可用并切歌；无队列/历史不显示无效按钮；通知栏标题/状态与 `ACTION_SKIP_TO_PREVIOUS/NEXT` 适配音频且播放/暂停/停止可用；标准 AVTransport `Previous` 回退（空历史 701），视频 UI、DLNA 动作/SOAP 返回与 E2E 协议不回归。
+- [ ] 接收端 1.0.18 音频待处理 Seek：缓冲/加载中 AVTransport `Seek` 在 READY 后生效一次；断网/重试后目标不丢失且不从头播放；成功清理；新源/Stop/队列推进清空；诊断日志含音频续播、待处理 Seek 应用结果与重试结果（有界异步）。
+- [ ] 接收端 1.0.18 回归：1.0.17 开机自启/复制分享诊断/重试 UI、E2E 86 项、字幕 16 项、队列/OSD/待处理 Seek 11 项。
+
+### 2) maccms / 2020ba9a（离线）
+
+- [ ] 安装主 App 3.5.147/438 + 接收端 1.0.18/vc19，核对 `base.apk` SHA-256/MD5。
+- [ ] 服务详情「maccms 网站守卫 · 14 项体检」：确认 14 行（含 PHP ajax 日期修复、索引表健康）、中文状态、最近操作耗时。
+- [ ] 点「一键修复」两次验证幂等、结果与耗时；点「重建搜索索引」验证后台 init+step 与日志；点「导出体检日志」验证下载 txt。
+- [ ] 2020 真机 maccms 自动 heal 链路（`SITE-GUARD-AJAX-DATE-FIXED` / `SITE-GUARD-TABLE-REPAIR` / `REBUILD`）及 `/index.php/ajax/data?mid=1&limit=2` 200、`/`/搜索/后台 200；体检报告「索引表健康」「PHP ajax 日期修复」截图。
+- [ ] 保留：3.5.141 后台自动下一集、3.5.139 切 Tab 保活、3.5.140 迷你条/断线重连、3.5.142 回本地续接。
+
+### 3) LanPortal 8086 / 8446 恢复闭环
+
+- [ ] 首次全新安装/清数据后默认关闭（不强制开启），概览/弹层显示 `未开启（默认关闭 · 点这里开启）`。
+- [ ] 手动开启成功 → 显示 `运行中 · HTTP :8086 · HTTPS :8446 · 端口监听正常`；LanPortal 首页 hero 显示 `运行状态：运行中 · HTTP 端口 8086 · HTTPS 端口 8446`；电脑访问 8086/8446 正常。
+- [ ] 关闭开关 → 监听停止、守护通知消失、重开 App 保持关闭。
+- [ ] 开启后 `adb shell am force-stop com.agentos.vmprobe` / 划掉任务/系统回收 → 守护恢复 8086；重启设备 → 开机恢复 8086；重开 App → 8086 自动恢复且切回主 Host。
+- [ ] 低电保护触发后不拉起 LanPortal；充电恢复后自动拉起（含滞回）。
+- [ ] 平板/V2055A 拉起 8086 后重跑 `resume_recheck_3dev.py` 10 项全 PASS（解决 3.5.145 的 4 项失败）。
+- [ ] 平板队列 4 模板最终逐个完成/失败明确状态、任务不丢、商店不闪；平板授权后后台投屏实拍。
+
+### 4) 接收端 1.0.17 遗留真机
+
+- [ ] 开机自启开关：默认开启、关闭后重启不自动起前台服务、开启后重启自动起接收服务；中文说明与权限不新增危险权限。
+- [ ] 自检卡/诊断页：「复制诊断」写入剪贴板、「分享/导出诊断」调起分享；导出 header 含权限/电池/通知/错误历史/近期网络重试记录。
+- [ ] 断网重试与待处理 Seek UI：显示 `重试 x/3`、`待处理 Seek` 中文提示与手动重试按钮；断网→恢复后重试计数重置。
+
+### 5) 其它遗留
+
+- [ ] d803 面板焦点/按键复测（确保接收端在前台）、网络重试、Big5 清晰帧、错误历史非空诊断。
+- [ ] 主 App 3.5.139/140/142 真实 WebView UI 项；四机跨机互投矩阵（视频/音频/图片/字幕/连播/续播/离开页面保活/新投屏替换/停止）。
+- [ ] 2020/平板/ d803/V2055A 上线后补装最终包并核对哈希；X500 只碰接收端（勿动 vmprobe）。

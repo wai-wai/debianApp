@@ -25,6 +25,10 @@ public class CastMiniBar extends LinearLayout {
         void onNext();
         void onStop();
         void onOpen();
+        /** 3.5.148：迷你条远程音量/静音快捷操作（作用于接收端 RenderingControl）。 */
+        default void onVolumeDown() {}
+        default void onVolumeUp() {}
+        default void onMuteToggle() {}
     }
 
     private final TextView line1;
@@ -33,6 +37,9 @@ public class CastMiniBar extends LinearLayout {
     private final TextView btnNext;
     private final TextView btnStop;
     private final TextView btnOpen;
+    private final TextView btnVolDown;
+    private final TextView btnVolUp;
+    private final TextView btnMute;
     private final Callbacks callbacks;
     private final int dimColor;
     private final int accentColor;
@@ -65,10 +72,16 @@ public class CastMiniBar extends LinearLayout {
         addView(textCol, colLp);
 
         btnPause = makeButton("暂停", accentColor, v -> { if (callbacks != null) callbacks.onPauseToggle(); });
+        btnVolDown = makeButton("音量−", accentColor, v -> { if (callbacks != null) callbacks.onVolumeDown(); });
+        btnMute = makeButton("静音", accentColor, v -> { if (callbacks != null) callbacks.onMuteToggle(); });
+        btnVolUp = makeButton("音量+", accentColor, v -> { if (callbacks != null) callbacks.onVolumeUp(); });
         btnNext = makeButton("下一集", accentColor, v -> { if (callbacks != null) callbacks.onNext(); });
         btnStop = makeButton("停止", Color.parseColor("#F2555A"), v -> { if (callbacks != null) callbacks.onStop(); });
         btnOpen = makeButton("打开", accentColor, v -> { if (callbacks != null) callbacks.onOpen(); });
         addView(btnPause);
+        addView(btnVolDown);
+        addView(btnMute);
+        addView(btnVolUp);
         addView(btnNext);
         addView(btnOpen);
         addView(btnStop);
@@ -114,12 +127,31 @@ public class CastMiniBar extends LinearLayout {
         String title = TextUtils.isEmpty(s.title) ? "投屏中" : s.title;
         line1.setText((TextUtils.isEmpty(dev) ? "正在投屏" : "正在投屏 · " + dev) + " · " + title);
 
+        boolean isImage = s.mime != null && s.mime.toLowerCase(java.util.Locale.ROOT).startsWith("image/");
+        int volVis = isImage ? GONE : VISIBLE;
+        btnVolDown.setVisibility(volVis);
+        btnMute.setVisibility(volVis);
+        btnVolUp.setVisibility(volVis);
+        btnMute.setText(s.muted ? "取消静音" : "静音");
+        String volText = CastVolumePolicy.statusLabel(s.volume, s.volumeKnown, s.muted,
+                s.canVolume, s.volumeError);
+        if (!isImage && !s.canVolume && (s.volumeError == null || s.volumeError.isEmpty())) {
+            btnVolDown.setAlpha(0.4f);
+            btnMute.setAlpha(0.4f);
+            btnVolUp.setAlpha(0.4f);
+        } else {
+            btnVolDown.setAlpha(1f);
+            btnMute.setAlpha(1f);
+            btnVolUp.setAlpha(1f);
+        }
         if (s.reconnecting) {
             long remain = s.reconnectRemainMs / 1000;
             line2.setText("连接中断，正在重连…" + (remain > 0 ? "（约 " + remain + "s）" : ""));
             line2.setTextColor(Color.parseColor("#F0B429"));
         } else {
-            line2.setText(statusText(s));
+            String st = statusText(s);
+            if (!isImage) st += " · " + volText;
+            line2.setText(st);
             line2.setTextColor(dimColor);
         }
 
