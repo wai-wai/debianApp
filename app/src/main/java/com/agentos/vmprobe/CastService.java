@@ -169,6 +169,11 @@ public class CastService extends Service {
         void onAutoNextRequested(int gen);
         /** 3.5.117：通知栏「下一集」，由 Activity 复用现有手动下一集链路调用 __agentosGoNext()。 */
         void onNextRequested();
+        /**
+         * 3.5.159：只有持有可执行页面 JS 的页面监听器（SiteView）才声明支持页面自动连播。
+         * 主界面迷你条等被动监听器注册后不应阻止 CastService 走「无 WebView 页面」的纯 HTTP 后台续投。
+         */
+        default boolean handlesAutoNext() { return false; }
         /** 3.5.140：断线重连成功后回调（用于 LanCastBridge 重新下发预载等）。 */
         default void onCastReconnected() {}
         /**
@@ -1832,10 +1837,22 @@ public class CastService extends Service {
         main.postDelayed(autoNextTimeoutRunnable, 12000);
     }
 
+    /** 3.5.159：是否存在能执行页面 JS 自动换集的监听器（迷你条等被动监听器不算）。 */
+    private boolean hasPageAutoNextListener() {
+        for (Listener l : new ArrayList<>(listeners)) {
+            try {
+                if (l.handlesAutoNext()) return true;
+            } catch (Throwable ignored) {
+            }
+        }
+        return false;
+    }
+
     private void requestAutoNext(final int g) {
         boolean delivered = false;
         for (Listener l : new ArrayList<>(listeners)) {
             try {
+                if (!l.handlesAutoNext()) continue;
                 l.onAutoNextRequested(g);
                 delivered = true;
             } catch (Throwable ignored) {
@@ -1843,7 +1860,7 @@ public class CastService extends Service {
         }
         if (!delivered) {
             pendingAutoNextGen = g;
-            Log.i(TAG, "auto-next queued gen=" + g + " (no listener)");
+            Log.i(TAG, "auto-next queued gen=" + g + " (no page listener)");
         }
     }
 
@@ -1906,9 +1923,11 @@ public class CastService extends Service {
             startBackgroundNext();
             return;
         }
-        // 3.5.139：页面已销毁（无 UI 监听器附着）无法调用 __agentosGoNext；3.5.141：若会话已携带下一集线索，
+        // 3.5.139：页面已销毁（无页面 JS 监听器附着）无法调用 __agentosGoNext；3.5.141：若会话已携带下一集线索，
         // 由 CastService 后台纯 HTTP 抓取解析并续投到同一接收端；没有线索/不可续投时按 page_gone 收尾。
-        if (listeners.isEmpty()) {
+        // 3.5.159：主界面的迷你条也是监听器但不会执行页面 JS，必须按 handlesAutoNext() 判断，
+        // 否则离开播放页后仍误走页面超时分支（真机 EP2 播完报「获取下一集超时」）。
+        if (!hasPageAutoNextListener()) {
             if (enabled && !directMode && hasNextClue()) {
                 startBackgroundNext();
                 return;
@@ -2144,10 +2163,16 @@ public class CastService extends Service {
         // 上一集正常记 completed；为新一集重置历史口径，新一集结束时再落一条。
         recordHistoryOnce("completed", "上一集已播完，后台续投下一集");
         historyRecorded = false;
+        final String pgCopy = info.pageUrl == null || info.pageUrl.isEmpty() ? pageUrl : info.pageUrl;
+        // 3.5.159：后台连续自动连播每集轮换历史会话 id/页面/起始时间，避免 completed 记录互相覆盖、
+        // 以及收尾时把整条链错记成最初一集（真机 EP2→EP3→EP4 复测发现）。
+        histId = CastHistoryStore.newId("lanportal".equals(histSource) ? "lp" : "mm");
+        histPageUrl = pgCopy;
         histStartAt = System.currentTimeMillis();
         histTitle = info.title;
-        final String pgCopy = info.pageUrl == null || info.pageUrl.isEmpty() ? pageUrl : info.pageUrl;
-        histPageUrl = pgCopy;
+        histKind = "video";
+        lastProgressSaveAt = 0;
+        lastProgressSavePos = 0;
         final String uaCopy = userAgent;
         currentInfo = info;
         sourceUrl = info.url;
@@ -2250,6 +2275,29 @@ public class CastService extends Service {
             conn.setConnectTimeout((int) BACKGROUND_FETCH_TIMEOUT_MS);
             conn.setReadTimeout((int) BACKGROUND_FETCH_TIMEOUT_MS);
             conn.setInstanceFollowRedirects(true);
+            // 3.5.159：maccms 本机站点启用 HTTPS（自签 CA，127.0.0.1:8444）时，WebView 能打开但
+            // HttpURLConnection 默认校验证书会握手失败，导致离开播放页后台纯 HTTP 解析报网络异常。
+            // 仅对本机回环 HTTPS 放行自签证书，外部站点保持系统默认校验。
+            if (conn instanceof javax.net.ssl.HttpsURLConnection) {
+                String host = u.getHost() == null ? "" : u.getHost().toLowerCase();
+                boolean loopback = "127.0.0.1".equals(host) || "localhost".equals(host)
+                        || "::1".equals(host) || "[::1]".equals(host);
+                if (loopback) {
+                    try {
+                        javax.net.ssl.SSLContext sc = javax.net.ssl.SSLContext.getInstance("TLS");
+                        sc.init(null, new javax.net.ssl.TrustManager[]{new javax.net.ssl.X509TrustManager() {
+                            @Override public java.security.cert.X509Certificate[] getAcceptedIssuers() {
+                                return new java.security.cert.X509Certificate[0];
+                            }
+                            @Override public void checkClientTrusted(java.security.cert.X509Certificate[] c, String a) {}
+                            @Override public void checkServerTrusted(java.security.cert.X509Certificate[] c, String a) {}
+                        }}, new java.security.SecureRandom());
+                        javax.net.ssl.HttpsURLConnection hc = (javax.net.ssl.HttpsURLConnection) conn;
+                        hc.setSSLSocketFactory(sc.getSocketFactory());
+                        hc.setHostnameVerifier((h, session) -> true);
+                    } catch (Throwable ignored) {}
+                }
+            }
             if (ua != null && !ua.isEmpty()) conn.setRequestProperty("User-Agent", ua);
             if (referer != null && !referer.isEmpty()) conn.setRequestProperty("Referer", referer);
             try {

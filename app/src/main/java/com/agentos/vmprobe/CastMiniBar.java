@@ -76,8 +76,8 @@ public class CastMiniBar extends LinearLayout {
         LinearLayout textCol = new LinearLayout(c);
         textCol.setOrientation(VERTICAL);
         LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
-        line1 = makeLabel(textColor, sp(13), Typeface.BOLD);
-        line2 = makeLabel(dimColor, sp(11), Typeface.NORMAL);
+        line1 = makeLabel(textColor, 13f, Typeface.BOLD);
+        line2 = makeLabel(dimColor, 11f, Typeface.NORMAL);
         textCol.addView(line1, new LinearLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
         textCol.addView(line2, new LinearLayout.LayoutParams(
@@ -131,12 +131,12 @@ public class CastMiniBar extends LinearLayout {
         seekRow.setGravity(Gravity.CENTER_VERTICAL);
         seekRow.setPadding(0, dp(5), 0, 0);
         btnSeekBack = makeButton("−10s", accentColor, v -> { if (callbacks != null) callbacks.onSeekBack(); });
-        btnSeekBack.setTextSize(sp(11));
+        btnSeekBack.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11f);
         btnSeekBack.setPadding(dp(10), dp(3), dp(10), dp(3));
         btnSeekFwd = makeButton("+10s", accentColor, v -> { if (callbacks != null) callbacks.onSeekForward(); });
-        btnSeekFwd.setTextSize(sp(11));
+        btnSeekFwd.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11f);
         btnSeekFwd.setPadding(dp(10), dp(3), dp(10), dp(3));
-        seekLabel = makeLabel(dimColor, sp(11), Typeface.NORMAL);
+        seekLabel = makeLabel(dimColor, 11f, Typeface.NORMAL);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
         slp.leftMargin = dp(8);
         slp.rightMargin = dp(8);
@@ -149,10 +149,10 @@ public class CastMiniBar extends LinearLayout {
         setVisibility(GONE);
     }
 
-    private TextView makeLabel(int color, float sp, int style) {
+    private TextView makeLabel(int color, float spUnits, int style) {
         TextView t = new TextView(getContext());
         t.setTextColor(color);
-        t.setTextSize(sp);
+        t.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, spUnits);
         t.setTypeface(Typeface.DEFAULT, style);
         t.setSingleLine(true);
         t.setEllipsize(TextUtils.TruncateAt.END);
@@ -168,7 +168,7 @@ public class CastMiniBar extends LinearLayout {
     private TextView makeButton(String label, int color, OnClickListener l) {
         TextView b = new TextView(getContext());
         b.setText(label);
-        b.setTextSize(sp(12));
+        b.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f);
         b.setTextColor(color);
         b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setGravity(Gravity.CENTER);

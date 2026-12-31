@@ -632,6 +632,11 @@ public class SiteView extends Activity {
 
     private final CastService.Listener castListener = new CastService.Listener() {
         @Override
+        public boolean handlesAutoNext() {
+            return true;
+        }
+
+        @Override
         public void onCastState(CastService.Snapshot s) {
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;

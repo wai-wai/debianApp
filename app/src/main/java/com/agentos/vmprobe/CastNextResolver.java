@@ -287,8 +287,36 @@ public final class CastNextResolver {
         for (String key : keys) {
             Pattern p = Pattern.compile("\"?" + Pattern.quote(key) + "\"?\\s*[:=]\\s*[\"']([^\"']+)[\"']");
             Matcher m = p.matcher(block);
-            if (m.find()) return m.group(1);
+            if (m.find()) return unescapeJson(m.group(1));
         }
         return "";
+    }
+
+    /**
+     * 3.5.159：maccms v10 的 player_aaaa 是 JSON（PHP json_encode），URL 和中文标题会写成
+     * 带反斜杠转义的斜杠、Unicode 转义中文。不解码会拼出带反斜杠的坏源地址，
+     * 真机离开播放页后台续投时表现为 origin HTTP 404 与标题显示乱码。
+     */
+    static String unescapeJson(String s) {
+        if (s == null || s.indexOf('\\') < 0) return s == null ? "" : s;
+        StringBuilder b = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c != '\\' || i + 1 >= s.length()) { b.append(c); continue; }
+            char n = s.charAt(i + 1);
+            if (n == '/') { b.append('/'); i++; }
+            else if (n == '"') { b.append('"'); i++; }
+            else if (n == '\\') { b.append('\\'); i++; }
+            else if (n == 'u' && i + 5 < s.length()) {
+                String hex = s.substring(i + 2, i + 6);
+                try {
+                    b.append((char) Integer.parseInt(hex, 16));
+                    i += 5;
+                } catch (Throwable t) { b.append(c); }
+            } else {
+                b.append(c);
+            }
+        }
+        return b.toString();
     }
 }
