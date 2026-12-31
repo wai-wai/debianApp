@@ -28484,7 +28484,8 @@ public class MainActivity extends Activity {
     private String selfCheckCmd(String[] s) {
         String pidFile = "/tmp/agentos-svc-" + s[1] + ".pid";
         String logFile = "/tmp/agentos-svc-" + s[1] + ".log";
-        String probe = "python3 -c \"import socket;socket.create_connection(('127.0.0.1',"
+        String probe = "timeout 1 bash -c \"echo >/dev/tcp/127.0.0.1/" + s[1] + "\" >/dev/null 2>&1"
+                + " || python3 -c \"import socket;socket.create_connection(('127.0.0.1',"
                 + s[1] + "),1).close()\" 2>/dev/null";
         StringBuilder sb = new StringBuilder();
         sb.append("echo 自检 ").append(s[0]).append("（端口 ").append(s[1])
@@ -28507,7 +28508,7 @@ public class MainActivity extends Activity {
                 .append(" 有人听，但不是登记的进程——要么 pid 文件过期了，要么端口被别的程序占了; fi")
                 .append("; elif [ -n \"$p\" ] && kill -0 $p 2>/dev/null; then echo ✗ 端口 ").append(s[1])
                 .append(" 没通，但 pid $p 还活着（进程僵住，或者还没 bind 上端口）")
-                .append("; else echo ✗ 端口 ").append(s[1]).append(" 没通（服务没起来，菜单里点「重新启动」）; fi; fi");
+                .append("; else echo ✗ 端口 ").append(s[1]).append(" 没通（服务没起来，菜单里点「重新启动」）; fi");
         sb.append("; if [ -n \"$p\" ]; then if kill -0 $p 2>/dev/null; then"
                 + " if [ \"$m\" = 1 ]; then echo · 有 pid 文件：$p（进程还在，命令行对得上）;"
                 + " else echo · pid 文件写着 $p，进程也还在，但命令行里没有 ").append(s[1]).append("——这个号被别的进程复用了; fi"

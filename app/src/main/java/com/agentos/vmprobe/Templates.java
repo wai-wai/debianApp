@@ -508,6 +508,21 @@ final class Templates {
                 /* 7) 静默安装：没 install.lock 才做；先清 runtime，不然 step5 会拿旧连接串报 Access denied */
                 + "if [ ! -s \"$AP/application/data/install/install.lock\" ]; then\n"
                 + "  echo '【5/8】静默安装站点（建表 + 建管理员，最长几分钟）'\n"
+                /* 3.5.157：重装/半途失败重试时，旧站点可能留着 extra/maccms.php（里面 db 段还是上一次的
+                   root/root 或别的旧密码），而 step4 只重写 application/database.php；step5 走 maccms.php
+                   的 db 段连库，就会报 Access denied for user 'root'@'127.0.0.1' 导致建表失败、没 install.lock。
+                   没 install.lock 就是还没装成，先把 db 段对齐到本模板建的 mac/mac123，再让安装器跑。 */
+                + "  MC0=\"$AP/application/extra/maccms.php\"\n"
+                + "  if [ -s \"$MC0\" ]; then\n"
+                + "    sed -i \"/^  'db' =>/,/^  ),/ {"
+                + " s/'server' => '[^']*'/'server' => '127.0.0.1'/;"
+                + " s/'port' => '[^']*'/'port' => '3306'/;"
+                + " s/'name' => '[^']*'/'name' => 'maccms10'/;"
+                + " s/'user' => '[^']*'/'user' => 'mac'/;"
+                + " s/'pass' => '[^']*'/'pass' => 'mac123'/;"
+                + " s/'tablepre' => '[^']*'/'tablepre' => 'mac_'/;"
+                + " }\" \"$MC0\" 2>/dev/null && echo '  · 旧配置里的数据库账号已对齐（mac/mac123）'\n"
+                + "  fi\n"
                 + "  rm -rf \"$AP/runtime/\"*\n"
                 + "  pkill -f 'nginx: mast[e]r' 2>/dev/null; sleep 1\n"
                 + "  setsid sh \"$AP/start-all.sh\" </dev/null >/tmp/maccms-boot.log 2>&1 &\n"
@@ -523,6 +538,15 @@ final class Templates {
                 + " -d 'account=admin&password=admin888&install_dir=/&initdata=1'"
                 + " 'http://127.0.0.1:8091/install.php?step=5' -o /tmp/mac-step5.html\n"
                 + "  sleep 2\n"
+                /* 3.5.157：step5 失败时 HTTP 也可能是 200（错误页），不拦就会白跑后面 7/8 步、最后只打印
+                   step4（数据库连接成功）让人看不出真正原因。这里直接判 install.lock，缺了就打印 step5 的
+                   PDO 错误并退出 1，任务失败原因一眼能看到。 */
+                + "  if [ ! -s \"$AP/application/data/install/install.lock\" ]; then\n"
+                + "    echo '✘ 安装器 step5 没跑完，错误：'\n"
+                + "    grep -o '<p class=\"error\">[^<]*' /tmp/mac-step5.html 2>/dev/null | head -n 2\n"
+                + "    timeout 10 nginx -s quit 2>/dev/null; sleep 1\n"
+                + "    exit 1\n"
+                + "  fi\n"
                 /* 安装器新写出来的 database.php / maccms.php 也归它自己管，留一次 chmod 给后面的重装/改配置 */
                 + "  chmod 777 \"$AP/application\" \"$AP/application/extra\" \"$AP/application/data\" \"$AP/runtime\" 2>/dev/null\n"
                 + "  timeout 10 nginx -s quit 2>/dev/null; sleep 1\n"
@@ -1023,7 +1047,8 @@ final class Templates {
                 + "  fi\n"
                 + "  echo '后台入口：http://<本机IP>:8091/admin8.php （admin / admin888）'\n"
                 + "else\n"
-                + "  echo 安装器没跑完，安装页与启动日志：; tail -n 6 /tmp/mac-step4.html 2>/dev/null;"
+                + "  echo 安装器没跑完，安装页与启动日志：;"
+                + " grep -o '<p class=\"error\">[^<]*' /tmp/mac-step5.html 2>/dev/null | head -n 2;"
                 + " tail -n 8 /tmp/maccms-boot.log 2>/dev/null\n"
                 + "  exit 1\n"
                 + "fi";
