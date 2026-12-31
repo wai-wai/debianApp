@@ -10,9 +10,15 @@
 - 截图：`artifacts/3.5.155-real/ui/PAD_158_me_https_probe_ok.png`、`PAD_158_https_dialog_probe_ok.png`、`PAD_158_home_ok_cards2.png`、`PAD_158_lanportal_dialog_https_ok.png`、`PAD_158_https_after_off.png`、`PAD_158_https_after_on.png`、`PAD_158_maccms_selfcheck_fixed.png`、`PAD_158_guard_repair_done.png`。
 - 文档：`tools/release-3.5.158.md`、`dist/app-update.json`、README P274、roadmap 130。
 
+## 本轮追加（23:11–23:20）
+- 2020ba9a（V1921A）：3.5.158/449 安装成功（lastUpdateTime 23:11:15）；自检 ✓ 目录/✓ 端口 8091 pid 5964、日志 0 字节，无 Syntax error；详情 pid 5964/193.2MB/5%/14 进程；守卫重新检查/一键修复 toast「网站会员入口已是最新；用户组/分类授权已恢复，路由已重载，缓存已清（耗时 4034 ms）」、日志 23:14:59 [manual] changed=0 ok=true SITE-GUARD-* 全过；导出体检日志成功 `下载/agentos-site-guard-20261231-231554.txt`；maccms 首页/ajax(mid=1, limit=2, total 51)/搜索 200、admin8 302；HTTPS 卡「已开启（已探测 HTTPS 入口可用）· 门户 8443/影视站 8444」。截图 `V2020_158_maccms_selfcheck_fixed.png`、`V2020_158_guard_repaired.png`、`V2020_158_guard_14_after.png`、`V2020_158_guard_export_log.png`。
+- KBUSQGGE998HH6R4（V1986A）：3.5.158/449 安装成功（lastUpdateTime 23:17:28）。
+- d803a8e7（X21A）：3.5.158/449 安装成功（lastUpdateTime 23:19:17）。
+- V2055A：仍为 PDF 阅读器前台，未打断未升级。
+
 ## 本轮未完成 / 下轮待办
-- 2020ba9a、KBUSQGGE998HH6R4（V1986A）、d803a8e7（X21A）尚未升级 3.5.158；V2055A 仍被 PDF 阅读器占用未装。
-- 2020 重点复测（3.5.158 自检无 `fi`/无 python3 端口不误报、守卫 14 项一键修复/导出日志、maccms 离页 EP2→EP3→EP4 连续后台自动连播/取消/超时提示、浅/深色 UI）未做。
+- 2020/KBUS/d803 已升级 3.5.158；V2055A 仍被 PDF 阅读器占用未装。
+- 2020 自检/守卫一键修复/导出日志/maccms 接口已验证；仍待做：maccms 离页 EP2→EP3→EP4 连续后台自动连播/取消/超时提示、浅/深色 UI 截图。
 - d803/KBUS 接收端 1.0.27 86 项 E2E + 字幕 16 + 音频续播/队列编辑预取未做。
 - 平板安装队列杀进程恢复/重试、宽屏浅/深色 UI 补充截图本轮未重做；历史 3.5.157 已装成 maccms 的失败证据保留在 `artifacts/3.5.157-real/pad-maccms-failure/`。
 - 已知：`/tmp/agentos-svc-8091.log` 残留升级前重复拉起 nginx 的 `bind() Address already in use` 历史片段，服务运行与自检已正常；后续可在服务成功重启后截断历史日志。

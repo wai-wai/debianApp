@@ -35,6 +35,12 @@
 - **守卫 14 项**：升级启动时守卫自动修复（`22:56:35 [startup] changed=1 ok=true :: … SITE-GUARD-DB-OK | SITE-GUARD-TABLE-OK | SITE-GUARD-NGINX-OK | SITE-GUARD-DONE`）；点「重新体检」23:01:08 通过；点「一键修复」23:01:24 再次 `[manual] changed=1 ok=true` 全链路通过；列表 ✓ 守卫脚本（模板缓存已清空）/✓ PHP ajax 日期修复/✓ CSS/JS 版本戳/✓ bottom-nav/✓ 会员入口/✓ VIP 文案/✓ 分享锚点/✓ 会员路由 302/✓ 用户组/✓ 分类授权/✓ PHP-FPM/✓ nginx/✓ 索引表均通过。
 - **截图**：`artifacts/3.5.155-real/ui/PAD_158_me_https_probe_ok.png`、`PAD_158_https_dialog_probe_ok.png`、`PAD_158_home_ok_cards2.png`、`PAD_158_lanportal_dialog_https_ok.png`、`PAD_158_https_after_off.png`、`PAD_158_https_after_on.png`、`PAD_158_maccms_selfcheck_fixed.png`、`PAD_158_guard_repair_done.png`。
 
+## 其他在线机升级与补测（2026-12-31 23:11–23:20）
+- **2020ba9a（vivo V1921A）**：3.5.158 / 449 安装成功（lastUpdateTime `2026-12-31 23:11:15`）。苹果CMS 详情显示 `内存 193.2 MB · CPU 5% · 14 个进程 · pid 5964`；自检输出 `✓ 目录在`、`✓ 端口 8091 有人听（pid 5964…）`、`日志最后 15 行（0 字节）`，无 `sh: Syntax error "fi"`、无端口误报；守卫面板点「一键修复」成功（toast「网站会员入口已是最新；用户组/分类授权已恢复，路由已重载，缓存已清（耗时 4034 ms）」，日志 `23:14:59 [manual] changed=0 ok=true … SITE-GUARD-DB-OK | SITE-GUARD-TABLE-OK | SITE-GUARD-NGINX-OK | SITE-GUARD-DONE`），点「导出体检日志」成功提示「已导出到 下载/agentos-site-guard-20261231-231554.txt」。maccms 首页 200、`/index.php/ajax/data?mid=1&limit=2` 200（`total:51`，历史 500 已自愈）、搜索页 200、`/admin8.php` 302；同页 HTTPS 卡显示「HTTPS 与 SSL 已开启（已探测 HTTPS 入口可用）· 门户 8443 / 影视站 8444」。截图：`V2020_158_maccms_selfcheck_fixed.png`、`V2020_158_guard_found.png`、`V2020_158_guard_repaired.png`、`V2020_158_guard_14_after.png`、`V2020_158_guard_export_log.png`。
+- **KBUSQGGE998HH6R4（vivo V1986A）**：3.5.158 / 449 安装成功（lastUpdateTime `2026-12-31 23:17:28`）。
+- **d803a8e7（vivo X21A）**：3.5.158 / 449 安装成功（lastUpdateTime `2026-12-31 23:19:17`）。
+- **192.168.0.141:5555（V2055A）**：仍处于 `com.pdfreader.lite` PDF 阅读器前台，不打断，未升级。
+
 ## 已知说明
 - 平板 LanPortal HTTP 实际端口为 8087（偏好设置 port=8087），HTTPS 固定 8446；本版按实际端口验证与展示。
 - 历史日志（升级前旧命令重复拉起 nginx 留下的 `bind() Address already in use`）仍在 `/tmp/agentos-svc-8091.log` 中，自检日志尾巴会显示该历史片段；服务实际运行与本次检测已正常。
