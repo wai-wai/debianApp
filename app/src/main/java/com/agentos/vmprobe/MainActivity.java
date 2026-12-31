@@ -6842,7 +6842,9 @@ public class MainActivity extends Activity {
         homeHeroSub.setText("正在读取本机与 Debian 环境状态…");
         homeHeroSub.setTextColor(DIM);
         homeHeroSub.setTextSize(11.5f);
-        homeHeroSub.setSingleLine(true);
+        // 3.5.156：机型/Android/就绪状态在窄屏允许换两行，避免右侧状态胶囊把就绪信息截成 …
+        homeHeroSub.setSingleLine(false);
+        homeHeroSub.setMaxLines(2);
         homeHeroSub.setEllipsize(android.text.TextUtils.TruncateAt.END);
         homeHeroSub.setPadding(0, dp(4), 0, 0);
         col.addView(homeHeroSub);
@@ -6932,7 +6934,9 @@ public class MainActivity extends Activity {
         homeCastSub.setText("当前未在投屏 · 点这里打开电脑访问与投屏控制面板");
         homeCastSub.setTextColor(DIM);
         homeCastSub.setTextSize(11.5f);
-        homeCastSub.setSingleLine(true);
+        // 3.5.156：投屏标题/链状态/入口引导在手机窄屏允许两行，避免入口说明被截断
+        homeCastSub.setSingleLine(false);
+        homeCastSub.setMaxLines(2);
         homeCastSub.setEllipsize(android.text.TextUtils.TruncateAt.END);
         homeCastSub.setPadding(0, dp(3), 0, 0);
         col.addView(homeCastSub);
@@ -20524,7 +20528,10 @@ public class MainActivity extends Activity {
     /** 一行「标题 + 内容」，能点的给个颜色；3.5.155 起统一成圆角信息行卡片 */
     private TextView svcLine(String label, String value, int color, View.OnClickListener l) {
         TextView t = new TextView(this);
-        t.setText(value == null || value.isEmpty() ? label : label + "  " + value);
+        String lineText = value == null || value.isEmpty() ? label : label + "  " + value;
+        // 3.5.156：旧文案自带「›」时去掉，避免与统一 vector chevron 出现双箭头
+        if (lineText.endsWith("›")) lineText = lineText.substring(0, lineText.length() - 1).trim();
+        t.setText(lineText);
         t.setTextColor(l != null ? color : TEXT);
         t.setTextSize(12.5f);
         t.setMinHeight(dp(44));
