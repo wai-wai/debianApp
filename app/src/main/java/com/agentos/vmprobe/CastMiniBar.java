@@ -1,13 +1,16 @@
 package com.agentos.vmprobe;
 
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 
 /**
@@ -15,8 +18,10 @@ import android.widget.TextView;
  *
  * <p>附着在 MainActivity 主界面容器顶部，只要 {@link CastService} 有活动会话就显示；
  * 会话结束立即隐藏。文案随 {@link CastService.Snapshot} 实时刷新：正在投屏 · 设备名 · 标题 ·
- * 状态/进度；提供暂停/继续、下一集（仅可切换时可用）、停止、打开控制。离开页面/切 Tab 不影响会话。
+ * 状态/进度；提供暂停/继续、下一集（仅可切换时可用）、停止、打开控制。
  * 3.5.149：新增紧凑进度行（当前/总时长 + −10s/+10s），原有按钮行布局不变。
+ * 3.5.155：胶囊化（大圆角、描边、浮起阴影），进度条可视化，按钮改为浅色药丸并加大触控面积，
+ * 音量/静音/下一集独立一行，浅/深色跟随 UiDesign 主题。
  */
 public class CastMiniBar extends LinearLayout {
 
@@ -48,6 +53,7 @@ public class CastMiniBar extends LinearLayout {
     private final TextView btnSeekFwd;
     private final TextView seekLabel;
     private final LinearLayout seekRow;
+    private final ProgressBar pb;
     private final Callbacks callbacks;
     private final int dimColor;
     private final int accentColor;
@@ -58,14 +64,10 @@ public class CastMiniBar extends LinearLayout {
         this.dimColor = dimColor;
         this.accentColor = accentColor;
         setOrientation(VERTICAL);
-        int padH = dp(12);
-        int padV = dp(8);
-        setPadding(padH, padV, padH, padV);
-        GradientDrawable bgDraw = new GradientDrawable();
-        bgDraw.setColor(bg);
-        bgDraw.setCornerRadius(dp(12));
-        setBackground(bgDraw);
-        setElevation(dp(4));
+        setBackground(UiDesign.round(c, bg, UiDesign.LINE, 24));
+        setElevation(dp(8));
+        setPadding(dp(14), dp(11), dp(14), dp(10));
+        setClipToOutline(false);
 
         LinearLayout mainRow = new LinearLayout(c);
         mainRow.setOrientation(HORIZONTAL);
@@ -83,36 +85,61 @@ public class CastMiniBar extends LinearLayout {
         mainRow.addView(textCol, colLp);
 
         btnPause = makeButton("暂停", accentColor, v -> { if (callbacks != null) callbacks.onPauseToggle(); });
-        btnVolDown = makeButton("音量−", accentColor, v -> { if (callbacks != null) callbacks.onVolumeDown(); });
-        btnMute = makeButton("静音", accentColor, v -> { if (callbacks != null) callbacks.onMuteToggle(); });
-        btnVolUp = makeButton("音量+", accentColor, v -> { if (callbacks != null) callbacks.onVolumeUp(); });
-        btnNext = makeButton("下一集", accentColor, v -> { if (callbacks != null) callbacks.onNext(); });
-        btnStop = makeButton("停止", Color.parseColor("#F2555A"), v -> { if (callbacks != null) callbacks.onStop(); });
         btnOpen = makeButton("打开", accentColor, v -> { if (callbacks != null) callbacks.onOpen(); });
+        btnStop = makeButton("停止", UiDesign.ERR, v -> { if (callbacks != null) callbacks.onStop(); });
         mainRow.addView(btnPause);
-        mainRow.addView(btnVolDown);
-        mainRow.addView(btnMute);
-        mainRow.addView(btnVolUp);
-        mainRow.addView(btnNext);
         mainRow.addView(btnOpen);
         mainRow.addView(btnStop);
         addView(mainRow, new LinearLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+
+        // 3.5.155：可视化进度条（仅音视频且有时长时显示）
+        pb = new ProgressBar(c, null, android.R.attr.progressBarStyleHorizontal);
+        pb.setMax(100);
+        pb.setProgressTintList(ColorStateList.valueOf(accentColor));
+        pb.setProgressBackgroundTintList(ColorStateList.valueOf(UiDesign.PANEL_HI));
+        LinearLayout.LayoutParams pblp = new LinearLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, dp(4));
+        pblp.topMargin = dp(8);
+        addView(pb, pblp);
+
+        // 3.5.155：音量/静音/下一集独立一行，药丸按钮更容易点到
+        LinearLayout volRow = new LinearLayout(c);
+        volRow.setOrientation(HORIZONTAL);
+        volRow.setGravity(Gravity.CENTER_VERTICAL);
+        volRow.setPadding(0, dp(4), 0, 0);
+        btnVolDown = makeButton("音量−", accentColor, v -> { if (callbacks != null) callbacks.onVolumeDown(); });
+        btnVolUp = makeButton("音量+", accentColor, v -> { if (callbacks != null) callbacks.onVolumeUp(); });
+        btnMute = makeButton("静音", accentColor, v -> { if (callbacks != null) callbacks.onMuteToggle(); });
+        btnNext = makeButton("下一集", accentColor, v -> { if (callbacks != null) callbacks.onNext(); });
+        volRow.addView(btnVolDown, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
+        vlp.leftMargin = dp(6);
+        volRow.addView(btnMute, vlp);
+        LinearLayout.LayoutParams vlp2 = new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
+        vlp2.leftMargin = dp(6);
+        volRow.addView(btnVolUp, vlp2);
+        LinearLayout.LayoutParams vlp3 = new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
+        vlp3.leftMargin = dp(6);
+        volRow.addView(btnNext, vlp3);
+        addView(volRow, new LinearLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
         // 3.5.149：紧凑进度行（不挤压原有暂停/下一集/停止/音量按钮布局）。
         seekRow = new LinearLayout(c);
         seekRow.setOrientation(HORIZONTAL);
         seekRow.setGravity(Gravity.CENTER_VERTICAL);
-        seekRow.setPadding(0, dp(4), 0, 0);
+        seekRow.setPadding(0, dp(5), 0, 0);
         btnSeekBack = makeButton("−10s", accentColor, v -> { if (callbacks != null) callbacks.onSeekBack(); });
         btnSeekBack.setTextSize(sp(11));
-        btnSeekBack.setPadding(dp(8), dp(3), dp(8), dp(3));
+        btnSeekBack.setPadding(dp(10), dp(3), dp(10), dp(3));
         btnSeekFwd = makeButton("+10s", accentColor, v -> { if (callbacks != null) callbacks.onSeekForward(); });
         btnSeekFwd.setTextSize(sp(11));
-        btnSeekFwd.setPadding(dp(8), dp(3), dp(8), dp(3));
+        btnSeekFwd.setPadding(dp(10), dp(3), dp(10), dp(3));
         seekLabel = makeLabel(dimColor, sp(11), Typeface.NORMAL);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
-        slp.leftMargin = dp(6);
+        slp.leftMargin = dp(8);
+        slp.rightMargin = dp(8);
         seekRow.addView(btnSeekBack);
         seekRow.addView(seekLabel, slp);
         seekRow.addView(btnSeekFwd);
@@ -132,16 +159,26 @@ public class CastMiniBar extends LinearLayout {
         return t;
     }
 
+    private GradientDrawable pill(int color) {
+        int fill = color == UiDesign.ERR ? UiDesign.ERR_SOFT
+                : (color == accentColor ? UiDesign.ACCENT_SOFT : UiDesign.PANEL_HI);
+        return UiDesign.round(getContext(), fill, color == UiDesign.ERR ? color : 0, 999);
+    }
+
     private TextView makeButton(String label, int color, OnClickListener l) {
         TextView b = new TextView(getContext());
         b.setText(label);
         b.setTextSize(sp(12));
         b.setTextColor(color);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setGravity(Gravity.CENTER);
-        int padX = dp(10);
-        int padY = dp(6);
-        b.setPadding(padX, padY, padX, padY);
+        b.setSingleLine(true);
+        b.setMinHeight(dp(48));
+        b.setMinWidth(dp(48));
+        b.setPadding(dp(11), dp(7), dp(11), dp(7));
         b.setOnClickListener(l);
+        b.setBackground(new RippleDrawable(ColorStateList.valueOf(UiDesign.LIGHT ? 0x1F0F172A : 0x2EFFFFFF),
+                pill(color), null));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         lp.leftMargin = dp(6);
@@ -180,19 +217,19 @@ public class CastMiniBar extends LinearLayout {
         if (s.restoringPrefetch) {
             line1.setText("正在恢复预载");
             line2.setText("正在恢复预载");
-            line2.setTextColor(Color.parseColor("#F0B429"));
+            line2.setTextColor(UiDesign.WARN);
         } else if (s.restoring) {
             line1.setText("正在恢复上次投屏…");
             line2.setText("正在恢复上次投屏…");
-            line2.setTextColor(Color.parseColor("#F0B429"));
+            line2.setTextColor(UiDesign.WARN);
         } else if (s.reconnecting) {
             long remain = s.reconnectRemainMs / 1000;
             line2.setText("连接中断，正在重连…" + (remain > 0 ? "（约 " + remain + "s）" : ""));
-            line2.setTextColor(Color.parseColor("#F0B429"));
+            line2.setTextColor(UiDesign.WARN);
         } else if (!TextUtils.isEmpty(s.chainMessage)) {
             // 3.5.154：后台自动连播链状态（「后台自动连播中 · 下一集 …」/「后台自动连播已停止：原因」）。
             line2.setText(s.chainMessage);
-            line2.setTextColor(Color.parseColor(s.chainStopped ? "#F2555A" : "#F0B429"));
+            line2.setTextColor(s.chainStopped ? UiDesign.ERR : UiDesign.WARN);
         } else {
             String st = statusText(s);
             if (!isImage && s.durMs > 0) {
@@ -202,6 +239,16 @@ public class CastMiniBar extends LinearLayout {
             if (!isImage) st += " · " + volText;
             line2.setText(st);
             line2.setTextColor(dimColor);
+        }
+
+        // 3.5.155：进度条随播放位置/待确认 seek 位置刷新
+        boolean showPb = !isImage && s.durMs > 0
+                && !s.restoring && !s.restoringPrefetch && !s.reconnecting;
+        pb.setVisibility(showPb ? VISIBLE : GONE);
+        if (showPb) {
+            long showPos = (s.seekPending && s.seekPendingTargetMs >= 0) ? s.seekPendingTargetMs : s.posMs;
+            int pct = (int) Math.min(100, Math.max(0, 100L * showPos / s.durMs));
+            pb.setProgress(pct);
         }
 
         // 3.5.149：紧凑进度显示与 −10s/+10s；图片或未知时长禁用。
@@ -217,10 +264,10 @@ public class CastMiniBar extends LinearLayout {
             String seekTxt;
             if (s.seekError != null && !s.seekError.isEmpty()) {
                 seekTxt = s.seekError;
-                seekLabel.setTextColor(Color.parseColor("#F2555A"));
+                seekLabel.setTextColor(UiDesign.ERR);
             } else if (s.seekPending && s.seekPendingTargetMs >= 0) {
                 seekTxt = "已跳转到 " + CastSeekPolicy.formatShort(s.seekPendingTargetMs) + "，等待接收端确认…";
-                seekLabel.setTextColor(Color.parseColor("#F0B429"));
+                seekLabel.setTextColor(UiDesign.WARN);
             } else if (!canSeek) {
                 seekTxt = s.durMs > 0 ? "当前不可调整进度" : "未知时长，暂不可拖动进度";
                 seekLabel.setTextColor(dimColor);

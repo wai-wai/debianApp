@@ -141,17 +141,11 @@ public class MainActivity extends Activity {
 
     private static void applyTheme(boolean light) {
         LIGHT_THEME = light;
-        if (light) {
-            BG = 0xFFF2F5F9; PANEL = 0xFFFFFFFF; PANEL_HI = 0xFFEEF2F8; LINE = 0xFFE2E8F0;
-            TEXT = 0xFF0F172A; DIM = 0xFF64748B;
-            ACCENT = 0xFF3B6FF6; OK = 0xFF12A36A; ERR = 0xFFE5484D; WARN = 0xFFC98A0B;
-            PRIMARY = 0xFF2F63F0;
-        } else {
-            BG = 0xFF0A0E14; PANEL = 0xFF141B25; PANEL_HI = 0xFF1C2533; LINE = 0xFF263140;
-            TEXT = 0xFFF0F4FA; DIM = 0xFF93A1B5;
-            ACCENT = 0xFF5B8DFF; OK = 0xFF35C98A; ERR = 0xFFF2555A; WARN = 0xFFF0B429;
-            PRIMARY = 0xFF2F6BFF;
-        }
+        UiDesign.apply(light);
+        BG = UiDesign.BG; PANEL = UiDesign.PANEL; PANEL_HI = UiDesign.PANEL_HI; LINE = UiDesign.LINE;
+        TEXT = UiDesign.TEXT; DIM = UiDesign.DIM;
+        ACCENT = UiDesign.ACCENT; OK = UiDesign.OK; ERR = UiDesign.ERR; WARN = UiDesign.WARN;
+        PRIMARY = UiDesign.PRIMARY;
     }
 
     /** 当前系统是否处于深色模式（跟随系统时用） */
@@ -199,6 +193,8 @@ public class MainActivity extends Activity {
     private TaskRunner runner;
 
     private TextView statusView, envView, tabTasks, tabFiles;
+    /** 3.5.155：底部「任务」导航角标（运行中 + 排队数） */
+    private TextView tabTaskBadge;
     private View pageTasks, pageEnv, pageFiles, pageSettings, pageTerm;
     /** 0.15.0 新增：概览与功能两页，索引 6 / 7，原六页索引不动 */
     private View pageHome, pageFunc;
@@ -206,6 +202,8 @@ public class MainActivity extends Activity {
     /** 3.5.140：全局迷你投屏控制条（有活动会话时附着在主界面顶部）。 */
     private CastMiniBar miniBar;
     private LinearLayout homeRecent, funcList, homeSvcBox;
+    /** 3.5.155：概览顶部的设备状态主卡与投屏/最近使用卡 */
+    private TextView homeHeroTitle, homeHeroSub, homeHeroBadge, homeCastTitle, homeCastSub;
     /* 1.0.0：概览「最占地方」Top 5（rootfs 第一层目录），10 分钟算一次 */
     private LinearLayout homeTopBox;
     private final java.util.ArrayList<String[]> topDirs = new java.util.ArrayList<>();
@@ -619,8 +617,13 @@ public class MainActivity extends Activity {
         col.addView(headerBar = buildHeader());
         // 3.5.140：全局迷你投屏控制条，置于内容区之上、避让底部导航；无会话时 GONE 零高度。
         miniBar = buildCastMiniBar();
-        col.addView(miniBar, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams miniLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        miniLp.leftMargin = dp(10);
+        miniLp.rightMargin = dp(10);
+        miniLp.topMargin = dp(6);
+        miniLp.bottomMargin = dp(2);
+        col.addView(miniBar, miniLp);
 
         FrameLayout content = new FrameLayout(this);
         contentHost = content;
@@ -867,16 +870,19 @@ public class MainActivity extends Activity {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackgroundColor(BG);
-        bar.setPadding(dp(16), dp(14), dp(14), dp(10));
+        bar.setBackgroundColor(PANEL);
+        bar.setElevation(dp(1));
+        bar.setPadding(dp(16), dp(14), dp(14), dp(12));
 
         /* 3.0.0：标题左边加品牌标（跟桌面图标同一套图形）。
            以前顶栏只有两行字，看起来像个内部调试工具；主流工具类 App 顶栏都会带自家标记 */
         android.widget.ImageView mark = new android.widget.ImageView(this);
         mark.setImageResource(R.drawable.ic_brand_mark);
         mark.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
-        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(dp(30), dp(30));
-        mlp.rightMargin = dp(10);
+        mark.setBackground(round(PANEL_HI, LINE, 12));
+        mark.setPadding(dp(5), dp(5), dp(5), dp(5));
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(dp(38), dp(38));
+        mlp.rightMargin = dp(12);
         bar.addView(mark, mlp);
 
         LinearLayout titles = new LinearLayout(this);
@@ -901,8 +907,9 @@ public class MainActivity extends Activity {
         statusView.setText("● 空闲");
         statusView.setTextColor(DIM);
         statusView.setTextSize(11.5f);
-        statusView.setPadding(dp(10), dp(5), dp(10), dp(5));
-        statusView.setBackground(round(PANEL_HI, LINE, 20));
+        statusView.setGravity(Gravity.CENTER);
+        statusView.setPadding(dp(12), dp(6), dp(12), dp(6));
+        statusView.setBackground(round(UiDesign.ACCENT_SOFT, 0, 999));
         bar.addView(statusView);
         return bar;
     }
@@ -1695,6 +1702,8 @@ public class MainActivity extends Activity {
         }
         statusView.setText(text);
         statusView.setTextColor(busy ? ACCENT : DIM);
+        statusView.setBackground(round(busy ? UiDesign.ACCENT_SOFT : PANEL_HI, busy ? 0 : LINE, 999));
+        updateTabTaskBadge();
     }
 
     /** 运行态变了就同步前台服务：有活干就挂通知，全闲了就撤掉 */
@@ -4603,6 +4612,10 @@ public class MainActivity extends Activity {
         page.setOrientation(LinearLayout.VERTICAL);
         page.setPadding(dp(14), dp(4), dp(14), dp(12));
 
+        page.addView(sectionTitle("外观"));
+        page.addView(bigCard("set", "外观主题", themeLabel() + " · 浅色/深色/跟随系统", ACCENT,
+                v -> showThemeDialog()));
+
         page.addView(sectionTitle("运行环境"));
 
         TextView info = new TextView(this);
@@ -4610,8 +4623,9 @@ public class MainActivity extends Activity {
         info.setTextSize(12f);
         info.setTypeface(Typeface.MONOSPACE);
         info.setLineSpacing(dp(3), 1f);
-        info.setBackground(round(PANEL, LINE, 14));
-        info.setPadding(dp(14), dp(12), dp(14), dp(14));
+        info.setBackground(round(PANEL, LINE, UiDesign.R_CARD));
+        info.setElevation(dp(1));
+        info.setPadding(dp(15), dp(13), dp(15), dp(14));
         info.setText("版本       " + appVersion() + "\n"
                 + "运行时      ptrace 监督 + 路径翻译\n"
                 + "targetSdk   28（侧载，不上架应用商店）\n"
@@ -4628,8 +4642,9 @@ public class MainActivity extends Activity {
 
         LinearLayout keepCard = new LinearLayout(this);
         keepCard.setOrientation(LinearLayout.VERTICAL);
-        keepCard.setBackground(round(PANEL, LINE, 14));
-        keepCard.setPadding(dp(14), dp(12), dp(14), dp(12));
+        keepCard.setBackground(round(PANEL, LINE, UiDesign.R_CARD));
+        keepCard.setElevation(dp(1));
+        keepCard.setPadding(dp(15), dp(13), dp(15), dp(13));
 
         notifyState = new TextView(this);
         notifyState.setTextColor(DIM);
@@ -4695,8 +4710,9 @@ public class MainActivity extends Activity {
 
         LinearLayout storCard = new LinearLayout(this);
         storCard.setOrientation(LinearLayout.VERTICAL);
-        storCard.setBackground(round(PANEL, LINE, 14));
-        storCard.setPadding(dp(14), dp(12), dp(14), dp(12));
+        storCard.setBackground(round(PANEL, LINE, UiDesign.R_CARD));
+        storCard.setElevation(dp(1));
+        storCard.setPadding(dp(15), dp(13), dp(15), dp(13));
 
         storageInfo = new TextView(this);
         storageInfo.setTextColor(TEXT);
@@ -6794,6 +6810,144 @@ public class MainActivity extends Activity {
 
     // ---------------- 概览页 / 功能页（0.15.0）----------------
 
+    /** 3.5.155：概览顶部设备/运行状态主卡。 */
+    private View buildHomeHeroCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setBackground(round(PANEL, LINE, UiDesign.R_CARD));
+        card.setElevation(dp(1));
+        card.setPadding(dp(16), dp(15), dp(14), dp(15));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(12);
+        card.setLayoutParams(lp);
+
+        android.widget.ImageView ic = new android.widget.ImageView(this);
+        ic.setImageDrawable(UiDesign.icon(this, R.drawable.ic_ui_devices, ACCENT, 24));
+        ic.setScaleType(android.widget.ImageView.ScaleType.CENTER);
+        ic.setBackground(round(UiDesign.ACCENT_SOFT, 0, 14));
+        card.addView(ic, new LinearLayout.LayoutParams(dp(48), dp(48)));
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        homeHeroTitle = new TextView(this);
+        homeHeroTitle.setText("设备与运行状态");
+        homeHeroTitle.setTextColor(TEXT);
+        homeHeroTitle.setTextSize(15.5f);
+        homeHeroTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        homeHeroTitle.setSingleLine(true);
+        col.addView(homeHeroTitle);
+        homeHeroSub = new TextView(this);
+        homeHeroSub.setText("正在读取本机与 Debian 环境状态…");
+        homeHeroSub.setTextColor(DIM);
+        homeHeroSub.setTextSize(11.5f);
+        homeHeroSub.setSingleLine(true);
+        homeHeroSub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        homeHeroSub.setPadding(0, dp(4), 0, 0);
+        col.addView(homeHeroSub);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        clp.leftMargin = dp(13);
+        card.addView(col, clp);
+
+        homeHeroBadge = new TextView(this);
+        homeHeroBadge.setText("检查中");
+        homeHeroBadge.setTextColor(ACCENT);
+        homeHeroBadge.setTextSize(11f);
+        homeHeroBadge.setTypeface(Typeface.DEFAULT_BOLD);
+        homeHeroBadge.setGravity(Gravity.CENTER);
+        homeHeroBadge.setPadding(dp(10), dp(5), dp(10), dp(5));
+        homeHeroBadge.setBackground(round(UiDesign.ACCENT_SOFT, 0, 999));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.leftMargin = dp(8);
+        card.addView(homeHeroBadge, blp);
+        return card;
+    }
+
+    /** 3.5.155：快捷入口四宫格，常用页面一步直达。 */
+    private View buildHomeQuickCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setBackground(round(PANEL, LINE, UiDesign.R_CARD));
+        card.setElevation(dp(1));
+        card.setPadding(dp(6), dp(8), dp(6), dp(8));
+        String[] labels = {"终端", "服务商店", "文件", "更多"};
+        int[] icons = {R.drawable.ic_ui_terminal, R.drawable.ic_ui_store, R.drawable.ic_ui_files, R.drawable.ic_ui_more};
+        int[] colors = {ACCENT, OK, WARN, DIM};
+        Runnable[] acts = {() -> selectTab(1), () -> selectTab(TAB_STORE), () -> selectTab(4), this::showMoreMenu};
+        for (int i = 0; i < labels.length; i++) {
+            final Runnable act = acts[i];
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.VERTICAL);
+            item.setGravity(Gravity.CENTER_HORIZONTAL);
+            item.setMinimumHeight(dp(76));
+            item.setPadding(dp(4), dp(6), dp(4), dp(6));
+            item.setBackground(round(0, 0, 14));
+            android.widget.ImageView iv = new android.widget.ImageView(this);
+            iv.setImageDrawable(UiDesign.icon(this, icons[i], colors[i], 20));
+            iv.setScaleType(android.widget.ImageView.ScaleType.CENTER);
+            iv.setBackground(round(UiDesign.softFor(colors[i]), 0, 12));
+            item.addView(iv, new LinearLayout.LayoutParams(dp(40), dp(40)));
+            TextView tv = new TextView(this);
+            tv.setText(labels[i]);
+            tv.setTextColor(TEXT);
+            tv.setTextSize(11.5f);
+            tv.setGravity(Gravity.CENTER);
+            tv.setPadding(0, dp(6), 0, 0);
+            item.addView(tv);
+            item.setOnClickListener(v -> act.run());
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i > 0) lp.leftMargin = dp(2);
+            card.addView(item, lp);
+        }
+        return card;
+    }
+
+    /** 3.5.155：正在投屏 / 最近使用卡片，实时反映 CastService 快照。 */
+    private View buildHomeCastCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setBackground(round(PANEL, LINE, UiDesign.R_CARD));
+        card.setElevation(dp(1));
+        card.setPadding(dp(15), dp(13), dp(12), dp(13));
+        android.widget.ImageView ic = new android.widget.ImageView(this);
+        ic.setImageDrawable(UiDesign.icon(this, R.drawable.ic_ui_cast, ACCENT, 21));
+        ic.setScaleType(android.widget.ImageView.ScaleType.CENTER);
+        ic.setBackground(round(UiDesign.ACCENT_SOFT, 0, 12));
+        card.addView(ic, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        homeCastTitle = new TextView(this);
+        homeCastTitle.setText("正在投屏与最近使用");
+        homeCastTitle.setTextColor(TEXT);
+        homeCastTitle.setTextSize(14.5f);
+        homeCastTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        homeCastTitle.setSingleLine(true);
+        homeCastTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        col.addView(homeCastTitle);
+        homeCastSub = new TextView(this);
+        homeCastSub.setText("当前未在投屏 · 点这里打开电脑访问与投屏控制面板");
+        homeCastSub.setTextColor(DIM);
+        homeCastSub.setTextSize(11.5f);
+        homeCastSub.setSingleLine(true);
+        homeCastSub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        homeCastSub.setPadding(0, dp(3), 0, 0);
+        col.addView(homeCastSub);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        clp.leftMargin = dp(12);
+        card.addView(col, clp);
+        android.widget.ImageView arrow = new android.widget.ImageView(this);
+        arrow.setImageDrawable(UiDesign.icon(this, R.drawable.ic_ui_chevron, DIM, 16));
+        arrow.setScaleType(android.widget.ImageView.ScaleType.CENTER);
+        card.addView(arrow, new LinearLayout.LayoutParams(dp(18), dp(18)));
+        pressable(card, round(PANEL, LINE, UiDesign.R_CARD));
+        card.setOnClickListener(v -> showLanPortalDialog());
+        return card;
+    }
+
     /** 概览：先给三块状态，再给三张新手卡，最后是最近任务；终端降到二级入口 */
     private View buildHomePage() {
         ScrollView sc = new ScrollView(this);
@@ -6803,6 +6957,14 @@ public class MainActivity extends Activity {
         page.setOrientation(LinearLayout.VERTICAL);
         page.setPadding(dp(14), dp(2), dp(14), dp(18));
         sc.addView(page);
+
+        page.addView(buildHomeHeroCard());
+        page.addView(sectionTitle("快捷入口"));
+        page.addView(buildHomeQuickCard());
+        LinearLayout.LayoutParams homeCastLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        homeCastLp.topMargin = dp(10);
+        page.addView(buildHomeCastCard(), homeCastLp);
 
         /* 状态标题行带「一键体检」：新手不知道哪里不对时，先跑一条什么都不改的自检。
            2.3.0 起统一先开那张服务清单（只探端口、读日志尾巴，不动进程），
@@ -7026,14 +7188,15 @@ public class MainActivity extends Activity {
                            View.OnClickListener l) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(round(PANEL, LINE, 16));
-        card.setPadding(dp(13), dp(12), dp(13), dp(12));
-        card.setMinimumHeight(dp(112));
+        card.setBackground(round(PANEL, LINE, UiDesign.R_CARD));
+        card.setElevation(dp(1));
+        card.setPadding(dp(15), dp(14), dp(15), dp(14));
+        card.setMinimumHeight(dp(118));
         android.widget.ImageView ic = new android.widget.ImageView(this);
-        ic.setImageDrawable(Icons.of(this, Icons.kindFor(glyph), color, 18));
+        ic.setImageDrawable(UiDesign.icon(this, UiDesign.iconResForGlyph(glyph), color, 19));
         ic.setScaleType(android.widget.ImageView.ScaleType.CENTER);
-        ic.setBackground(round((0x1F << 24) | (color & 0xFFFFFF), 0, 10));
-        card.addView(ic, new LinearLayout.LayoutParams(dp(34), dp(34)));
+        ic.setBackground(round(UiDesign.softFor(color), 0, 12));
+        card.addView(ic, new LinearLayout.LayoutParams(dp(40), dp(40)));
         TextView t1 = new TextView(this);
         t1.setText(title);
         t1.setTextColor(TEXT);
@@ -7052,7 +7215,7 @@ public class MainActivity extends Activity {
         t2.setLineSpacing(dp(2), 1f);
         t2.setPadding(0, dp(3), 0, 0);
         card.addView(t2);
-        pressable(card, round(PANEL, LINE, 14));
+        pressable(card, round(PANEL, LINE, UiDesign.R_CARD));
         card.setOnClickListener(l);
         return card;
     }
@@ -7101,8 +7264,9 @@ public class MainActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setBackground(round(PANEL, LINE, 16));
-        row.setPadding(dp(14), dp(13), dp(12), dp(13));
+        row.setBackground(round(PANEL, LINE, UiDesign.R_CARD));
+        row.setElevation(dp(1));
+        row.setPadding(dp(15), dp(14), dp(13), dp(14));
         LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         rlp.topMargin = dp(10);
@@ -7111,10 +7275,10 @@ public class MainActivity extends Activity {
         /* 3.0.0：左边不再是「两个字母塞在方块里」——那是一眼就能看出来的占位稿，
            换成和底栏同一套线性图标，色块底 + 品牌色描边，跟 1Panel / Termux 一类的卡片一个路子 */
         android.widget.ImageView ic = new android.widget.ImageView(this);
-        ic.setImageDrawable(Icons.of(this, Icons.kindFor(glyph), color, 22));
+        ic.setImageDrawable(UiDesign.icon(this, UiDesign.iconResForGlyph(glyph), color, 22));
         ic.setScaleType(android.widget.ImageView.ScaleType.CENTER);
-        ic.setBackground(round(PANEL_HI, 0, 12));
-        row.addView(ic, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        ic.setBackground(round(UiDesign.softFor(color), 0, 13));
+        row.addView(ic, new LinearLayout.LayoutParams(dp(44), dp(44)));
 
         LinearLayout tv = new LinearLayout(this);
         tv.setOrientation(LinearLayout.VERTICAL);
@@ -7145,10 +7309,10 @@ public class MainActivity extends Activity {
 
         /* 行尾箭头也从「›」字符换成画的 chevron：不同机型字体里那个字符有的偏上有的偏下 */
         android.widget.ImageView arrow = new android.widget.ImageView(this);
-        arrow.setImageDrawable(Icons.of(this, Icons.CHEVRON, DIM, 16));
+        arrow.setImageDrawable(UiDesign.icon(this, R.drawable.ic_ui_chevron, DIM, 16));
         arrow.setScaleType(android.widget.ImageView.ScaleType.CENTER);
         row.addView(arrow, new LinearLayout.LayoutParams(dp(18), dp(18)));
-        pressable(row, round(PANEL, LINE, 14));
+        pressable(row, round(PANEL, LINE, UiDesign.R_CARD));
         row.setOnClickListener(l);
         return row;
     }
@@ -7850,8 +8014,44 @@ public class MainActivity extends Activity {
         pageFunc.setVisibility(tab == 7 ? View.VISIBLE : View.GONE);
     }
 
+    /** 3.5.155：刷新概览主卡与投屏卡的实时文案。 */
+    private void refreshHomeHero() {
+        boolean ready = false;
+        try { ready = Env.ready(getFilesDir()); } catch (Throwable ignored) {}
+        if (homeHeroBadge != null) {
+            homeHeroBadge.setText(ready ? "环境就绪" : "待初始化");
+            homeHeroBadge.setTextColor(ready ? OK : WARN);
+            homeHeroBadge.setBackground(round(ready ? UiDesign.OK_SOFT : UiDesign.WARN_SOFT, 0, 999));
+        }
+        if (homeHeroSub != null) {
+            String dev = (android.os.Build.MANUFACTURER == null ? "" : android.os.Build.MANUFACTURER) + " "
+                    + (android.os.Build.MODEL == null ? "设备" : android.os.Build.MODEL);
+            homeHeroSub.setText(dev.trim() + " · Android " + android.os.Build.VERSION.RELEASE
+                    + (ready ? " · Debian 环境已就绪" : " · 先到「我的」完成初始化"));
+        }
+        CastService.Snapshot cs = null;
+        try { cs = CastService.currentSnapshot(); } catch (Throwable ignored) {}
+        if (homeCastTitle != null) {
+            if (cs != null && cs.active) {
+                String dev = cs.deviceName == null || cs.deviceName.isEmpty() ? "投屏设备" : cs.deviceName;
+                String title = cs.title == null || cs.title.isEmpty() ? "正在播放" : cs.title;
+                homeCastTitle.setText("正在投屏 · " + dev);
+                homeCastTitle.setTextColor(ACCENT);
+                String sub = title;
+                if (cs.chainMessage != null && !cs.chainMessage.isEmpty()) sub += " · " + cs.chainMessage;
+                else if (cs.state != null && !cs.state.isEmpty()) sub += " · " + cs.state;
+                homeCastSub.setText(sub + " · 点此打开投屏控制面板");
+            } else {
+                homeCastTitle.setText("正在投屏与最近使用");
+                homeCastTitle.setTextColor(TEXT);
+                homeCastSub.setText("当前未在投屏 · 最近任务与常用服务在下方，点此打开电脑访问与投屏面板");
+            }
+        }
+    }
+
     private void refreshHome() {
         if (homeDiskVal == null) return;
+        refreshHomeHero();
         battInfo = PowerGuard.read(this);
         evaluateLowBattery();
         homeRunVal.setText(runner.runningCount() + " / " + TaskRunner.PARALLEL);
@@ -13610,25 +13810,26 @@ public class MainActivity extends Activity {
         LinearLayout it = new LinearLayout(this);
         it.setOrientation(LinearLayout.HORIZONTAL);
         it.setGravity(Gravity.CENTER_VERTICAL);
-        it.setPadding(dp(10), dp(9), dp(10), dp(9));
+        it.setMinimumHeight(dp(48));
+        it.setPadding(dp(12), dp(10), dp(12), dp(10));
         it.setTag(label);
         android.widget.ImageView iv = new android.widget.ImageView(this);
         iv.setTag(icon);
-        iv.setImageDrawable(Icons.of(this, icon, DIM, 17));
-        it.addView(iv, new LinearLayout.LayoutParams(dp(17), dp(17)));
+        iv.setImageDrawable(UiDesign.icon(this, UiDesign.iconResForKind(icon), DIM, 18));
+        it.addView(iv, new LinearLayout.LayoutParams(dp(18), dp(18)));
         TextView t = new TextView(this);
         t.setText(label);
         t.setTextColor(DIM);
-        t.setTextSize(12.5f);
+        t.setTextSize(13f);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         lp.leftMargin = dp(9);
         it.addView(t, lp);
         it.setOnClickListener(v -> r.run());
         LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        olp.bottomMargin = dp(3);
+        olp.bottomMargin = dp(4);
         it.setLayoutParams(olp);
-        it.setBackground(round(PANEL_HI, 0, 10));
+        it.setBackground(round(0, 0, 14));
         return it;
     }
 
@@ -13647,7 +13848,7 @@ public class MainActivity extends Activity {
             Object tag = v.getTag();
             if (!(tag instanceof String)) continue;
             boolean on = active.equals(tag);
-            v.setBackground(round(on ? 0x214C8DFF : PANEL_HI, 0, 10));
+            v.setBackground(round(on ? UiDesign.ACCENT_SOFT : 0, 0, 14));
             if (v instanceof LinearLayout) {
                 LinearLayout ll = (LinearLayout) v;
                 if (ll.getChildCount() >= 2) {
@@ -13655,7 +13856,7 @@ public class MainActivity extends Activity {
                     View tv = ll.getChildAt(1);
                     if (iv instanceof android.widget.ImageView && iv.getTag() instanceof Integer) {
                         ((android.widget.ImageView) iv).setImageDrawable(
-                                Icons.of(this, (Integer) iv.getTag(), on ? ACCENT : DIM, 17));
+                                UiDesign.icon(this, UiDesign.iconResForKind((Integer) iv.getTag()), on ? ACCENT : DIM, 18));
                     }
                     if (tv instanceof TextView) {
                         ((TextView) tv).setTextColor(on ? ACCENT : DIM);
@@ -14181,9 +14382,9 @@ public class MainActivity extends Activity {
     private LinearLayout storeIconBox(Templates.Tpl t, int sizeDp, int iconDp) {
         LinearLayout b = new LinearLayout(this);
         b.setGravity(Gravity.CENTER);
-        b.setBackground(round(PANEL_HI, 0, sizeDp >= 32 ? 10 : 9));
+        b.setBackground(round(UiDesign.softFor(ACCENT), 0, sizeDp >= 32 ? 12 : 10));
         android.widget.ImageView iv = new android.widget.ImageView(this);
-        iv.setImageDrawable(Icons.of(this, storeIcon(t), TEXT, iconDp));
+        iv.setImageDrawable(UiDesign.icon(this, UiDesign.iconResForKind(storeIcon(t)), ACCENT, iconDp));
         b.addView(iv, new LinearLayout.LayoutParams(dp(iconDp), dp(iconDp)));
         return b;
     }
@@ -14246,8 +14447,11 @@ public class MainActivity extends Activity {
         t.setTextSize(11.5f);
         t.setGravity(Gravity.CENTER);
         t.setSingleLine(true);
+        t.setMinHeight(dp(44));
         t.setPadding(dp(4), dp(9), dp(4), dp(9));
-        pressable(t, round(bg, stroke, 9));
+        int ir = UiDesign.iconForLabel(label);
+        if (ir != 0) UiDesign.setIcon(t, ir, fg, 14, false);
+        pressable(t, round(bg, stroke, 12));
         if (r != null) t.setOnClickListener(v -> r.run());
         return t;
     }
@@ -14276,17 +14480,18 @@ public class MainActivity extends Activity {
 
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        int border = st == ST_INST ? 0x8CF0B429 : (sel ? 0x994C8DFF : LINE);
-        card.setBackground(round(sel ? PANEL_HI : PANEL, border, 13));
-        card.setPadding(dp(11), dp(10), dp(11), dp(10));
+        int border = st == ST_INST ? WARN : (sel ? ACCENT : LINE);
+        card.setBackground(round(sel ? PANEL_HI : PANEL, border, UiDesign.R_CARD));
+        card.setElevation(dp(1));
+        card.setPadding(dp(13), dp(12), dp(13), dp(12));
         if (fixedHeight) {
-            card.setMinimumHeight(dp(st == ST_INST ? 136 : 122));
+            card.setMinimumHeight(dp(st == ST_INST ? 150 : 134));
         }
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.addView(storeIconBox(t, 30, 16), new LinearLayout.LayoutParams(dp(30), dp(30)));
+        row.addView(storeIconBox(t, 36, 18), new LinearLayout.LayoutParams(dp(36), dp(36)));
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         TextView nm = new TextView(this);
@@ -14508,7 +14713,7 @@ public class MainActivity extends Activity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(0, dp(9), 0, 0);
-        row.addView(storeIconBox(t, 30, 16), new LinearLayout.LayoutParams(dp(30), dp(30)));
+        row.addView(storeIconBox(t, 36, 18), new LinearLayout.LayoutParams(dp(36), dp(36)));
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         TextView nm = new TextView(this);
@@ -14756,11 +14961,8 @@ public class MainActivity extends Activity {
     /** 装之前把「会发生什么」说清楚：端口、目录、要下多少、装完自动开自启 */
     private void confirmTemplate(final Templates.Tpl t) {
         if (!t.ready()) {
-            new AlertDialog.Builder(this)
-                    .setTitle(t.name)
-                    .setMessage(t.note + "\n\n这一版还装不了：" + t.todo)
-                    .setPositiveButton("知道了", null)
-                    .show();
+            UiDesign.showSheet(this, t.name, "这一版还装不了：" + t.todo,
+                    UiDesign.row("提示", R.drawable.ic_ui_detail, "知道了", t.note, false, null));
             return;
         }
         /* Gitea 多一步：它要建管理员账号，密码得由用户定，不能替他编一个再写进 README */
@@ -14768,12 +14970,8 @@ public class MainActivity extends Activity {
             promptGiteaInstall(t);
             return;
         }
-        new AlertDialog.Builder(this)
-                .setTitle("装 " + t.name + "？")
-                .setMessage(tplConfirmText(t))
-                .setPositiveButton("装并启动", (d, w) -> installTemplate(t))
-                .setNegativeButton("取消", null)
-                .show();
+        UiDesign.confirm(this, "装 " + t.name + "？", tplConfirmText(t), "装并启动", "取消",
+                false, () -> installTemplate(t));
     }
 
     /** 装之前那句「会发生什么」：端口、目录、要下多少、apt 装什么、装完自动开自启 */
@@ -18302,8 +18500,9 @@ public class MainActivity extends Activity {
         }
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(round(PANEL, LINE, 10));
-        card.setPadding(dp(11), dp(9), dp(11), dp(9));
+        card.setBackground(round(PANEL, LINE, UiDesign.R_CARD));
+        card.setElevation(dp(1));
+        card.setPadding(dp(13), dp(12), dp(13), dp(11));
 
         LinearLayout head = new LinearLayout(this);
         head.setOrientation(LinearLayout.HORIZONTAL);
@@ -18311,8 +18510,9 @@ public class MainActivity extends Activity {
         TextView title = new TextView(this);
         title.setText("安装任务 · " + all.size() + " 项");
         title.setTextColor(TEXT);
-        title.setTextSize(12.5f);
+        title.setTextSize(13f);
         title.setTypeface(Typeface.DEFAULT_BOLD);
+        UiDesign.setIcon(title, R.drawable.ic_ui_pkg, ACCENT, 17, false);
         head.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         if (nDone + nStopped > 0) {
             TextView clear = new TextView(this);
@@ -18340,8 +18540,8 @@ public class MainActivity extends Activity {
         for (final TplRun task : visible) {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.VERTICAL);
-            row.setBackground(round(PANEL_HI, 0, 8));
-            row.setPadding(dp(9), dp(6), dp(9), dp(6));
+            row.setBackground(round(UiDesign.SURFACE_LOW, LINE, 14));
+            row.setPadding(dp(11), dp(9), dp(11), dp(9));
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             rlp.topMargin = dp(5);
@@ -18396,9 +18596,12 @@ public class MainActivity extends Activity {
                 pill.setText(st);
                 int col = tplTaskColor(task);
                 pill.setTextColor(col);
-                pill.setBackground(round(PANEL, col, 999));
+                pill.setTypeface(Typeface.DEFAULT_BOLD);
+                pill.setBackground(round(UiDesign.softFor(col), col, 999));
                 detail.setText(tplTaskDetail(task));
                 detail.setTextColor(TplRun.FAILED.equals(task.state) ? ERR : (TplRun.DONE.equals(task.state) ? OK : DIM));
+                pb.setProgressTintList(ColorStateList.valueOf(col));
+                pb.setProgressBackgroundTintList(ColorStateList.valueOf(PANEL_HI));
                 if (isActiveState(task.state)) {
                     pb.setVisibility(View.VISIBLE);
                     pb.setProgress(Math.max(0, Math.min(100, task.pct)));
@@ -20193,31 +20396,24 @@ public class MainActivity extends Activity {
         items.add("从列表里去掉");
         final String[] labels = items.toArray(new String[0]);
         final int menuTlsPort = httpsProxyPortForSvcPort(s.length > 1 ? s[1] : "");
-        new AlertDialog.Builder(this)
-                .setTitle(s[0] + " · 端口 " + s[1])
-                .setItems(labels, (d, w) -> {
-                    String pick = labels[w];
-                    if ("打开详情页".equals(pick)) {
-                        openService(s);
-                    } else if ("复制局域网地址".equals(pick)) {
-                        String url = (menuTlsPort > 0 ? "https://" + lan + ":" + menuTlsPort : "http://" + lan + ":" + s[1]) + "/";
-                        android.content.ClipboardManager cm = (android.content.ClipboardManager)
-                                getSystemService(CLIPBOARD_SERVICE);
-                        cm.setPrimaryClip(android.content.ClipData.newPlainText("服务地址", url));
-                        toast("已复制 " + url);
-                    } else {
-                        new AlertDialog.Builder(this)
-                                .setTitle("从列表里去掉「" + s[0] + "」？")
-                                .setMessage("只是不再登记，不会动正在跑的进程。")
-                                .setPositiveButton("去掉", (d2, w2) -> {
-                                    dropService(s[1]);
-                                    toast("去掉了，进程还在跑；要停进详情页点「停止服务」");
-                                })
-                                .setNegativeButton("算了", null)
-                                .show();
-                    }
-                })
-                .show();
+        java.util.List<UiDesign.Row> rows = new java.util.ArrayList<>();
+        rows.add(UiDesign.row("服务", R.drawable.ic_ui_detail, "打开详情页", "状态、端口凭据、日志与终端入口", false, () -> openService(s)));
+        if (!lan.isEmpty()) {
+            rows.add(UiDesign.row("服务", R.drawable.ic_ui_copy, "复制局域网地址", "同 WiFi 的其他设备可直接打开", false, () -> {
+                String url = (menuTlsPort > 0 ? "https://" + lan + ":" + menuTlsPort : "http://" + lan + ":" + s[1]) + "/";
+                android.content.ClipboardManager cm = (android.content.ClipboardManager)
+                        getSystemService(CLIPBOARD_SERVICE);
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("服务地址", url));
+                toast("已复制 " + url);
+            }));
+        }
+        rows.add(UiDesign.danger("危险操作", R.drawable.ic_ui_delete, "从列表里去掉", "仅取消登记，不会停止正在跑的进程", () ->
+                UiDesign.confirm(this, "从列表里去掉「" + s[0] + "」？", "只是不再登记，不会动正在跑的进程。",
+                        "去掉", "算了", true, () -> {
+                            dropService(s[1]);
+                            toast("去掉了，进程还在跑；要停进详情页点「停止服务」");
+                        })));
+        UiDesign.showSheet(this, s[0] + " · 端口 " + s[1], "选择要做的操作", rows.toArray(new UiDesign.Row[0]));
     }
 
     /* ---------------- 服务详情页：一个服务一屏看完，动作都摆成按钮 ---------------- */
@@ -20293,19 +20489,28 @@ public class MainActivity extends Activity {
         t.setTextColor(color);
         t.setTextSize(12.5f);
         t.setGravity(Gravity.CENTER);
-        t.setPadding(dp(4), dp(11), dp(4), dp(11));
-        pressable(t, round(PANEL_HI, LINE, 10));
+        t.setMinHeight(dp(UiDesign.TOUCH_MIN));
+        t.setPadding(dp(6), dp(10), dp(6), dp(10));
+        int ir = UiDesign.iconForLabel(text);
+        if (ir == 0 && text.contains("重新启动")) ir = R.drawable.ic_ui_restart;
+        if (ir == 0 && text.contains("自检")) ir = R.drawable.ic_ui_check;
+        if (ir == 0 && text.contains("看日志")) ir = R.drawable.ic_ui_log;
+        if (ir != 0) UiDesign.setIcon(t, ir, color, 16, false);
+        pressable(t, round(PANEL_HI, LINE, UiDesign.R_BTN));
         t.setOnClickListener(v -> r.run());
         return t;
     }
 
-    /** 一排等宽按钮，最多三颗 */
+    /** 一排等宽按钮，最多三颗；3.5.155 起统一为圆角操作卡片 */
     private LinearLayout svcBtnRow(TextView... btns) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setBackground(round(PANEL, LINE, UiDesign.R_CARD));
+        row.setElevation(dp(1));
+        row.setPadding(dp(7), dp(7), dp(7), dp(7));
         LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rlp.topMargin = dp(8);
+        rlp.topMargin = dp(10);
         row.setLayoutParams(rlp);
         for (int i = 0; i < btns.length; i++) {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
@@ -20316,15 +20521,29 @@ public class MainActivity extends Activity {
         return row;
     }
 
-    /** 一行「标题 + 内容」，能点的给个颜色 */
+    /** 一行「标题 + 内容」，能点的给个颜色；3.5.155 起统一成圆角信息行卡片 */
     private TextView svcLine(String label, String value, int color, View.OnClickListener l) {
         TextView t = new TextView(this);
         t.setText(value == null || value.isEmpty() ? label : label + "  " + value);
-        t.setTextColor(color);
-        t.setTextSize(12f);
-        t.setPadding(0, dp(5), 0, 0);
-        if (l != null) t.setOnClickListener(l);
+        t.setTextColor(l != null ? color : TEXT);
+        t.setTextSize(12.5f);
+        t.setMinHeight(dp(44));
+        t.setGravity(Gravity.CENTER_VERTICAL);
+        t.setPadding(dp(12), dp(10), dp(12), dp(10));
+        t.setBackground(l != null ? pressableBg(round(PANEL, LINE, UiDesign.R_SMALL)) : round(PANEL, LINE, UiDesign.R_SMALL));
+        if (l != null) {
+            UiDesign.setIcon(t, R.drawable.ic_ui_chevron, color, 14, true);
+            t.setOnClickListener(l);
+        }
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(6);
+        t.setLayoutParams(lp);
         return t;
+    }
+
+    private android.graphics.drawable.Drawable pressableBg(GradientDrawable bg) {
+        return new RippleDrawable(ColorStateList.valueOf(LIGHT_THEME ? 0x1F0F172A : 0x2EFFFFFF), bg, null);
     }
 
     /** 3.4.73：详情页分组小标题（「访问」「高级」…），让一长串条目有个层次 */
@@ -20573,10 +20792,7 @@ public class MainActivity extends Activity {
                         .append(fNTpl > 0 ? "（" + fNTpl + " 份）" : "（没有）").append("\n\n")
                         .append("只动这三样：已装的服务、配置、/opt 里的程序都不碰，/tmp 里正在用的日志和 pid 留着。\n")
                         .append("合计能省约 ").append(Env.human(fTmp + fLog + fTpl)).append("。");
-                new AlertDialog.Builder(this)
-                        .setTitle("瘦身")
-                        .setMessage(m.toString())
-                        .setPositiveButton("瘦身", (d, w) -> {
+                UiDesign.confirm(this, "瘦身", m.toString(), "瘦身", "算了", true, () -> {
                             if (runner.runningCount() > 0) {
                                 toast("有任务在跑，等结束再瘦身");
                                 return;
@@ -20616,9 +20832,7 @@ public class MainActivity extends Activity {
                                     refreshStorage();
                                 });
                             }, "slim-down").start();
-                        })
-                        .setNegativeButton("算了", null)
-                        .show();
+                });
             });
         }, "slim-scan").start();
     }
@@ -20716,12 +20930,22 @@ public class MainActivity extends Activity {
         final boolean isAuto = s.length > 4 && "1".equals(s[4]);
         final boolean isWatch = s.length > 5 && "1".equals(s[5]);
 
+        /* 3.5.155：状态卡——服务名、运行状态、资源与电量合在一张圆角卡里 */
+        LinearLayout statusCard = new LinearLayout(this);
+        statusCard.setOrientation(LinearLayout.VERTICAL);
+        statusCard.setBackground(round(PANEL, LINE, UiDesign.R_CARD));
+        statusCard.setElevation(dp(1));
+        statusCard.setPadding(dp(15), dp(14), dp(15), dp(12));
+        LinearLayout.LayoutParams statusLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        statusLp.topMargin = dp(10);
+
         TextView name = new TextView(this);
         name.setText(s[0]);
         name.setTextColor(TEXT);
         name.setTextSize(19f);
         name.setTypeface(Typeface.DEFAULT_BOLD);
-        svcBody.addView(name);
+        statusCard.addView(name);
 
         LinearLayout statRow = new LinearLayout(this);
         statRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -20735,14 +20959,14 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         /* 端口想换就换：换错了、想换回原来的、想指定一个，都从这进 */
         statRow.addView(ghostBtn("改端口", ACCENT, v -> promptSvcPort(s)));
-        svcBody.addView(statRow);
+        statusCard.addView(statRow);
 
         /* 3.5.108：服务页顶部常显当前电量/充电状态与低电阈值；低电保护中显示可一键恢复的保护卡 */
         svcBattLine = new TextView(this);
         svcBattLine.setTextSize(11.5f);
         svcBattLine.setPadding(0, dp(5), 0, 0);
         svcBattLine.setOnClickListener(v -> showLowBatteryThresholdDialog());
-        svcBody.addView(svcBattLine);
+        statusCard.addView(svcBattLine);
         svcLowBattBox = new LinearLayout(this);
         svcLowBattBox.setOrientation(LinearLayout.VERTICAL);
         svcLowBattBox.setBackground(round(PANEL, WARN, 10));
@@ -20785,9 +21009,10 @@ public class MainActivity extends Activity {
         svcResView.setTextSize(11f);
         svcResView.setPadding(0, dp(2), 0, 0);
         svcResView.setOnClickListener(v -> probeSvcRes(port));
-        svcBody.addView(svcResView);
+        statusCard.addView(svcResView);
         probeSvcRes(port);
         probeSvcStatus(port);
+        svcBody.addView(statusCard, statusLp);
 
         /* 3.4.73：最常点的三件事提到页首（重启 / 自检 / 看日志），不用往下翻过配置与缓存 */
         svcBody.addView(svcBtnRow(
@@ -23023,8 +23248,9 @@ public class MainActivity extends Activity {
         }
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(round(PANEL, LINE, 10));
-        box.setPadding(dp(11), dp(9), dp(11), dp(9));
+        box.setBackground(round(PANEL, LINE, UiDesign.R_CARD));
+        box.setElevation(dp(1));
+        box.setPadding(dp(14), dp(12), dp(14), dp(12));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = dp(10);
@@ -29029,6 +29255,49 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    /** 3.5.155：给导航 tab 套一层容器，可选右上角角标（不改 TextView 文案，自动化点击路径不变）。 */
+    private View wrapTab(TextView tab, boolean withBadge) {
+        FrameLayout box = new FrameLayout(this);
+        box.setLayoutParams(tab.getLayoutParams() == null
+                ? new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                : tab.getLayoutParams());
+        box.addView(tab, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        if (withBadge) {
+            tabTaskBadge = new TextView(this);
+            tabTaskBadge.setText("0");
+            tabTaskBadge.setTextColor(Color.WHITE);
+            tabTaskBadge.setTextSize(9f);
+            tabTaskBadge.setTypeface(Typeface.DEFAULT_BOLD);
+            tabTaskBadge.setGravity(Gravity.CENTER);
+            tabTaskBadge.setMinWidth(dp(18));
+            tabTaskBadge.setMinHeight(dp(18));
+            tabTaskBadge.setPadding(dp(5), 0, dp(5), 0);
+            tabTaskBadge.setBackground(round(ERR, 0, 999));
+            tabTaskBadge.setVisibility(View.GONE);
+            tabTaskBadge.setClickable(false);
+            tabTaskBadge.setFocusable(false);
+            FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            blp.gravity = Gravity.TOP | Gravity.END;
+            blp.topMargin = dp(4);
+            blp.rightMargin = dp(6);
+            box.addView(tabTaskBadge, blp);
+        }
+        return box;
+    }
+
+    private void updateTabTaskBadge() {
+        if (tabTaskBadge == null || runner == null) return;
+        int n = Math.max(0, runner.runningCount() + runner.queuedCount());
+        if (n <= 0) {
+            tabTaskBadge.setVisibility(View.GONE);
+        } else {
+            tabTaskBadge.setText(n > 99 ? "99+" : String.valueOf(n));
+            tabTaskBadge.setVisibility(View.VISIBLE);
+        }
+    }
+
     private View buildTabBar() {
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
@@ -29041,7 +29310,7 @@ public class MainActivity extends Activity {
 
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setPadding(dp(8), dp(6), dp(8), dp(6));
+        bar.setPadding(dp(8), dp(8), dp(8), dp(8));
         /* 0.15.0：终端不再和「装东西」平级，收进「我的」；首屏给概览 */
         /* 3.0.0：图标不再拿 unicode 字符凑（◉ ▦ ☰ ▢ ⋯ 在真机上字号一大一小、粗细还各不相同），
            换成 Icons 里手画的一套 24 网格线性图标，选中/未选中同一套、只换颜色 */
@@ -29050,11 +29319,11 @@ public class MainActivity extends Activity {
         tabTasks = tabView(Icons.LIST, "任务");
         tabFiles = tabView(Icons.FILE, "文件");
         tabMore = tabView(Icons.DOTS, "我的");
-        bar.addView(tabHome, weightLp(1));
-        bar.addView(tabFunc, weightLp(1));
-        bar.addView(tabTasks, weightLp(1));
-        bar.addView(tabFiles, weightLp(1));
-        bar.addView(tabMore, weightLp(1));
+        bar.addView(wrapTab(tabHome, false), weightLp(1));
+        bar.addView(wrapTab(tabFunc, false), weightLp(1));
+        bar.addView(wrapTab(tabTasks, true), weightLp(1));
+        bar.addView(wrapTab(tabFiles, false), weightLp(1));
+        bar.addView(wrapTab(tabMore, false), weightLp(1));
         tabHome.setOnClickListener(v -> selectTab(6));
         tabFunc.setOnClickListener(v -> selectTab(7));
         tabTasks.setOnClickListener(v -> selectTab(0));
@@ -29771,43 +30040,43 @@ public class MainActivity extends Activity {
     /** 3.4.73：外观三选一，点完立即重建界面生效 */
     private void showThemeDialog() {
         final int cur = getSharedPreferences("ui", MODE_PRIVATE).getInt(THEME_PREF, 0);
-        final String[] labels = {"跟随系统", "浅色", "深色"};
-        new AlertDialog.Builder(this)
-                .setTitle("外观主题")
-                .setSingleChoiceItems(labels, cur, (d, w) -> {
-                    getSharedPreferences("ui", MODE_PRIVATE).edit().putInt(THEME_PREF, w).apply();
-                    d.dismiss();
-                    recreate();
-                })
-                .setNegativeButton("取消", null)
-                .show();
+        UiDesign.Row[] rows = new UiDesign.Row[3];
+        String[] labels = {"跟随系统", "浅色", "深色"};
+        String[] subs = {"随系统深浅色自动切换（当前" + (LIGHT_THEME ? "浅色" : "深色") + "）",
+                "明亮清爽，适合白天使用", "深色护眼，适合夜间与 OLED 屏"};
+        for (int i = 0; i < 3; i++) {
+            final int v = i;
+            rows[i] = UiDesign.row("外观主题", cur == i ? R.drawable.ic_ui_check : R.drawable.ic_ui_settings,
+                    labels[i], subs[i], false, () -> {
+                        getSharedPreferences("ui", MODE_PRIVATE).edit().putInt(THEME_PREF, v).apply();
+                        recreate();
+                    });
+        }
+        UiDesign.showSheet(this, "外观主题", "点选后立即生效", rows);
     }
 
     private void showMoreMenu() {
-        String[] items = {"终端（交互 shell）", "软件包", "环境与备份", "设置与诊断"};
-        new AlertDialog.Builder(this)
-                .setTitle("更多")
-                .setItems(items, (d, w) -> {
-                    if (w == 0) selectTab(1);
-                    else if (w == 1) selectTab(2);
-                    else if (w == 2) selectTab(3);
-                    else selectTab(5);
-                })
-                .show();
+        UiDesign.showSheet(this, "更多", "终端、软件包、备份与设置都在这里", new UiDesign.Row[]{
+                UiDesign.row("工具", R.drawable.ic_ui_terminal, "终端（交互 shell）", "手敲命令，输出实时刷新", false, () -> selectTab(1)),
+                UiDesign.row("工具", R.drawable.ic_ui_pkg, "软件包", "搜索、安装、升级 apt 软件包", false, () -> selectTab(2)),
+                UiDesign.row("管理", R.drawable.ic_ui_backup, "环境与备份", "环境初始化、快照与恢复", false, () -> selectTab(3)),
+                UiDesign.row("管理", R.drawable.ic_ui_settings, "设置与诊断", "主题、保活、通知与诊断导出", false, () -> selectTab(5))
+        });
     }
 
     /** 图标 + 文字两行，比纯文字更像「导航」；选中态给圆角底色 */
     private TextView tabView(int kind, String label) {
         TextView t = new TextView(this);
         t.setText(label);
-        t.setTextSize(10.5f);
+        t.setTextSize(11f);
         t.setGravity(Gravity.CENTER);
-        t.setPadding(0, dp(8), 0, dp(6));
+        t.setMinHeight(dp(56));
+        t.setPadding(0, dp(6), 0, dp(6));
         t.setTag(label);
-        /* 图标和文字之间留 4dp，跟微信/支付宝底栏的节奏一致 */
+        /* 图标和文字之间留 4dp，跟微信/支付宝底栏的节奏一致；3.5.155 起统一用 XML vector */
         t.setCompoundDrawablePadding(dp(4));
-        t.setCompoundDrawablesRelativeWithIntrinsicBounds(null,
-                Icons.of(this, kind, DIM, 22), null, null);
+        t.setCompoundDrawablesRelative(null,
+                UiDesign.icon(this, UiDesign.iconResForKind(kind), DIM, 23), null, null);
         tabKinds.put(t, kind);
         return t;
     }
@@ -29916,10 +30185,10 @@ public class MainActivity extends Activity {
         Integer kind = tabKinds.get(t);
         /* 图标跟着文字一起换色：选中时整格亮起来，而不是只有字变蓝、图标还是灰的 */
         if (kind != null) {
-            t.setCompoundDrawablesRelativeWithIntrinsicBounds(null,
-                    Icons.of(this, kind, color, 22), null, null);
+            t.setCompoundDrawablesRelative(null,
+                    UiDesign.icon(this, UiDesign.iconResForKind(kind), color, 23), null, null);
         }
-        pressable(t, round(active ? PANEL_HI : PANEL, 0, 12));
+        pressable(t, round(active ? UiDesign.ACCENT_SOFT : 0, 0, 14));
     }
 
     private int dp(int v) {
@@ -30279,8 +30548,11 @@ public class MainActivity extends Activity {
         t.setTextColor(textColor);
         t.setTextSize(13f);
         t.setGravity(Gravity.CENTER);
-        t.setPadding(dp(14), dp(9), dp(14), dp(9));
-        pressable(t, round(PANEL_HI, LINE, 10));
+        t.setMinHeight(dp(UiDesign.TOUCH_MIN));
+        t.setPadding(dp(14), dp(10), dp(14), dp(10));
+        int ir = UiDesign.iconForLabel(label);
+        if (ir != 0) UiDesign.setIcon(t, ir, textColor, 16, false);
+        pressable(t, round(PANEL_HI, LINE, UiDesign.R_BTN));
         t.setOnClickListener(l);
         return t;
     }
@@ -30292,8 +30564,11 @@ public class MainActivity extends Activity {
         t.setTextSize(13f);
         t.setGravity(Gravity.CENTER);
         t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setPadding(dp(16), dp(9), dp(16), dp(9));
-        pressable(t, round(PRIMARY, 0, 10));
+        t.setMinHeight(dp(UiDesign.TOUCH_MIN));
+        t.setPadding(dp(16), dp(10), dp(16), dp(10));
+        int ir = UiDesign.iconForLabel(label);
+        if (ir != 0) UiDesign.setIcon(t, ir, Color.WHITE, 16, false);
+        pressable(t, round(PRIMARY, 0, UiDesign.R_BTN));
         t.setOnClickListener(l);
         return t;
     }
@@ -30315,8 +30590,9 @@ public class MainActivity extends Activity {
         // 横屏下交给 IME 做「全屏编辑」会把整个界面顶掉，命令行输入本来就一行，禁掉
         e.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE
                 | android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);
-        e.setPadding(dp(12), dp(10), dp(12), dp(10));
-        e.setBackground(round(PANEL_HI, LINE, 10));
+        e.setPadding(dp(14), dp(11), dp(14), dp(11));
+        e.setMinHeight(dp(UiDesign.TOUCH_MIN));
+        e.setBackground(round(PANEL_HI, LINE, UiDesign.R_SMALL));
     }
 
     /**
@@ -30333,9 +30609,12 @@ public class MainActivity extends Activity {
         box.setPadding(dp(16), dp(48), dp(16), dp(16));
 
         android.widget.ImageView ic = new android.widget.ImageView(this);
-        ic.setImageDrawable(Icons.of(this, kind, LINE, 44));
+        ic.setImageDrawable(UiDesign.icon(this, R.drawable.ic_ui_empty, ACCENT, 32));
         ic.setScaleType(android.widget.ImageView.ScaleType.CENTER);
-        box.addView(ic, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        ic.setBackground(round(UiDesign.ACCENT_SOFT, 0, 22));
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(72), dp(72));
+        ilp.bottomMargin = dp(4);
+        box.addView(ic, ilp);
 
         TextView t = new TextView(this);
         t.setText(title);
@@ -30600,51 +30879,42 @@ public class MainActivity extends Activity {
 
     private void showTaskActions(TaskRunner.Task t) {
         boolean running = TaskRunner.RUNNING.equals(t.state);
-        String[] items = {"复制命令", "复制输出",
-                running ? "运行中不可重跑" : "重跑这条",
-                running ? "运行中不可重跑" : "填入输入框",
-                "存成卡片",
-                running ? "运行中不可删除" : "删除这条记录"};
-        new AlertDialog.Builder(this)
-                .setTitle(t.cmd)
-                .setItems(items, (d, which) -> {
-                    if (which == 0) {
-                        copyText("命令", t.cmd);
-                    } else if (which == 1) {
-                        copyText("任务输出", readTaskOutput(t));
-                    } else if (which == 2) {
-                        if (running) {
-                            toast("运行中不能重跑");
-                            return;
-                        }
-                        runner.submit(t.cmd);
-                        refreshList();
-                        toast("已重新提交");
-                    } else if (which == 3) {
-                        if (running) {
-                            toast("运行中不能重跑");
-                            return;
-                        }
-                        if (newInput != null) {
-                            newInput.setText(t.cmd);
-                            newInput.setSelection(t.cmd.length());
-                            newInput.requestFocus();
-                        }
-                        toast("已填进输入框，改完点「新建」");
-                    } else if (which == 4) {
-                        promptSaveCard(t.cmd);
-                    } else {
-                        if (running) {
-                            toast("运行中不能删除");
-                            return;
-                        }
-                        if (runner.delete(t)) {
-                            toast("已删除");
+        String sub = t.cmd != null && t.cmd.length() > 60 ? t.cmd.substring(0, 60) + "…" : t.cmd;
+        UiDesign.showSheet(this, "任务操作", sub, new UiDesign.Row[]{
+                UiDesign.row("复制", R.drawable.ic_ui_copy, "复制命令", "把完整命令复制到剪贴板", false,
+                        () -> copyText("命令", t.cmd)),
+                UiDesign.row("复制", R.drawable.ic_ui_log, "复制输出", "复制这份任务的完整输出", false,
+                        () -> copyText("任务输出", readTaskOutput(t))),
+                running ? UiDesign.row("再次执行", R.drawable.ic_ui_restart, "运行中不可重跑", "等任务结束后再操作", false,
+                        () -> toast("运行中不能重跑"))
+                        : UiDesign.row("再次执行", R.drawable.ic_ui_restart, "重跑这条", "重新提交同一条命令", false, () -> {
+                            runner.submit(t.cmd);
                             refreshList();
-                        }
-                    }
-                })
-                .show();
+                            toast("已重新提交");
+                        }),
+                running ? UiDesign.row("再次执行", R.drawable.ic_ui_terminal, "运行中不可重跑", "等任务结束后再操作", false,
+                        () -> toast("运行中不能重跑"))
+                        : UiDesign.row("再次执行", R.drawable.ic_ui_terminal, "填入输入框", "填进新建任务输入框，改完再点「新建」", false, () -> {
+                            if (newInput != null) {
+                                newInput.setText(t.cmd);
+                                newInput.setSelection(t.cmd.length());
+                                newInput.requestFocus();
+                            }
+                            toast("已填进输入框，改完点「新建」");
+                        }),
+                UiDesign.row("常用", R.drawable.ic_ui_detail, "存成卡片", "保存成概览页的一键卡片", false,
+                        () -> promptSaveCard(t.cmd)),
+                running ? UiDesign.row("危险操作", R.drawable.ic_ui_delete, "运行中不可删除", "等任务结束后再删除", false,
+                        () -> toast("运行中不能删除"))
+                        : UiDesign.danger("危险操作", R.drawable.ic_ui_delete, "删除这条记录", "删除后不可恢复，会再次确认", () ->
+                            UiDesign.confirm(this, "删除这条记录", "确认删除这条任务记录？任务输出文件也会一并移除，删除后不可恢复。",
+                                    "删除", "取消", true, () -> {
+                                        if (runner.delete(t)) {
+                                            toast("已删除");
+                                            refreshList();
+                                        }
+                                    }))
+        });
     }
 
     /** 读整份输出：详情页只缓存当前任务，历史任务要现读文件 */
@@ -30672,22 +30942,30 @@ public class MainActivity extends Activity {
             if (TaskRunner.DONE.equals(t.state) && t.exit == 0) ok++;
             else bad++;
         }
-        String[] items = new String[]{
-                "只清跑通的（" + ok + " 条）",
-                "只清失败的（" + bad + " 条）",
-                "全部清空（" + (ok + bad) + " 条）"
-        };
-        new AlertDialog.Builder(this)
-                .setTitle("清空任务历史")
-                .setItems(items, (d, w) -> {
-                    int mode = w == 0 ? 0 : (w == 1 ? 1 : 2);
-                    int n = runner.clearHistory(mode);
+        final int clearTotal = ok + bad;
+        UiDesign.showSheet(this, "清空任务历史", "按结果清理，正在运行/排队的任务不受影响", new UiDesign.Row[]{
+                UiDesign.row("按结果清理", R.drawable.ic_ui_check, "只清跑通的（" + ok + " 条）", "保留失败记录，方便回看原因", false, () -> {
+                    int n = runner.clearHistory(0);
                     refreshList();
                     toast(n == 0 ? "没有可清空的记录" : "已清空 " + n + " 条");
                     refreshStorage();
-                })
-                .setNegativeButton("取消", null)
-                .show();
+                }),
+                UiDesign.row("按结果清理", R.drawable.ic_ui_warning, "只清失败的（" + bad + " 条）", "保留成功记录", false, () -> {
+                    int n = runner.clearHistory(1);
+                    refreshList();
+                    toast(n == 0 ? "没有可清空的记录" : "已清空 " + n + " 条");
+                    refreshStorage();
+                }),
+                UiDesign.danger("危险操作", R.drawable.ic_ui_delete, "全部清空（" + clearTotal + " 条）", "清空所有已结束记录，会再次确认", () ->
+                        UiDesign.confirm(this, "全部清空任务历史",
+                                "将删除全部 " + clearTotal + " 条已结束的任务记录和输出文件（运行中/排队中的不受影响），删除后不可恢复。",
+                                "全部清空", "取消", true, () -> {
+                                    int n = runner.clearHistory(2);
+                                    refreshList();
+                                    toast(n == 0 ? "没有可清空的记录" : "已清空 " + n + " 条");
+                                    refreshStorage();
+                                }))
+        });
     }
 
     private GradientDrawable stateTint(TaskRunner.Task t) {

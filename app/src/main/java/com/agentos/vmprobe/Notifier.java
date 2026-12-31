@@ -46,9 +46,12 @@ final class Notifier {
             b.setContentTitle(title)
                     .setContentText(text)
                     .setStyle(new Notification.BigTextStyle().bigText(text))
-                    .setSmallIcon(fail ? android.R.drawable.stat_notify_error
-                            : android.R.drawable.stat_notify_sync)
+                    .setSubText("AgentOS")
+                    .setColor(fail ? 0xFFE5484D : 0xFF3468F5)
+                    .setColorized(false)
+                    .setSmallIcon(R.drawable.ic_stat_agentos)
                     .setAutoCancel(true)
+                    .setCategory(fail ? Notification.CATEGORY_ERROR : Notification.CATEGORY_STATUS)
                     .setContentIntent(pi);
             if (fail) b.setDefaults(Notification.DEFAULT_ALL);
 

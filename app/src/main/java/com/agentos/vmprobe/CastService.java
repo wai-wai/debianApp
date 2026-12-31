@@ -4454,18 +4454,18 @@ public class CastService extends Service {
         Intent pause = new Intent(this, CastService.class).setAction(ACTION_TOGGLE_PAUSE);
         PendingIntent pausePi = PendingIntent.getService(this, 2, pause, piFlags);
         Notification.Action pauseAction = new Notification.Action.Builder(
-                Icon.createWithResource(this, paused ? android.R.drawable.ic_media_play : android.R.drawable.ic_media_pause),
+                Icon.createWithResource(this, paused ? R.drawable.ic_ui_play : R.drawable.ic_ui_pause),
                 paused ? "继续" : "暂停", pausePi).build();
 
         Intent next = new Intent(this, CastService.class).setAction(ACTION_NEXT);
         PendingIntent nextPi = PendingIntent.getService(this, 3, next, piFlags);
         Notification.Action nextAction = new Notification.Action.Builder(
-                Icon.createWithResource(this, android.R.drawable.ic_media_next), "下一集", nextPi).build();
+                Icon.createWithResource(this, R.drawable.ic_ui_next), "下一集", nextPi).build();
 
         Intent stop = new Intent(this, CastService.class).setAction(ACTION_STOP);
         PendingIntent stopPi = PendingIntent.getService(this, 1, stop, piFlags);
         Notification.Action stopAction = new Notification.Action.Builder(
-                Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel), "停止投屏", stopPi).build();
+                Icon.createWithResource(this, R.drawable.ic_ui_stop), "停止投屏", stopPi).build();
 
         String nTitle = restoring ? "正在恢复上次投屏…" : "正在投屏到 " + devName;
         if (restoring) {
@@ -4473,7 +4473,11 @@ public class CastService extends Service {
                     ? new Notification.Builder(this, CHANNEL_ID) : new Notification.Builder(this));
             return rb.setContentTitle(nTitle)
                     .setContentText(text)
-                    .setSmallIcon(android.R.drawable.stat_notify_sync)
+                    .setStyle(new Notification.BigTextStyle().bigText(text))
+                    .setSubText("AgentOS 投屏")
+                    .setColor(0xFF3468F5)
+                    .setColorized(false)
+                    .setSmallIcon(R.drawable.ic_stat_agentos)
                     .setOngoing(true)
                     .setShowWhen(false)
                     .setOnlyAlertOnce(true)
@@ -4487,7 +4491,11 @@ public class CastService extends Service {
                 : new Notification.Builder(this);
         b.setContentTitle(nTitle)
                 .setContentText(text)
-                .setSmallIcon(android.R.drawable.stat_notify_sync)
+                .setStyle(new Notification.BigTextStyle().bigText(text))
+                .setSubText("AgentOS 投屏")
+                .setColor(0xFF3468F5)
+                .setColorized(false)
+                .setSmallIcon(R.drawable.ic_stat_agentos)
                 .setOngoing(true)
                 .setShowWhen(false)
                 .setOnlyAlertOnce(true)
