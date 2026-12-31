@@ -21,6 +21,26 @@ public final class CastNextResolver {
 
     private CastNextResolver() {}
 
+    /** 3.5.154：下一集页面/后续链路的完整线索（纯数据，可跨集传递）。 */
+    public static final class NextClue {
+        /** 下一集播放页绝对 URL（可能为空）。 */
+        public String pageUrl = "";
+        /** 抓取该页面时应带的 Referer（通常为当前集页面 URL）。 */
+        public String referer = "";
+        /** 抓取该页面时应带的 UA。 */
+        public String ua = "";
+        /** 抓取该页面时应带的 Cookie。 */
+        public String cookie = "";
+        /** 下一集标题（系列名或集标题，可能为空）。 */
+        public String title = "";
+        /** 下一集集数文案，如「第3集」（可能为空）。 */
+        public String episode = "";
+
+        public boolean hasPage() {
+            return pageUrl != null && !pageUrl.trim().isEmpty();
+        }
+    }
+
     /** 解析结果。 */
     public static final class Result {
         /** 可直接投屏的媒体直链（可能为空）。 */
@@ -29,6 +49,12 @@ public final class CastNextResolver {
         public String nextPageUrl = "";
         /** 未拿到直链时的分类：parser-only / no-direct / no-next / invalid。 */
         public String reason = "";
+        /** 3.5.154：当前解析页面产出的片名/标题（已清理站点后缀）。 */
+        public String title = "";
+        /** 3.5.154：当前解析页面产出的集数文案（如「第3集」）。 */
+        public String episode = "";
+        /** 3.5.154：再下一集完整线索（含 Referer/UA/Cookie/标题/集数）。 */
+        public NextClue nextClue = new NextClue();
 
         public boolean isOk() { return mediaUrl != null && !mediaUrl.isEmpty(); }
     }
@@ -92,6 +118,15 @@ public final class CastNextResolver {
      * @param currentUrl 当前正在投屏的媒体直链（用于排除同集循环）
      */
     public static Result parse(String html, String baseUrl, String currentUrl) {
+        return parse(html, baseUrl, currentUrl, "", "", "");
+    }
+
+    /**
+     * 3.5.154：解析页面并产出当前集直链/标题/集数 + 再下一集完整线索（Referer/UA/Cookie/标题/集数）。
+     * 抓取下一集页面时传入的 ua/referer/cookie 会原样进入 {@link Result#nextClue} 供后续链路复用。
+     */
+    public static Result parse(String html, String baseUrl, String currentUrl,
+                               String ua, String referer, String cookie) {
         Result out = new Result();
         if (html == null || html.isEmpty()) {
             out.reason = "no-direct";
@@ -106,6 +141,22 @@ public final class CastNextResolver {
         if (!linkNext.isEmpty()) {
             out.nextPageUrl = resolveRelative(baseUrl, linkNext);
         }
+        String rawName = firstQuoted(playerBlock, "name", "vod_name");
+        if (rawName.isEmpty()) rawName = firstQuoted(macBlock, "name", "vod_name");
+        String rawTitle = firstQuoted(playerBlock, "title");
+        if (rawTitle.isEmpty()) rawTitle = firstQuoted(macBlock, "title");
+        String pageTitle = firstHtmlTitle(html);
+        out.title = cleanTitle(!rawName.isEmpty() ? rawName : (!pageTitle.isEmpty() ? pageTitle : rawTitle));
+        out.episode = deriveEpisode(playerBlock, macBlock, baseUrl, !rawTitle.isEmpty() ? rawTitle : pageTitle);
+        if (out.episode.isEmpty() && !rawTitle.isEmpty() && looksLikeEpisode(rawTitle)) {
+            out.episode = rawTitle.trim();
+        }
+        out.nextClue.pageUrl = out.nextPageUrl == null ? "" : out.nextPageUrl;
+        out.nextClue.referer = baseUrl == null ? "" : stripHash(baseUrl.trim());
+        out.nextClue.ua = ua == null ? "" : ua;
+        out.nextClue.cookie = cookie == null ? "" : cookie;
+        out.nextClue.title = out.title;
+        out.nextClue.episode = deriveNextEpisode(out.nextPageUrl, out.episode);
 
         if (!media.isEmpty()) {
             String abs = resolveRelative(baseUrl, media);
@@ -128,6 +179,62 @@ public final class CastNextResolver {
                 || html.toLowerCase(Locale.US).contains("maccms");
         out.reason = parserMarker ? "parser-only" : "no-direct";
         return out;
+    }
+
+    /** 3.5.154：从页面提取并清理标题（player_aaaa.name 优先，其次 <title>）。 */
+    private static String firstHtmlTitle(String html) {
+        if (html == null) return "";
+        Matcher m = Pattern.compile("<title[^>]*>(.*?)</title>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL).matcher(html);
+        if (!m.find()) return "";
+        String t = m.group(1).replaceAll("<[^>]+>", " ");
+        t = t.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+                .replace("&quot;", "\"").replace("&#39;", "'").replace("&nbsp;", " ");
+        return t.trim();
+    }
+
+    private static String cleanTitle(String raw) {
+        if (raw == null) return "";
+        String t = raw.replaceAll("<[^>]+>", " ").replaceAll("\\s+", " ").trim();
+        int cut = -1;
+        String[] seps = new String[]{" - ", " _ ", " | ", "｜", "—"};
+        for (String sep : seps) {
+            int i = t.indexOf(sep);
+            if (i > 0 && (cut < 0 || i < cut)) cut = i;
+        }
+        if (cut > 0) t = t.substring(0, cut).trim();
+        if (t.length() > 120) t = t.substring(0, 120).trim();
+        return t;
+    }
+
+    private static boolean looksLikeEpisode(String s) {
+        if (s == null) return false;
+        return Pattern.compile("(第\\s*[0-9一二三四五六七八九十百]+\\s*[集话期]|\\bE?P?\\s*\\d+\\s*$)").matcher(s.trim()).find();
+    }
+
+    private static String deriveEpisode(String playerBlock, String macBlock, String baseUrl, String title) {
+        String nid = firstQuoted(playerBlock, "nid", "episode");
+        if (nid.isEmpty()) nid = firstQuoted(macBlock, "nid", "episode");
+        if (nid.matches("\\d+")) return "第" + nid + "集";
+        Matcher m = Pattern.compile("/nid/(\\d+)").matcher(baseUrl == null ? "" : baseUrl);
+        if (m.find()) return "第" + m.group(1) + "集";
+        if (title != null && looksLikeEpisode(title)) return title.trim();
+        return "";
+    }
+
+    private static String deriveNextEpisode(String nextPageUrl, String currentEpisode) {
+        if (nextPageUrl != null && !nextPageUrl.isEmpty()) {
+            Matcher m = Pattern.compile("/nid/(\\d+)").matcher(nextPageUrl);
+            if (m.find()) return "第" + m.group(1) + "集";
+        }
+        if (currentEpisode != null) {
+            Matcher m = Pattern.compile("第\\s*(\\d+)\\s*集").matcher(currentEpisode);
+            if (m.find()) {
+                try {
+                    return "第" + (Integer.parseInt(m.group(1)) + 1) + "集";
+                } catch (Throwable ignored) {}
+            }
+        }
+        return "";
     }
 
     /** 提取 `varName = { ... };` 大括号块（平衡括号，截取最外层）。 */

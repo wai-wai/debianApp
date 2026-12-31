@@ -2081,6 +2081,15 @@ public final class LanCastBridge {
         // 3.5.141：下一集线索 / 后台续投状态回显。
         sb.append(",\"nextPageUrl\":\"").append(js(s == null ? "" : s.nextPageUrl)).append("\"");
         sb.append(",\"backgroundNext\":").append(s != null && s.backgroundNext);
+        // 3.5.154：maccms 后台连续自动连播（多集链）状态与中文提示。
+        sb.append(",\"chainActive\":").append(s != null && s.chainActive);
+        sb.append(",\"chainSession\":").append(s != null && s.chainSession);
+        sb.append(",\"chainStopped\":").append(s != null && s.chainStopped);
+        sb.append(",\"chainCount\":").append(s == null ? 0 : s.chainCount);
+        sb.append(",\"chainMessage\":\"").append(js(s == null ? "" : s.chainMessage)).append("\"");
+        sb.append(",\"chainNextTitle\":\"").append(js(s == null ? "" : s.chainNextTitle)).append("\"");
+        sb.append(",\"chainNextEpisode\":\"").append(js(s == null ? "" : s.chainNextEpisode)).append("\"");
+        sb.append(",\"chainNextPageUrl\":\"").append(js(s == null ? "" : s.chainNextPageUrl)).append("\"");
         // 3.5.142：断点续播起始进度 / 落地状态 / 修正提示。
         sb.append(",\"resumedFromMs\":").append(s == null ? 0 : Math.max(0, s.resumedFromMs));
         sb.append(",\"startMsApplied\":").append(s != null && s.startMsApplied);

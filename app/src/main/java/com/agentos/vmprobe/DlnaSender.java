@@ -723,8 +723,18 @@ public final class DlnaSender {
         return r == null || !r.ok ? -1 : CastVolumePolicy.parseCurrentMute(r.body);
     }
 
+    /** 3.5.154：自动连播/后台解析切集的非标准 SOAP 请求头（仅发送端带标记的 SetAVTransportURI 使用）。 */
+    public static final String HEADER_AUTO_NEXT = "X-AgentOS-AutoNext";
+    public static final String HEADER_AUTO_NEXT_VALUE = "1";
+
     static Result callRaw(String controlUrl, String serviceType, String action,
                           LinkedHashMap<String, String> args, int timeoutMs) {
+        return callRaw(controlUrl, serviceType, action, args, timeoutMs, null);
+    }
+
+    static Result callRaw(String controlUrl, String serviceType, String action,
+                          LinkedHashMap<String, String> args, int timeoutMs,
+                          Map<String, String> extraHeaders) {
         Result r = new Result();
         if (controlUrl == null || controlUrl.isEmpty()) return Result.fail("设备缺少服务控制地址");
         HttpURLConnection conn = null;
@@ -743,6 +753,14 @@ public final class DlnaSender {
             conn.setRequestProperty("Content-Type", "text/xml; charset=\"utf-8\"");
             conn.setRequestProperty("SOAPACTION", "\"" + serviceType + "#" + action + "\"");
             conn.setRequestProperty("Connection", "close");
+            // 3.5.154：自动连播标记等附加请求头（不改变 SOAP 信封与标准客户端兼容性）。
+            if (extraHeaders != null) {
+                for (Map.Entry<String, String> h : extraHeaders.entrySet()) {
+                    if (h.getKey() != null && h.getValue() != null) {
+                        conn.setRequestProperty(h.getKey(), h.getValue());
+                    }
+                }
+            }
             conn.setFixedLengthStreamingMode(bytes.length);
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(bytes);
@@ -785,6 +803,17 @@ public final class DlnaSender {
             for (int i = 0; i + 1 < kv.length; i += 2) args.put(kv[i], kv[i + 1]);
         }
         return callRaw(d.avControlUrl, d.avServiceType, action, args);
+    }
+
+    /** 3.5.154：带自动连播标记（X-AgentOS-AutoNext: 1）的 AVTransport 调用，仅自动连播切集使用。 */
+    private static Result callAvAuto(Device d, String action, String... kv) {
+        LinkedHashMap<String, String> args = new LinkedHashMap<>();
+        args.put("InstanceID", "0");
+        if (kv != null) {
+            for (int i = 0; i + 1 < kv.length; i += 2) args.put(kv[i], kv[i + 1]);
+        }
+        Map<String, String> headers = Collections.singletonMap(HEADER_AUTO_NEXT, HEADER_AUTO_NEXT_VALUE);
+        return callRaw(d.avControlUrl, d.avServiceType, action, args, SOAP_TIMEOUT_MS, headers);
     }
 
     private static Result callRc(Device d, String action, String... kv) {
@@ -970,25 +999,41 @@ public final class DlnaSender {
 
     /** 3.5.134：携带字幕信息（DIDL agentos:subtitle）的投递入口；字幕字段为空时与旧行为一致。 */
     static void cast(final Device d, final MediaInfo info, final long startMs, final CastCallback cb) {
+        cast(d, info, startMs, false, cb);
+    }
+
+    /** 3.5.154：autoNext=true 时 SetAVTransportURI 携带 X-AgentOS-AutoNext: 1，接收端保留历史与偏好。 */
+    static void cast(final Device d, final MediaInfo info, final long startMs,
+                     final boolean autoNext, final CastCallback cb) {
         String subUrl = info == null ? "" : info.subtitleUrl;
         String subName = info == null ? "" : info.subtitleName;
         String subMime = info == null ? "" : info.subtitleMime;
         String subLang = info == null || info.subtitleLang == null || info.subtitleLang.isEmpty() ? "zh-CN" : info.subtitleLang;
         String subEnc = info == null || info.subtitleEncoding == null || info.subtitleEncoding.isEmpty() ? "auto" : info.subtitleEncoding;
         cast(d, info == null ? "" : info.url, info == null ? "" : info.title,
-                info == null ? "" : info.kind, startMs, subUrl, subName, subMime, subLang, subEnc, cb);
+                info == null ? "" : info.kind, startMs, subUrl, subName, subMime, subLang, subEnc, autoNext, cb);
     }
 
     private static void cast(final Device d, final String proxyUrl, final String title,
                              final String mime, final long startMs, final String subUrl,
                              final String subName, final String subMime, final String subLang,
                              final String subEnc, final CastCallback cb) {
+        cast(d, proxyUrl, title, mime, startMs, subUrl, subName, subMime, subLang, subEnc, false, cb);
+    }
+
+    private static void cast(final Device d, final String proxyUrl, final String title,
+                             final String mime, final long startMs, final String subUrl,
+                             final String subName, final String subMime, final String subLang,
+                             final String subEnc, final boolean autoNext, final CastCallback cb) {
         Thread t = new Thread(() -> {
             CastOutcome out = new CastOutcome();
             try {
                 String metadata = buildDidl(title, proxyUrl, mime, subUrl, subName, subMime, subLang, subEnc);
-                Result set = callAv(d, "SetAVTransportURI",
-                        "CurrentURI", proxyUrl, "CurrentURIMetaData", metadata);
+                Result set = autoNext
+                        ? callAvAuto(d, "SetAVTransportURI",
+                                "CurrentURI", proxyUrl, "CurrentURIMetaData", metadata)
+                        : callAv(d, "SetAVTransportURI",
+                                "CurrentURI", proxyUrl, "CurrentURIMetaData", metadata);
                 if (!set.ok) {
                     out.error = "SetAVTransportURI 失败：" + set.error;
                     return;

@@ -189,6 +189,10 @@ public class CastMiniBar extends LinearLayout {
             long remain = s.reconnectRemainMs / 1000;
             line2.setText("连接中断，正在重连…" + (remain > 0 ? "（约 " + remain + "s）" : ""));
             line2.setTextColor(Color.parseColor("#F0B429"));
+        } else if (!TextUtils.isEmpty(s.chainMessage)) {
+            // 3.5.154：后台自动连播链状态（「后台自动连播中 · 下一集 …」/「后台自动连播已停止：原因」）。
+            line2.setText(s.chainMessage);
+            line2.setTextColor(Color.parseColor(s.chainStopped ? "#F2555A" : "#F0B429"));
         } else {
             String st = statusText(s);
             if (!isImage && s.durMs > 0) {
