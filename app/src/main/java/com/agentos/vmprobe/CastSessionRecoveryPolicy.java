@@ -140,6 +140,15 @@ public final class CastSessionRecoveryPolicy {
         return INTACT;
     }
 
+    /** 3.5.152：进程重建恢复决策——代理端口/token 变化导致新 URL 时，即使旧接收端仍在旧 URL 上播放也要强制重下。 */
+    public static String forRestore(String receiverState, String receiverUri, String expectedUri,
+                                    long cachedPos, long receiverPos, boolean posOk, long durationMs,
+                                    boolean proxyUrlChanged) {
+        String d = classify(receiverState, receiverUri, expectedUri, cachedPos, receiverPos, posOk, durationMs);
+        if (proxyUrlChanged && INTACT.equals(d)) return RELOAD_URI_MISMATCH;
+        return d;
+    }
+
     public static boolean shouldReload(String decision) {
         return decision != null && decision.startsWith("reload_");
     }

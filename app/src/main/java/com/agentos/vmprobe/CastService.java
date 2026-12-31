@@ -23,6 +23,7 @@ import android.net.wifi.WifiManager;
 import android.webkit.CookieManager;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -106,6 +107,19 @@ public class CastService extends Service {
     static final long RECONNECT_WINDOW_MS = 25_000L;
     static final long RECONNECT_BASE_MS = 1_000L;
     static final long RECONNECT_MAX_MS = 8_000L;
+
+    /** 3.5.152：主 App 进程被杀后活跃投屏会话恢复 —— 恢复窗口/退避与私有快照文件名。 */
+    static final long RESTORE_WINDOW_MS = CastActiveSessionStore.RESTORE_WINDOW_MS;
+    static final long RESTORE_BASE_MS = CastActiveSessionStore.RESTORE_BASE_MS;
+    static final long RESTORE_MAX_MS = CastActiveSessionStore.RESTORE_MAX_MS;
+    static final String ACTIVE_STORE_NAME = "cast_active_session.json";
+
+    /** 3.5.152：最近一次恢复结果（进程内保留，供诊断/投屏面板显示；不包含任何敏感头）。 */
+    private static volatile String lastRestoreResult = "none"; // none / ok / failed
+    private static volatile String lastRestoreMessage = "";
+    private static volatile String lastRestoreSource = "";
+    private static volatile long lastRestoreElapsedMs = 0L;
+    private static volatile long lastRestoreAt = 0L;
 
     /** 3.5.116：播完自动连播下一集，默认开启。 */
     static boolean isAutoNextEnabled(Context c) {
@@ -211,6 +225,13 @@ public class CastService extends Service {
         public boolean startMsIgnored;
         /** 3.5.142：起始进度修正/忽略的中文提示。 */
         public String startMsNote = "";
+        /** 3.5.152：进程重建后正在恢复上次投屏（通知/迷你条显示中文恢复提示）。 */
+        public boolean restoring;
+        /** 3.5.152：最近一次恢复结果 none/ok/failed、来源摘要、中文说明与耗时。 */
+        public String restoreResult = "none";
+        public String restoreMessage = "";
+        public String restoreSource = "";
+        public long restoreElapsedMs;
     }
 
     /** 3.5.119：LanPortal 同步控制结果。 */
@@ -348,6 +369,22 @@ public class CastService extends Service {
     /** 3.5.151：最近一次会话恢复诊断信息（重下/仅同步）与重下失败标记。 */
     private String lastRecoveryInfo = "";
     private boolean sessionReloadFailed;
+
+    // 3.5.152：进程被杀后的活跃会话恢复状态机（main 线程口径）与节流持久化。
+    private volatile boolean restoring;
+    private String restoreTrigger = "";
+    private long restoreStartedAt;
+    private int restoreAttempt;
+    private boolean restoreInFlight;
+    private boolean restoreProxyUrlChanged;
+    private Runnable restoreRunnable;
+    private boolean restoreAttemptedThisProcess;
+    private final CastActiveSessionStore.Throttle activeStoreThrottle = new CastActiveSessionStore.Throttle();
+    private final ExecutorService activeStoreExec = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "cast-active-store");
+        t.setDaemon(true);
+        return t;
+    });
 
     // 3.5.141：后台自动续投下一集（页面已销毁、无法调用页面 JS 时由 CastService 纯 HTTP 抓取解析）。
     private static final long BACKGROUND_FETCH_TIMEOUT_MS = 10_000L;
@@ -547,6 +584,12 @@ public class CastService extends Service {
         return s.snapshotInternal();
     }
 
+    static String restoreResult() { return lastRestoreResult == null ? "none" : lastRestoreResult; }
+    static String restoreMessage() { return lastRestoreMessage == null ? "" : lastRestoreMessage; }
+    static String restoreSource() { return lastRestoreSource == null ? "" : lastRestoreSource; }
+    static long restoreElapsedMs() { return lastRestoreElapsedMs; }
+    static long restoreAt() { return lastRestoreAt; }
+
     static EndInfo consumePendingEnd() {
         synchronized (LISTENER_LOCK) {
             EndInfo e = pendingEnd;
@@ -609,8 +652,13 @@ public class CastService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent == null || intent.getAction() == null) {
-            if (!active) stopForegroundAndSelf();
-            return START_NOT_STICKY;
+            // 3.5.152：START_STICKY 进程重建 / 空 intent —— 尝试恢复上次活跃投屏；显式 Stop/自然结束后快照已清空，不会恢复。
+            if (!active && !restoring) {
+                if (tryRestoreActiveSession("sticky_null")) return START_STICKY;
+                stopForegroundAndSelf();
+                return START_NOT_STICKY;
+            }
+            return START_STICKY;
         }
         String action = intent.getAction();
         if (ACTION_STOP.equals(action)) {
@@ -623,17 +671,18 @@ public class CastService extends Service {
             Log.i(TAG, "notification pause/resume requested state=" + upper(state));
             if (active) togglePause();
             else stopForegroundAndSelf();
-            return START_NOT_STICKY;
+            return active ? START_STICKY : START_NOT_STICKY;
         }
         if (ACTION_NEXT.equals(action)) {
             Log.i(TAG, "notification next requested");
             handleNotificationNext();
-            return START_NOT_STICKY;
+            return active ? START_STICKY : START_NOT_STICKY;
         }
         if (ACTION_START.equals(action)) {
             handleStart(intent, startId);
+            return active || restoring ? START_STICKY : START_NOT_STICKY;
         }
-        return START_NOT_STICKY;
+        return active || restoring ? START_STICKY : START_NOT_STICKY;
     }
 
     /** 3.5.117：通知栏「下一集」——复用现有 SiteView 手动下一集链路（__agentosGoNext）。 */
@@ -678,6 +727,14 @@ public class CastService extends Service {
         // Promote to foreground before any validation/diagnostics so Android O+
         // never sees a startForegroundService() that skipped startForeground().
         promoteForeground(buildNotification());
+        // 3.5.152：新投屏立即作废旧活跃快照并取消未完成的恢复，避免旧会话被恢复或覆盖新会话。
+        if (restoring) {
+            restoring = false;
+            restoreInFlight = false;
+            cancelRestoreRunnable();
+        }
+        enqueueClearActiveSnapshot("new_cast");
+        activeStoreThrottle.reset();
         DlnaSender.Device dev = deviceFromIntent(intent);
         String url = safe(intent.getStringExtra(EXTRA_URL));
         String kind = safe(intent.getStringExtra(EXTRA_KIND));
@@ -852,6 +909,7 @@ public class CastService extends Service {
                     + " mime=" + directMime + " source=lanportal");
             notifyState();
             updateNotification(true);
+            maybeSaveActiveSnapshot(true);
             final DlnaSender.Device d = dev;
             final String castTitle = title;
             final long castStart = info.currentMs;
@@ -897,6 +955,7 @@ public class CastService extends Service {
         Log.i(TAG, "session start gen=" + g + " device=" + dev.displayName() + " proxyPort=" + proxy.port());
         notifyState();
         updateNotification(true);
+        maybeSaveActiveSnapshot(true);
 
         final DlnaSender.Device d = dev;
         final CastMediaProxy.SessionInfo ss = sess;
@@ -971,6 +1030,8 @@ public class CastService extends Service {
         cancelPolling();
         stopEvents();
         cancelAutoNextTimeout();
+        cancelRestoreRunnable();
+        try { activeStoreExec.shutdownNow(); } catch (Throwable ignored) {}
         autoNextWaiting = false;
         autoNextActive = false;
         pendingAutoNextGen = 0;
@@ -1369,6 +1430,14 @@ public class CastService extends Service {
     }
 
     private void endSession(String kind, String reason) {
+        // 3.5.152：显式停止/自然结束/失败/低电/导航等任何会话收尾都清理活跃快照，避免重启后恢复已结束会话。
+        enqueueClearActiveSnapshot("end_" + safe(kind));
+        activeStoreThrottle.reset();
+        if (restoring) {
+            restoring = false;
+            restoreInFlight = false;
+            cancelRestoreRunnable();
+        }
         // 3.5.140：结束会话前取消未决的重连重试，避免窗口过后误收尾。
         clearReconnect();
         // 3.5.141：结束会话前取消后台续投，显式停止/低电/新投屏优先立即生效。
@@ -1661,6 +1730,8 @@ public class CastService extends Service {
         for (Listener l : new ArrayList<>(listeners)) {
             try { l.onCastState(s); } catch (Throwable ignored) {}
         }
+        // 3.5.152：进度 5s / 状态签名变化节流落盘活跃会话（恢复中不覆盖原快照）。
+        try { maybeSaveActiveSnapshot(false); } catch (Throwable ignored) {}
     }
 
     private void notifyNotice(String msg) {
@@ -3083,6 +3154,533 @@ public class CastService extends Service {
     // Snapshot / diagnostics / prefs
     // ------------------------------------------------------------------
 
+    // ------------------------------------------------------------------
+    // 3.5.152：活跃投屏会话持久化与进程重建恢复
+    // ------------------------------------------------------------------
+
+    private File activeStoreFile() {
+        return new File(getFilesDir(), ACTIVE_STORE_NAME);
+    }
+
+    private CastActiveSessionStore.Snapshot buildActiveSessionSnapshot() {
+        CastActiveSessionStore.Snapshot o = new CastActiveSessionStore.Snapshot();
+        o.savedAtMs = System.currentTimeMillis();
+        DlnaSender.Device d = device;
+        if (d != null) {
+            o.deviceUdn = safe(d.udn);
+            o.deviceName = d.displayName();
+            o.deviceIp = safe(d.ip);
+            o.deviceLocation = safe(d.location);
+            o.avControlUrl = safe(d.avControlUrl);
+            o.avServiceType = safe(d.avServiceType);
+            o.avEventUrl = safe(d.avEventUrl);
+            o.rcControlUrl = safe(d.rcControlUrl);
+            o.rcServiceType = safe(d.rcServiceType);
+            o.rcEventUrl = safe(d.rcEventUrl);
+        }
+        o.direct = directMode;
+        o.directMime = safe(directMime);
+        DlnaSender.MediaInfo ci = currentInfo;
+        o.sourceUrl = directMode ? safe(ci != null ? ci.url : sourceUrl) : safe(sourceUrl);
+        if (o.sourceUrl.isEmpty() && ci != null) o.sourceUrl = safe(ci.url);
+        o.kind = ci != null ? safe(ci.kind) : "";
+        o.title = safe(title);
+        o.pageUrl = safe(pageUrl);
+        o.userAgent = safe(userAgent);
+        o.referer = session != null ? safe(session.referer) : safe(pageUrl);
+        o.cookie = session != null ? safe(session.cookie) : "";
+        if (ci != null) {
+            o.subtitleUrl = safe(ci.subtitleUrl);
+            o.subtitleName = safe(ci.subtitleName);
+            o.subtitleMime = safe(ci.subtitleMime);
+            o.subtitleLang = ci.subtitleLang == null || ci.subtitleLang.isEmpty() ? "zh-CN" : ci.subtitleLang;
+            o.subtitleEncoding = ci.subtitleEncoding == null || ci.subtitleEncoding.isEmpty() ? "auto" : ci.subtitleEncoding;
+        }
+        if (!directMode && session != null) {
+            o.proxySessionId = safe(session.sessionId);
+            o.proxyToken = safe(session.token);
+            o.proxyUrl = safe(session.url);
+            o.proxyLanIp = safe(session.lanIp);
+            o.proxyPort = proxy.port();
+        }
+        o.histId = safe(histId);
+        o.histSource = safe(histSource);
+        o.histPath = safe(histPath);
+        o.histTitle = safe(histTitle);
+        o.histPageUrl = safe(histPageUrl);
+        o.histDeviceName = safe(histDeviceName);
+        o.histDeviceIp = safe(histDeviceIp);
+        o.histUdn = safe(histUdn);
+        o.histKind = safe(histKind);
+        o.histPlayMode = CastHistoryStore.normalizePlayMode(histPlayMode);
+        o.histPlaylistIndex = histPlaylistIndex;
+        o.histStartAt = histStartAt;
+        o.histQueue = new ArrayList<>();
+        if (histQueue != null) {
+            for (String one : histQueue) {
+                String q = safe(one).trim();
+                if (!q.isEmpty() && o.histQueue.size() < 100) o.histQueue.add(q);
+            }
+        }
+        o.posMs = Math.max(0L, posMs);
+        o.durMs = Math.max(0L, durMs);
+        o.state = safe(state);
+        o.volume = volume;
+        o.volumeKnown = volumeKnown;
+        o.volumeUnsupported = volumeUnsupported;
+        o.muted = muted;
+        o.seenActive = seenActive;
+        o.computeNextHint();
+        return o;
+    }
+
+    /** 节流持久化活跃会话（进度 5s / 状态签名变化 300ms 最小间隔；恢复中不覆盖原快照）。 */
+    private void maybeSaveActiveSnapshot(boolean force) {
+        if (!active || restoring || stopping || device == null || currentInfo == null) return;
+        if (!directMode && session == null) return;
+        if (safe(currentInfo.url).isEmpty() && safe(sourceUrl).isEmpty()) return;
+        long now = System.currentTimeMillis();
+        String sig = safe(state) + "|" + (device == null ? "" : safe(device.ip)) + "|" + safe(title)
+                + "|" + volume + "|" + volumeKnown + "|" + muted + "|" + safe(histPlayMode)
+                + "|" + histPlaylistIndex + "|" + (histQueue == null ? 0 : histQueue.hashCode())
+                + "|" + (directMode ? "d" : (session == null ? "" : session.sessionId + ":" + proxy.port()));
+        if (!activeStoreThrottle.shouldSave(now, posMs, sig, force)) return;
+        activeStoreThrottle.markSaved(now, posMs, sig);
+        final CastActiveSessionStore.Snapshot o = buildActiveSessionSnapshot();
+        final File f = activeStoreFile();
+        try {
+            activeStoreExec.execute(() -> {
+                try { CastActiveSessionStore.save(f, o); } catch (Throwable ignored) {}
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 通过单线程存储队列清理活跃快照，并短等落盘完成，保证显式 Stop/新投屏/失败后不会被较早的保存覆盖。 */
+    private void enqueueClearActiveSnapshot(String reason) {
+        final File f = activeStoreFile();
+        try {
+            java.util.concurrent.Future<?> fut = activeStoreExec.submit(() -> {
+                try { CastActiveSessionStore.clear(f); } catch (Throwable ignored) {}
+            });
+            try { fut.get(500, TimeUnit.MILLISECONDS); } catch (Throwable ignored) {}
+        } catch (Throwable e) {
+            try { CastActiveSessionStore.clear(f); } catch (Throwable ignored) {}
+        }
+        Log.i(TAG, "active session snapshot cleared reason=" + safe(reason));
+    }
+
+    private DlnaSender.Device restoreDeviceFromSnapshot(CastActiveSessionStore.Snapshot s) {
+        DlnaSender.Device d = new DlnaSender.Device();
+        d.friendlyName = safe(s.deviceName);
+        d.ip = safe(s.deviceIp);
+        d.location = safe(s.deviceLocation);
+        d.udn = safe(s.deviceUdn);
+        d.avControlUrl = safe(s.avControlUrl);
+        d.avServiceType = safe(s.avServiceType);
+        d.avEventUrl = safe(s.avEventUrl);
+        d.rcControlUrl = safe(s.rcControlUrl);
+        d.rcServiceType = safe(s.rcServiceType);
+        d.rcEventUrl = safe(s.rcEventUrl);
+        return d;
+    }
+
+    private DlnaSender.MediaInfo restoreMediaInfoFromSnapshot(CastActiveSessionStore.Snapshot s) {
+        DlnaSender.MediaInfo info = new DlnaSender.MediaInfo();
+        info.url = safe(s.sourceUrl);
+        info.kind = safe(s.kind);
+        info.title = safe(s.title);
+        info.pageUrl = safe(s.pageUrl);
+        info.subtitleUrl = safe(s.subtitleUrl);
+        info.subtitleName = safe(s.subtitleName);
+        info.subtitleMime = safe(s.subtitleMime);
+        info.subtitleLang = safe(s.subtitleLang).isEmpty() ? "zh-CN" : s.subtitleLang;
+        info.subtitleEncoding = safe(s.subtitleEncoding).isEmpty() ? "auto" : s.subtitleEncoding;
+        info.currentMs = Math.max(0L, s.posMs);
+        info.durationMs = Math.max(0L, s.durMs);
+        return info;
+    }
+
+    private static String normalizeRestoreRememberedState(String st) {
+        return "PAUSED_PLAYBACK".equals(upper(st)) ? "PAUSED_PLAYBACK" : "PLAYING";
+    }
+
+    private String restoreSourceLabel() {
+        String k = safe(histKind);
+        if (k.isEmpty() && currentInfo != null) k = AudioResumePolicy.isAudio(currentInfo.kind, directMime) ? "audio" : safe(currentInfo.kind);
+        String kl = "audio".equalsIgnoreCase(k) ? "音频" : ("image".equalsIgnoreCase(k) ? "图片" : "视频");
+        String t = safe(title).isEmpty() ? "未命名投屏" : title;
+        return kl + " · " + t;
+    }
+
+    private static String formatElapsed(long ms) {
+        long v = Math.max(0L, ms);
+        if (v < 1000L) return v + "ms";
+        return String.format(Locale.US, "%.1fs", v / 1000.0);
+    }
+
+    private void cancelRestoreRunnable() {
+        if (restoreRunnable != null) {
+            main.removeCallbacks(restoreRunnable);
+            restoreRunnable = null;
+        }
+    }
+
+    /** START_STICKY/空 intent 入口：读取 24h 内新鲜私有快照并自动恢复；返回是否进入恢复流程。 */
+    private boolean tryRestoreActiveSession(String trigger) {
+        if (active || restoring || restoreAttemptedThisProcess) return restoring;
+        File f = activeStoreFile();
+        long now = System.currentTimeMillis();
+        CastActiveSessionStore.Snapshot snap = CastActiveSessionStore.load(f);
+        if (snap == null) {
+            if (f.exists() && f.length() > 0) {
+                CastActiveSessionStore.clear(f);
+                lastRestoreResult = "failed";
+                lastRestoreSource = "";
+                lastRestoreElapsedMs = 0;
+                lastRestoreAt = now;
+                lastRestoreMessage = "上次投屏恢复失败：会话快照损坏，已丢弃";
+                Log.w(TAG, "restore skipped: snapshot corrupt");
+            }
+            return false;
+        }
+        long age = snap.ageMs(now);
+        if (!snap.isFresh(now)) {
+            CastActiveSessionStore.clear(f);
+            lastRestoreResult = "failed";
+            lastRestoreSource = snap.redactedSummary();
+            lastRestoreElapsedMs = 0;
+            lastRestoreAt = now;
+            lastRestoreMessage = "上次投屏恢复失败：快照已过期（超过24小时），已清理";
+            Log.i(TAG, "restore skipped: snapshot expired ageMs=" + age);
+            return false;
+        }
+        String invalid = CastActiveSessionStore.validateForRestore(snap);
+        if (!invalid.isEmpty()) {
+            CastActiveSessionStore.clear(f);
+            lastRestoreResult = "failed";
+            lastRestoreSource = snap.redactedSummary();
+            lastRestoreElapsedMs = 0;
+            lastRestoreAt = now;
+            lastRestoreMessage = "上次投屏恢复失败：" + invalid + "，已丢弃";
+            Log.w(TAG, "restore skipped: invalid snapshot reason=" + invalid);
+            return false;
+        }
+        restoreAttemptedThisProcess = true;
+        restoreTrigger = safe(trigger);
+        restoreStartedAt = now;
+        restoreAttempt = 0;
+        restoreInFlight = false;
+        restoreProxyUrlChanged = false;
+        restoring = true;
+        clearPendingEnd();
+        cancelPolling();
+        stopEvents();
+        cancelAutoNextTimeout();
+        clearReconnect();
+        cancelBackgroundNext();
+        // 回填会话字段（先用快照设备信息渲染“正在恢复”通知/迷你条）。
+        device = restoreDeviceFromSnapshot(snap);
+        currentInfo = restoreMediaInfoFromSnapshot(snap);
+        sourceUrl = safe(snap.sourceUrl);
+        directMode = snap.direct;
+        directMime = safe(snap.directMime);
+        title = safe(snap.title);
+        pageUrl = safe(snap.pageUrl);
+        userAgent = safe(snap.userAgent);
+        histId = safe(snap.histId).isEmpty() ? CastHistoryStore.newId("recovery") : snap.histId;
+        histSource = safe(snap.histSource);
+        histPath = safe(snap.histPath);
+        histTitle = safe(snap.histTitle).isEmpty() ? title : snap.histTitle;
+        histPageUrl = safe(snap.histPageUrl);
+        histDeviceName = safe(snap.histDeviceName);
+        histDeviceIp = safe(snap.histDeviceIp);
+        histUdn = safe(snap.histUdn);
+        histKind = safe(snap.histKind);
+        histPlayMode = CastHistoryStore.normalizePlayMode(snap.histPlayMode);
+        histPlaylistIndex = snap.histPlaylistIndex;
+        histQueue = new ArrayList<>();
+        if (snap.histQueue != null) {
+            for (String q : snap.histQueue) {
+                String one = safe(q).trim();
+                if (!one.isEmpty() && histQueue.size() < 100) histQueue.add(one);
+            }
+        }
+        histStartAt = snap.histStartAt > 0 ? snap.histStartAt : now;
+        historyRecorded = false;
+        lastProgressSaveAt = 0;
+        lastProgressSavePos = 0;
+        posMs = Math.max(0L, snap.posMs);
+        durMs = Math.max(0L, snap.durMs);
+        startPosMs = posMs;
+        resumedFromMs = 0;
+        startMsApplied = false;
+        startMsIgnored = false;
+        startMsNote = "";
+        rememberedState = normalizeRestoreRememberedState(snap.state);
+        state = "TRANSITIONING";
+        volume = snap.volume;
+        volumeKnown = snap.volumeKnown;
+        volumeUnsupported = snap.volumeUnsupported;
+        muted = snap.muted;
+        volumeError = "";
+        resetSeekState();
+        posGuardUntil = 0;
+        posGuardMs = 0;
+        eventsHint = "";
+        lastError = "";
+        lastEndReason = "";
+        lastRecoveryInfo = "";
+        lastNotifState = "";
+        lastNotifCanNext = false;
+        stopping = false;
+        active = true;
+        startWall = now;
+        seenActive = snap.seenActive;
+        pollFailures = 0;
+        fallbackNoticeShown = false;
+        eventsLastAt = 0;
+        restoreInFlight = true;
+        final int g = ++gen;
+        acquireLocks();
+        notifyState();
+        updateNotification(true);
+        Log.i(TAG, "restore begin trigger=" + restoreTrigger + " ageMs=" + age + " direct=" + snap.direct
+                + " posMs=" + posMs + " durMs=" + durMs + " state=" + snap.state);
+        if (!prepareRestoreSession(g, snap)) {
+            restoreInFlight = false;
+            return true;
+        }
+        try {
+            exec.execute(() -> performRestoreProbe(g, snap));
+        } catch (Throwable e) {
+            restoreInFlight = false;
+            onRestoreProbeFailed(g, snap, "恢复任务启动失败");
+        }
+        return true;
+    }
+
+    /** 重建 CastMediaProxy 会话：优先复用原端口/sessionId/token；端口变化生成新 URL（后续强制重下）。 */
+    private boolean prepareRestoreSession(final int g, CastActiveSessionStore.Snapshot snap) {
+        if (snap.direct) {
+            session = null;
+            restoreProxyUrlChanged = false;
+            return true;
+        }
+        if (session != null && proxy.isRunning()) return true;
+        String lanIp = DlnaSender.pickLanIp();
+        if (lanIp == null || lanIp.isEmpty()) {
+            onRestoreProbeFailed(g, snap, "未找到手机局域网地址，请先连接 Wi-Fi");
+            return false;
+        }
+        try {
+            proxy.start(snap.proxyPort);
+        } catch (Throwable e) {
+            onRestoreProbeFailed(g, snap, "手机媒体代理端口均不可用");
+            return false;
+        }
+        try {
+            DlnaSender.MediaInfo info = restoreMediaInfoFromSnapshot(snap);
+            CastMediaProxy.SessionInfo sess = proxy.createSessionRestored(info, lanIp, snap.userAgent,
+                    snap.referer, snap.proxySessionId, snap.proxyToken, snap.cookie);
+            session = sess;
+            restoreProxyUrlChanged = safe(snap.proxyUrl).isEmpty() || !sess.url.equals(snap.proxyUrl);
+            Log.i(TAG, "restore proxy ready port=" + proxy.port() + " urlChanged=" + restoreProxyUrlChanged
+                    + " reusedSession=" + safe(snap.proxySessionId).equals(sess.sessionId));
+            return true;
+        } catch (Throwable e) {
+            failRestore("准备恢复投屏会话失败：" + safe(e.getMessage()));
+            return false;
+        }
+    }
+
+    private DlnaSender.TransportStatus probeSessionSafe(DlnaSender.Device d) {
+        if (d == null) return null;
+        try { return DlnaSender.probeSession(d); } catch (Throwable e) { return null; }
+    }
+
+    /** 同 UDN 换 IP：SSDP 发现匹配 UDN 的接收端（最多 4s）。 */
+    private DlnaSender.Device discoverDeviceByUdn(String udn) {
+        if (udn == null || udn.isEmpty()) return null;
+        final java.util.concurrent.atomic.AtomicReference<DlnaSender.Device> found =
+                new java.util.concurrent.atomic.AtomicReference<>(null);
+        final CountDownLatch latch = new CountDownLatch(1);
+        try {
+            DlnaSender.discover(getApplicationContext(), (devices, error) -> {
+                try {
+                    if (devices != null) {
+                        for (DlnaSender.Device x : devices) {
+                            if (x != null && udn.equalsIgnoreCase(safe(x.udn))) {
+                                found.set(x);
+                                break;
+                            }
+                        }
+                    }
+                } finally {
+                    latch.countDown();
+                }
+            });
+            latch.await(4000L, TimeUnit.MILLISECONDS);
+        } catch (Throwable ignored) {
+        }
+        return found.get();
+    }
+
+    /** 后台恢复探测：先探测缓存地址，失败则 SSDP 按 UDN 找新 IP；匹配只同步，不匹配/空/换端口重下。 */
+    private void performRestoreProbe(final int g, final CastActiveSessionStore.Snapshot snap) {
+        if (!active || g != gen || !restoring) return;
+        DlnaSender.Device candidate = device;
+        DlnaSender.TransportStatus st = probeSessionSafe(candidate);
+        DlnaSender.Device resolved = candidate;
+        if (st == null || !st.ok) {
+            DlnaSender.Device discovered = discoverDeviceByUdn(safe(snap.deviceUdn));
+            if (discovered != null) {
+                DlnaSender.TransportStatus st2 = probeSessionSafe(discovered);
+                if (st2 != null && st2.ok) {
+                    resolved = discovered;
+                    st = st2;
+                }
+            }
+        }
+        if (st == null || !st.ok) {
+            final String err = st == null ? "未找到上次投屏设备" : ("无法连接上次投屏设备：" + safe(st.error));
+            main.post(() -> onRestoreProbeFailed(g, snap, err));
+            return;
+        }
+        final DlnaSender.Device rd = resolved;
+        final DlnaSender.TransportStatus fst = st;
+        String expected = !directMode && session != null ? safe(session.url) : currentInfo != null ? safe(currentInfo.url) : safe(sourceUrl);
+        final String decision = CastSessionRecoveryPolicy.forRestore(fst.state, fst.currentUri, expected,
+                snap.posMs, fst.positionMs, fst.positionOk, fst.durationMs > 0 ? fst.durationMs : snap.durMs,
+                restoreProxyUrlChanged);
+        Log.i(TAG, "restore probe decision=" + decision + " state=" + fst.state + " portChanged=" + restoreProxyUrlChanged);
+        if (CastSessionRecoveryPolicy.shouldReload(decision)) {
+            final String reason = CastSessionRecoveryPolicy.chineseReason(decision);
+            DlnaSender.MediaInfo reloadInfo = !directMode && session != null
+                    ? proxyCastInfo(session, title) : restoreMediaInfoFromSnapshot(snap);
+            boolean paused = CastSessionRecoveryPolicy.targetPaused(rememberedState);
+            boolean volKnown = volumeKnown && !volumeUnsupported;
+            boolean ok = performSessionReload(rd, reloadInfo, snap.posMs, paused, volume, volKnown, muted, decision);
+            if (!ok) {
+                main.post(() -> onRestoreProbeFailed(g, snap, "重新下发上次投屏失败"));
+                return;
+            }
+            main.post(() -> finishRestoreSuccess(g, rd, true, decision, reason, snap.posMs));
+            return;
+        }
+        // 接收端会话仍在：只同步进度/音量/状态；避免重复起播。
+        long finalPos = CastSessionRecoveryPolicy.syncPosition(snap.posMs, fst.positionMs, fst.positionOk);
+        boolean needSeek = CastSessionRecoveryPolicy.needSeekForSync(snap.posMs, fst.positionMs, fst.positionOk);
+        boolean needPlay = CastSessionRecoveryPolicy.needSendPlay(fst.state, rememberedState);
+        boolean needPause = CastSessionRecoveryPolicy.needSendPause(fst.state, rememberedState);
+        try {
+            if (needSeek && finalPos > 0 && !DlnaSender.seekWithRetry(rd, finalPos)) {
+                main.post(() -> onRestoreProbeFailed(g, snap, "同步上次播放进度失败"));
+                return;
+            }
+            if (needPause) {
+                DlnaSender.Result r = DlnaSender.pause(rd);
+                if (r == null || !r.ok) {
+                    main.post(() -> onRestoreProbeFailed(g, snap, "恢复暂停状态失败"));
+                    return;
+                }
+            } else if (needPlay) {
+                DlnaSender.Result r = DlnaSender.play(rd);
+                if (r == null || !r.ok) {
+                    main.post(() -> onRestoreProbeFailed(g, snap, "恢复播放状态失败"));
+                    return;
+                }
+            }
+        } catch (Throwable e) {
+            main.post(() -> onRestoreProbeFailed(g, snap, "同步上次投屏状态失败"));
+            return;
+        }
+        final long syncedPos = finalPos;
+        main.post(() -> finishRestoreSuccess(g, rd, false, decision, "接收端会话仍在", syncedPos));
+    }
+
+    private void onRestoreProbeFailed(final int g, final CastActiveSessionStore.Snapshot snap, final String reason) {
+        if (!active || g != gen || !restoring) return;
+        restoreInFlight = false;
+        restoreAttempt++;
+        long elapsed = System.currentTimeMillis() - restoreStartedAt;
+        Log.i(TAG, "restore attempt failed n=" + restoreAttempt + " elapsed=" + elapsed + " reason=" + safe(reason));
+        if (CastActiveSessionStore.restoreWindowExpired(elapsed)) {
+            failRestore(reason);
+            return;
+        }
+        long delay = CastActiveSessionStore.restoreRetryDelayMs(restoreAttempt);
+        cancelRestoreRunnable();
+        restoreRunnable = () -> {
+            restoreRunnable = null;
+            if (!active || g != gen || !restoring) return;
+            if (restoreInFlight) return;
+            restoreInFlight = true;
+            if (!prepareRestoreSession(g, snap)) {
+                restoreInFlight = false;
+                return;
+            }
+            try {
+                exec.execute(() -> performRestoreProbe(g, snap));
+            } catch (Throwable e) {
+                restoreInFlight = false;
+                onRestoreProbeFailed(g, snap, "恢复任务启动失败");
+            }
+        };
+        main.postDelayed(restoreRunnable, delay);
+        updateNotification(false);
+    }
+
+    private void failRestore(String reason) {
+        if (!active && !restoring) return;
+        long elapsed = Math.max(0L, System.currentTimeMillis() - restoreStartedAt);
+        String why = safe(reason).isEmpty() ? "接收端不可达" : reason;
+        restoring = false;
+        restoreInFlight = false;
+        cancelRestoreRunnable();
+        lastRestoreResult = "failed";
+        lastRestoreSource = restoreSourceLabel();
+        lastRestoreElapsedMs = elapsed;
+        lastRestoreAt = System.currentTimeMillis();
+        lastRestoreMessage = "上次投屏恢复失败：" + why + "（耗时 " + formatElapsed(elapsed) + "）";
+        Log.w(TAG, "restore failed reason=" + why + " elapsed=" + elapsed);
+        notifyNotice(lastRestoreMessage);
+        endSession("interrupted", lastRestoreMessage);
+    }
+
+    private void finishRestoreSuccess(final int g, final DlnaSender.Device d, final boolean reloaded,
+                                      final String decision, final String reason, final long finalPos) {
+        if (!active || g != gen || !restoring) return;
+        restoring = false;
+        restoreInFlight = false;
+        cancelRestoreRunnable();
+        if (d != null) device = d;
+        posMs = Math.max(0L, finalPos);
+        state = CastSessionRecoveryPolicy.targetState(rememberedState);
+        lastError = "";
+        lastRecoveryInfo = reloaded
+                ? (reason + "（已恢复至 " + fmtTime(posMs) + "，状态 " + stateLabel(state) + "）")
+                : ("接收端会话仍在（" + safe(reason) + "），仅同步位置 " + fmtTime(posMs));
+        long elapsed = Math.max(0L, System.currentTimeMillis() - restoreStartedAt);
+        String label = restoreSourceLabel();
+        lastRestoreResult = "ok";
+        lastRestoreSource = label;
+        lastRestoreElapsedMs = elapsed;
+        lastRestoreAt = System.currentTimeMillis();
+        lastRestoreMessage = "上次投屏恢复成功：" + label + " · 进度 " + fmtTime(posMs)
+                + " · 耗时 " + formatElapsed(elapsed) + (reloaded ? " · 已重新下发" : " · 已同步会话");
+        Log.i(TAG, "restore success gen=" + g + " reloaded=" + reloaded + " decision=" + decision
+                + " pos=" + posMs + " elapsed=" + elapsed);
+        attachEvents(g);
+        startPolling(g);
+        if (d != null) refreshVolumeAsync(g, d);
+        notifyNotice("已恢复上次投屏 · " + (title.isEmpty() ? label : title));
+        notifyState();
+        updateNotification(true);
+        updateDiag();
+        maybeSaveActiveSnapshot(true);
+    }
+
     private Snapshot snapshotInternal() {
         Snapshot s = new Snapshot();
         s.active = active && device != null;
@@ -3134,6 +3732,12 @@ public class CastService extends Service {
         s.startMsApplied = startMsApplied;
         s.startMsIgnored = startMsIgnored;
         s.startMsNote = startMsNote == null ? "" : startMsNote;
+        // 3.5.152：进程重建恢复状态/结果回显（面板/迷你条/诊断）。
+        s.restoring = restoring;
+        s.restoreResult = lastRestoreResult == null ? "none" : lastRestoreResult;
+        s.restoreMessage = lastRestoreMessage == null ? "" : lastRestoreMessage;
+        s.restoreSource = lastRestoreSource == null ? "" : lastRestoreSource;
+        s.restoreElapsedMs = lastRestoreElapsedMs;
         if (s.active) {
             lastDeviceName = s.deviceName;
             lastDeviceIp = s.deviceIp;
@@ -3175,6 +3779,7 @@ public class CastService extends Service {
         sb.append("\n最近一次错误：").append(err == null || err.isEmpty() ? "无" : err);
         if (endReason != null && !endReason.isEmpty()) sb.append("\n最近结束原因：").append(endReason);
         if (lastRecoveryInfo != null && !lastRecoveryInfo.isEmpty()) sb.append("\n会话恢复：").append(lastRecoveryInfo);
+        if (lastRestoreMessage != null && !lastRestoreMessage.isEmpty()) sb.append("\n上次恢复：").append(lastRestoreMessage);
         return sb.toString();
     }
 
@@ -3257,24 +3862,26 @@ public class CastService extends Service {
         if (!active) return;
         long now = System.currentTimeMillis();
         String devName = device != null ? device.displayName() : "设备";
-        String t = "正在投屏到 " + devName;
-        String text = stateLabel(state);
-        if (durMs > 0) {
-            text += " · " + fmtTime(posMs) + " / " + fmtTime(durMs);
-        } else if (posMs > 0) {
-            text += " · " + fmtTime(posMs);
+        String t = restoring ? "正在恢复上次投屏…" : "正在投屏到 " + devName;
+        String text = restoring ? "正在恢复上次投屏…" : stateLabel(state);
+        if (!restoring) {
+            if (durMs > 0) {
+                text += " · " + fmtTime(posMs) + " / " + fmtTime(durMs);
+            } else if (posMs > 0) {
+                text += " · " + fmtTime(posMs);
+            }
+            int port = proxy.port();
+            if (port > 0) text += " · 代理 :" + port;
         }
-        int port = proxy.port();
-        if (port > 0) text += " · 代理 :" + port;
-        String stateKey = upper(state);
+        String stateKey = restoring ? "RESTORING" : upper(state);
         boolean canNext = canNextAction();
         // 3.5.140：断线重连期间通知栏显示重连提示，不显示本地进度。
-        if (reconnecting) {
+        if (reconnecting && !restoring) {
             long remain = reconnectRemainSeconds();
             text = "连接中断，正在重连…" + (remain > 0 ? "（约 " + remain + "s）" : "");
         }
         // 3.5.117：状态/进度/下一集按钮可见性变化必须同步刷新，不受 1.5s 节流阻挡
-        boolean structural = !stateKey.equals(lastNotifState) || canNext != lastNotifCanNext || reconnecting;
+        boolean structural = !stateKey.equals(lastNotifState) || canNext != lastNotifCanNext || reconnecting || restoring;
         if (!force && !structural && t.equals(lastNotifTitle) && text.equals(lastNotifText)) {
             return;
         }
@@ -3295,14 +3902,16 @@ public class CastService extends Service {
         ensureChannel();
         String devName = device != null ? device.displayName() : "设备";
         String st = stateLabel(state);
-        String text = st;
-        if (durMs > 0) {
-            text += " · " + fmtTime(posMs) + " / " + fmtTime(durMs);
-        } else if (posMs > 0) {
-            text += " · " + fmtTime(posMs);
+        String text = restoring ? "正在恢复上次投屏…" : st;
+        if (!restoring) {
+            if (durMs > 0) {
+                text += " · " + fmtTime(posMs) + " / " + fmtTime(durMs);
+            } else if (posMs > 0) {
+                text += " · " + fmtTime(posMs);
+            }
+            int port = proxy.port();
+            if (port > 0) text += " · 代理 :" + port;
         }
-        int port = proxy.port();
-        if (port > 0) text += " · 代理 :" + port;
 
         /* 点击通知回到 App：播放页投屏回 SiteView；LanPortal 共享文件投屏回 App 主界面 */
         Intent open;
@@ -3339,10 +3948,25 @@ public class CastService extends Service {
         Notification.Action stopAction = new Notification.Action.Builder(
                 Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel), "停止投屏", stopPi).build();
 
+        String nTitle = restoring ? "正在恢复上次投屏…" : "正在投屏到 " + devName;
+        if (restoring) {
+            Notification.Builder rb = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    ? new Notification.Builder(this, CHANNEL_ID) : new Notification.Builder(this));
+            return rb.setContentTitle(nTitle)
+                    .setContentText(text)
+                    .setSmallIcon(android.R.drawable.stat_notify_sync)
+                    .setOngoing(true)
+                    .setShowWhen(false)
+                    .setOnlyAlertOnce(true)
+                    .setContentIntent(contentPi)
+                    .setCategory(Notification.CATEGORY_TRANSPORT)
+                    .setVisibility(Notification.VISIBILITY_PUBLIC)
+                    .build();
+        }
         Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
-        b.setContentTitle("正在投屏到 " + devName)
+        b.setContentTitle(nTitle)
                 .setContentText(text)
                 .setSmallIcon(android.R.drawable.stat_notify_sync)
                 .setOngoing(true)

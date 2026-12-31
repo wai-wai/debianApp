@@ -177,7 +177,11 @@ public class CastMiniBar extends LinearLayout {
             btnMute.setAlpha(1f);
             btnVolUp.setAlpha(1f);
         }
-        if (s.reconnecting) {
+        if (s.restoring) {
+            line1.setText("正在恢复上次投屏…");
+            line2.setText("正在恢复上次投屏…");
+            line2.setTextColor(Color.parseColor("#F0B429"));
+        } else if (s.reconnecting) {
             long remain = s.reconnectRemainMs / 1000;
             line2.setText("连接中断，正在重连…" + (remain > 0 ? "（约 " + remain + "s）" : ""));
             line2.setTextColor(Color.parseColor("#F0B429"));

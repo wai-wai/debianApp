@@ -1776,6 +1776,12 @@ public final class LanCastBridge {
         sb.append(",\"posMs\":").append(s == null ? 0 : Math.max(0, s.posMs));
         sb.append(",\"durMs\":").append(s == null ? 0 : Math.max(0, s.durMs));
         sb.append(",\"lastError\":\"").append(js(s == null ? "" : s.lastError)).append("\"");
+        // 3.5.152：进程重建恢复上次投屏状态 + 上次恢复结果（成功源/进度/耗时或失败中文原因）。
+        sb.append(",\"restoring\":").append(s != null && s.restoring);
+        sb.append(",\"restoreResult\":\"").append(js(CastService.restoreResult())).append("\"");
+        sb.append(",\"restoreMessage\":\"").append(js(CastService.restoreMessage())).append("\"");
+        sb.append(",\"restoreSource\":\"").append(js(CastService.restoreSource())).append("\"");
+        sb.append(",\"restoreElapsedMs\":").append(CastService.restoreElapsedMs());
         // 3.5.140：断线重连状态回显。
         sb.append(",\"reconnecting\":").append(s != null && s.reconnecting);
         sb.append(",\"retryCount\":").append(s == null ? 0 : s.retryCount);

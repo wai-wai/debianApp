@@ -91,6 +91,9 @@ final class CastMediaProxy {
         String lanIp = "";
         String referer = "";
         String userAgent = "";
+        /** 3.5.152：仅用于本机活跃会话快照持久化/恢复，绝不写日志或对外回显。 */
+        String cookie = "";
+        String token = "";
         String subtitleUrl = "";
         String subtitleName = "";
         String subtitleMime = "";
@@ -180,10 +183,29 @@ final class CastMediaProxy {
      * 绑定 0.0.0.0 的专用端口；按 PORT_POOL 顺序探测占用，成功返回端口，全部占用抛 IOException。
      */
     synchronized int start() throws IOException {
-        if (running && server != null && !server.isClosed()) return port;
+        return start(0);
+    }
+
+    /**
+     * 3.5.152：优先尝试偏好端口（用于进程重启恢复时复用原代理端口/URL），失败再按 PORT_POOL 回退。
+     */
+    synchronized int start(int preferredPort) throws IOException {
+        if (running && server != null && !server.isClosed()) {
+            if (preferredPort <= 0 || port == preferredPort) return port;
+        }
         stopInternal(false);
         IOException last = null;
-        for (int p : PORT_POOL) {
+        int[] order;
+        if (preferredPort > 0) {
+            List<Integer> ps = new ArrayList<>();
+            ps.add(preferredPort);
+            for (int p : PORT_POOL) if (p != preferredPort) ps.add(p);
+            order = new int[ps.size()];
+            for (int i = 0; i < order.length; i++) order[i] = ps.get(i);
+        } else {
+            order = PORT_POOL;
+        }
+        for (int p : order) {
             ServerSocket ss = null;
             try {
                 ss = new ServerSocket();
@@ -284,6 +306,26 @@ final class CastMediaProxy {
 
     SessionInfo createSession(DlnaSender.MediaInfo info, String lanIp, String userAgent, String referer)
             throws IOException {
+        return createSessionInternal(info, lanIp, userAgent, referer, "", "", "");
+    }
+
+    /**
+     * 3.5.152：进程重启恢复会话——尽量复用原 sessionId/token（URL 路径与 token 不变，端口不变时 URL 完全一致），
+     * 并允许沿用快照中的 Cookie（进程重建后 WebView CookieManager 可能尚未就绪）。
+     * 若原 id/token 非法、缺失或与现存活会话冲突则自动生成新的，绝不产生重复会话。
+     */
+    SessionInfo createSessionRestored(DlnaSender.MediaInfo info, String lanIp, String userAgent, String referer,
+                                      String reuseSessionId, String reuseToken, String cookieOverride)
+            throws IOException {
+        return createSessionInternal(info, lanIp, userAgent, referer,
+                reuseSessionId == null ? "" : reuseSessionId.trim(),
+                reuseToken == null ? "" : reuseToken.trim(),
+                cookieOverride == null ? "" : cookieOverride);
+    }
+
+    private SessionInfo createSessionInternal(DlnaSender.MediaInfo info, String lanIp, String userAgent, String referer,
+                                              String reuseSessionId, String reuseToken, String cookieOverride)
+            throws IOException {
         if (info == null || info.url == null || info.url.isEmpty()) throw new IOException("没有媒体地址");
         if (!isHttpUrl(info.url)) throw new IOException("不支持的媒体地址");
         String kind = info.kind != null && !info.kind.isEmpty() ? info.kind : kindForUrl(info.url);
@@ -291,11 +333,14 @@ final class CastMediaProxy {
         if (lanIp == null || lanIp.isEmpty()) throw new IOException("没有可用的局域网地址");
         int p = port;
         if (!running || p <= 0) throw new IOException("代理未启动");
-        String sid = randomHex(8);
-        String token = randomToken(16);
+        boolean reusableId = reuseSessionId.matches("[0-9a-fA-F]{8,32}") && !sessions.containsKey(reuseSessionId);
+        String sid = reusableId ? reuseSessionId.toLowerCase(Locale.ROOT) : randomHex(8);
+        if (sessions.containsKey(sid)) sid = randomHex(8);
+        boolean reusableToken = reuseToken.matches("[A-Za-z0-9_-]{16,64}");
+        String token = reusableToken ? reuseToken : randomToken(16);
         String ref = (referer == null || referer.isEmpty()) ? originOf(info.url) : referer;
         String ua = (userAgent == null || userAgent.isEmpty()) ? "Mozilla/5.0" : userAgent;
-        String cookie = captureCookie(info.url);
+        String cookie = !cookieOverride.isEmpty() ? cookieOverride : captureCookie(info.url);
         String base = "http://" + lanIp + ":" + p;
         Session s = new Session(sid, token, info.url, kind, info.title == null ? "" : info.title,
                 ref, ua, cookie, base);
@@ -335,6 +380,8 @@ final class CastMediaProxy {
         out.lanIp = lanIp;
         out.referer = ref;
         out.userAgent = ua;
+        out.cookie = cookie;
+        out.token = token;
         out.subtitleUrl = subProxyUrl;
         out.subtitleName = subName;
         out.subtitleMime = subMime;
