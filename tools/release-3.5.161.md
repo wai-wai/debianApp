@@ -80,3 +80,7 @@
 - **3.5.140 重连 UI 真机**：KBUS 发送→d803 接收：recover 轮 PASS（迷你条中文重连文案、进度 00:08/预载保持、历史无失败、恢复 PLAYING）；timeout 轮 PASS（lastEnd interrupted、历史 reason `投屏连接中断，已停止` / `resultLabel=已中断`、resumeMs 8000、failed delta 0）。发现 P3：通知正文重连期间仍显示旧「已连接…」文案（迷你条正确，主 App 未改、列为遗留）。证据 `artifacts/3.5.140-recheck/`、`artifacts/1.0.28-receiver/reconnect_ui_test.py`。
 - **播放态息屏与 2020 120s**：V2055A 播放态 T+20s 可达、T+60s `/frozen` 超时；平板 T+20/60s Group 冻结；KBUS 播放态 60s 未冻结（空闲 T+15s 即冻结），区分空闲/播放态；2020ba9a 无干扰 120s 全程 Asleep、HTTP/SOAP 200 PASS（旧 Awake 未复现，备份 `.prev.log`）。日志 `artifacts/1.0.28-receiver/*_128_playback_screenoff.log`、`2020_128_long_screenoff_120s.log`。
 - **最终状态**：2020/KBUS/平板/V2055A 接收端仍 1.0.28/29，d803 为 1.0.29/30；主 App 全部 3.5.161/452（SHA-256 `a9c63047…c84c7f8f`）；音量均 0/静音；主机 18081/18765 已停。剩余：他机升级 1.0.29、3.5.140 通知 P3 文案、OEM 息屏冻结说明。
+
+
+## 2027-01-01 12:25 后续收口：3.5.162/453 已发布并修复 3.5.140 通知 P3
+- 新增 `tools/release-3.5.162.md`、`tools/night-regression-3.5.162.md`；主 App 全设备升 3.5.162/453、接收端全设备升 1.0.29/30；KBUS→d803 通知正文真机确认 PASS（重连中文 + 已重新连接）；详情见 3.5.162 文档与 `artifacts/3.5.162-main/`。

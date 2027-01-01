@@ -8345,3 +8345,13 @@ rootfs.tar.gz 148MB 超 Gitee 单附件 100MB 上限，改「分卷 + manifest�
 - 接收端 1.0.29/30：修复 `TrackType` 与 Media3 常量错位（轨道面板把视频轨当字幕轨、点「字幕：关闭」误禁视频轨导致画面变音频占位卡，跨源偏好 PARTIAL 真因）；关闭字幕后仍挂载 sidecar 保留 `zh` 可重选恢复；新增 `TrackTypeContractTest`，`:domain:test` 211 tests 全绿；APK 5,684,376 B / SHA-256 `2bce2f5c47bf39fe6f1bef863471ad3c96acf582fbf3e878751a597b0f83c1af`；Gitee Release `castreceiver-v1.0.29` 2 附件匿名校验一致；d803a8e7 真机 A/B/C 跨源字幕关闭/继承/恢复全 PASS（静音/音量 0）。
 - 3.5.140 断线重连真机 UI：KBUS 发送→d803 接收，recover/timeout 均 PASS（迷你条中文重连、缓存进度 Seek/预载保持、超窗 interrupted 中文收尾、不写失败历史）；发现 P3 通知正文重连文案缺陷（主 App 保持 3.5.161/452，列遗留）。
 - 播放态息屏：KBUS 60s 未冻结，V2055A T+60s `/frozen`、平板 T+20/60s Group 冻结；2020ba9a 120s 无干扰复核全程 Asleep/PASS；其余设备仍 1.0.28/29，待后续升级；文档证据见 `tools/night-regression-3.5.161.md`、`tools/release-3.5.161.md`。
+
+
+## 2027-01-01 12:25 补记：主 App 3.5.162/453 通知重连文案修复、全设备升级与发版收口
+
+- **修复 3.5.140 通知 P3**：`CastService.java` 新增 `notificationBody()`，`updateNotification()` 与 `buildNotification()` 共用重连/恢复 override 正文：重连中「连接中断，正在重连…（约 Ns）」、恢复后 6s 内「已重新连接」替代状态词，进度/标题/动作按钮保留；`ReconnectMiniBarHarness` 主机 **65 PASS**（`artifacts/3.5.162-main-harness.log`）。
+- **发版 3.5.162/453**：clean 离线构建 1m34s；APK 192,304,594 B，SHA-256 `148f2324853b7d9964d261dd53e64dffac6b7a083fcf1e95d4e2832aeeed82b8`，MD5 `cf00ef8ab746af60c83d60721f296a83`；Gitee Release `v3.5.162` 清理旧 v3.5.161 13 附件后上传 manifest+12 卷，匿名逐卷校验 `ALL_ATTACHMENTS_MATCH=True count=13 total_part_bytes=192304594`（`artifacts/3.5.162-main/release-verify.log`）；`dist/app-update.json` 更新为 3.5.162/453；接收端 1.0.29/30 不重发。
+- **全设备升级与冒烟**：2020ba9a、KBUS、d803a8e7、V2055A、平板均升级主 App 3.5.162/453（设备内 base.apk SHA-256 全部一致）；2020/KBUS/V2055A/平板接收端升级 1.0.29/30（d803 已有），五机接收端 base.apk SHA-256 全部 `2bce2f5c…83c1af`；升级后接收端 `desc.xml` HTTP 200、`ReceiverService isForeground=true`（V2055A/平板 `types=00000002` mediaPlayback）、`AgentOSCastReceiver:ScreenOffKeepAlive` WakeLock ACQ、主 App 首页截图正常无崩溃，音量全部 0（`artifacts/3.5.162-main/smoke-final.log`、`ui/*_main_3.5.162_home.png`）。
+- **通知文案真机确认 PASS**：KBUS 3.5.162 → d803 1.0.29，force-stop 后重连中通知正文「连接中断，正在重连…（约 21s）」、恢复后「已重新连接 · 00:09 / 01:20」，失败/中断历史 delta 0，音量 0（`reconnect_recover_console.log`）。
+- **文档**：新增 `tools/release-3.5.162.md`、`tools/night-regression-3.5.162.md`；路线图回填 3.5.162/453 与接收端 1.0.29 升级状态。
+- **最终状态**：2020ba9a 100%、KBUS 100%、d803 88%、V2055A 60%、平板 98%（均充电中），全部 Awake、音量 0；主 App 全 3.5.162/453、接收端全 1.0.29/30。剩余项仅 OEM 息屏冻结说明（V2055A OriginOS / 平板 MagicOS / KBUS ColorOS；2020 120s PASS）与用户白名单设置路径。

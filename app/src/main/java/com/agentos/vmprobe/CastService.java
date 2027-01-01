@@ -342,6 +342,8 @@ public class CastService extends Service {
     private boolean fallbackNoticeShown;
     private long eventsLastAt;
     private String lastError = "";
+    /** 3.5.140/3.5.162：断线重连中/刚恢复时的通知 override 时间戳（恢复后短暂显示「已重新连接」）。 */
+    private long reconnectedAtMs;
     private long lastNotifAt;
     private String lastNotifTitle = "";
     private String lastNotifText = "";
@@ -1150,7 +1152,7 @@ public class CastService extends Service {
         if (!active || reconnecting) return;
         reconnecting = true;
         retryCount = 0;
-        sessionReloadFailed = false;
+        reconnectedAtMs = 0;
         reconnectStartedAt = System.currentTimeMillis();
         rememberedState = state == null || state.isEmpty() ? "PLAYING" : state;
         lastError = safe(reason);
@@ -1362,6 +1364,7 @@ public class CastService extends Service {
         lastError = "";
         state = CastSessionRecoveryPolicy.targetState(rememberedState);
         posMs = Math.max(0L, posMs);
+        reconnectedAtMs = System.currentTimeMillis();
         lastRecoveryInfo = reason + "（已恢复至 " + fmtTime(posMs) + "，状态 " + stateLabel(state) + "）";
         Log.i(TAG, "reconnect recovered via reload gen=" + g + " decision=" + decision
                 + " state=" + state + " pos=" + posMs);
@@ -1424,6 +1427,7 @@ public class CastService extends Service {
         final boolean noCommands = !needSeek && !needPlay && !needPause;
         if (d == null || noCommands) {
             state = useSt && "PAUSED_PLAYBACK".equals(upper(st.state)) && paused ? "PAUSED_PLAYBACK" : target;
+            reconnectedAtMs = System.currentTimeMillis();
             notifyNotice("投屏已重新连接，已同步播放状态");
             notifyState();
             updateNotification(true);
@@ -1443,6 +1447,7 @@ public class CastService extends Service {
                 main.post(() -> {
                     if (!active || g != gen) return;
                     state = target;
+                    reconnectedAtMs = System.currentTimeMillis();
                     notifyState();
                     updateNotification(true);
                     updateDiag();
@@ -1450,6 +1455,7 @@ public class CastService extends Service {
             });
         } catch (Throwable t) {
             state = target;
+            reconnectedAtMs = System.currentTimeMillis();
             notifyState();
             updateNotification(true);
             updateDiag();
@@ -1468,6 +1474,7 @@ public class CastService extends Service {
         reconnecting = false;
         retryCount = 0;
         reconnectStartedAt = 0;
+        reconnectedAtMs = 0;
     }
 
     private long reconnectRemainSeconds() {
@@ -4417,25 +4424,40 @@ public class CastService extends Service {
         nm.createNotificationChannel(ch);
     }
 
+    /**
+     * 3.5.162：通知正文唯一来源（updateNotification 与 buildNotification 共用，避免 3.5.140 的
+     * buildNotification 丢掉重连 override 文案）。重连中显示「连接中断，正在重连…（约 Ns）」；
+     * 恢复后 6s 内以「已重新连接」替代状态词，进度/代理/自动连播信息保留；标题保持「正在投屏到 <设备>」。
+     */
+    private String notificationBody() {
+        if (restoring) return "正在恢复上次投屏…";
+        if (reconnecting) {
+            long remain = reconnectRemainSeconds();
+            return "连接中断，正在重连…" + (remain > 0 ? "（约 " + remain + "s）" : "");
+        }
+        StringBuilder sb = new StringBuilder();
+        long now = System.currentTimeMillis();
+        boolean justReconnected = reconnectedAtMs > 0 && now >= reconnectedAtMs && now - reconnectedAtMs <= 6_000L;
+        sb.append(justReconnected ? "已重新连接" : stateLabel(state));
+        if (durMs > 0) {
+            sb.append(" · ").append(fmtTime(posMs)).append(" / ").append(fmtTime(durMs));
+        } else if (posMs > 0) {
+            sb.append(" · ").append(fmtTime(posMs));
+        }
+        int port = proxy.port();
+        if (port > 0) sb.append(" · 代理 :").append(port);
+        if (chain != null && chain.message != null && !chain.message.isEmpty()) {
+            sb.append(" · ").append(chain.message);
+        }
+        return sb.toString();
+    }
+
     private void updateNotification(boolean force) {
         if (!active) return;
         long now = System.currentTimeMillis();
         String devName = device != null ? device.displayName() : "设备";
         String t = restoring ? "正在恢复上次投屏…" : "正在投屏到 " + devName;
-        String text = restoring ? "正在恢复上次投屏…" : stateLabel(state);
-        if (!restoring) {
-            if (durMs > 0) {
-                text += " · " + fmtTime(posMs) + " / " + fmtTime(durMs);
-            } else if (posMs > 0) {
-                text += " · " + fmtTime(posMs);
-            }
-            int port = proxy.port();
-            if (port > 0) text += " · 代理 :" + port;
-            // 3.5.154：通知显示「后台自动连播中 · 下一集 第 N 集/标题」或「后台自动连播已停止：原因」。
-            if (chain != null && chain.message != null && !chain.message.isEmpty()) {
-                text += " · " + chain.message;
-            }
-        }
+        String text = notificationBody();
         String stateKey = restoring ? "RESTORING" : upper(state);
         boolean canNext = canNextAction();
         // 3.5.140：断线重连期间通知栏显示重连提示，不显示本地进度。
@@ -4464,21 +4486,7 @@ public class CastService extends Service {
     private Notification buildNotification() {
         ensureChannel();
         String devName = device != null ? device.displayName() : "设备";
-        String st = stateLabel(state);
-        String text = restoring ? "正在恢复上次投屏…" : st;
-        if (!restoring) {
-            if (durMs > 0) {
-                text += " · " + fmtTime(posMs) + " / " + fmtTime(durMs);
-            } else if (posMs > 0) {
-                text += " · " + fmtTime(posMs);
-            }
-            int port = proxy.port();
-            if (port > 0) text += " · 代理 :" + port;
-            // 3.5.154：通知显示「后台自动连播中 · 下一集 第 N 集/标题」或「后台自动连播已停止：原因」。
-            if (chain != null && chain.message != null && !chain.message.isEmpty()) {
-                text += " · " + chain.message;
-            }
-        }
+        String text = notificationBody();
 
         /* 点击通知回到 App：播放页投屏回 SiteView；LanPortal 共享文件投屏回 App 主界面 */
         Intent open;
