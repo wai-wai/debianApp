@@ -228,6 +228,8 @@ public final class LanCastBridge {
         boolean prefetchOk;
         boolean nextSupported = true;
         String lastPromotedUri = "";
+        /** 3.5.165：由投屏历史换设备续播发起，销毁/结束时不得清理 3.5.164 中断上下文。 */
+        boolean historySwitch;
 
         Active(TokenMedia media, String url, long startedAt, String path, String kind, String udn, int playlistIndex,
                String subtitleMode, File subtitleFile, String subtitleName, String subtitleMime,
@@ -666,6 +668,7 @@ public final class LanCastBridge {
         r.startMsNote = spec.note;
         final String histId = resumePlan != null && !safeStr(resumePlan.histId).isEmpty()
                 ? resumePlan.histId : CastHistoryStore.newId("lp");
+        final boolean preserveHistoryOnFail = resumePlan != null && resumePlan.fromHistory;
         final long histStartAt = System.currentTimeMillis();
         if (ctx == null || file == null || !file.isFile() || mime == null || mime.isEmpty()
                 || kind == null || kind.isEmpty() || udn == null || udn.isEmpty()) {
@@ -679,20 +682,20 @@ public final class LanCastBridge {
             r.httpStatus = 400;
             r.error = pick.error;
             r.subtitleMode = "none";
-            recordLanFail(ctx, histId, r, "", "", udn, histStartAt, "failed", r.error);
+            if (!preserveHistoryOnFail) recordLanFail(ctx, histId, r, "", "", udn, histStartAt, "failed", r.error);
             return r;
         }
         if (PowerGuard.castBlockedByPower(ctx)) {
             r.httpStatus = 409;
             r.error = "低电保护中，已禁止新建投屏，请先充电或等电量恢复后再试";
-            recordLanFail(ctx, histId, r, "", "", udn, histStartAt, "low_battery", r.error);
+            if (!preserveHistoryOnFail) recordLanFail(ctx, histId, r, "", "", udn, histStartAt, "low_battery", r.error);
             return r;
         }
         CastService.Snapshot cur = CastService.currentSnapshot();
         if (cur != null && cur.active) {
             r.httpStatus = 409;
             r.error = "已有投屏会话进行中，请先停止当前投屏";
-            recordLanFail(ctx, histId, r, "", "", udn, histStartAt, "failed", r.error);
+            if (!preserveHistoryOnFail) recordLanFail(ctx, histId, r, "", "", udn, histStartAt, "failed", r.error);
             return r;
         }
         String ip = lanIp == null ? "" : lanIp.trim();
@@ -700,7 +703,7 @@ public final class LanCastBridge {
         if (ip == null || ip.isEmpty() || portalPort <= 0) {
             r.httpStatus = 503;
             r.error = "未找到手机局域网地址或内网服务台未启动";
-            recordLanFail(ctx, histId, r, "", "", udn, histStartAt, "failed", r.error);
+            if (!preserveHistoryOnFail) recordLanFail(ctx, histId, r, "", "", udn, histStartAt, "failed", r.error);
             return r;
         }
         DlnaSender.Device dev;
@@ -726,7 +729,7 @@ public final class LanCastBridge {
         if (dev == null) {
             r.httpStatus = 404;
             r.error = "投屏设备不在当前搜索列表中，请重新搜索后再试";
-            recordLanFail(ctx, histId, r, "", "", udn, histStartAt, "failed", r.error);
+            if (!preserveHistoryOnFail) recordLanFail(ctx, histId, r, "", "", udn, histStartAt, "failed", r.error);
             return r;
         }
         String token = randomHex(16);
@@ -801,6 +804,7 @@ public final class LanCastBridge {
             active = new Active(tm, url, System.currentTimeMillis(), rel, r.kind, udn, r.playlistIndex,
                     pick.mode, pick.file, pick.name, pick.mime, "zh-CN", subToken,
                     plFiles, plRels, plMimes, playMode, histId, ip, portalPort);
+            active.historySwitch = resumePlan != null && resumePlan.fromHistory;
             active.subtitleState = pick.file != null ? "loading" : "none";
             if (nextTm != null) {
                 active.nextMedia = nextTm;
@@ -851,9 +855,11 @@ public final class LanCastBridge {
             }
             r.httpStatus = 409;
             r.error = err;
-            recordLanFail(ctx, histId, r, CastManualStore.viewName(ctx, dev),
-                    dev.ip == null ? "" : dev.ip, udn, histStartAt,
-                    PowerGuard.castBlockedByPower(ctx) ? "low_battery" : "failed", err);
+            if (!preserveHistoryOnFail) {
+                recordLanFail(ctx, histId, r, CastManualStore.viewName(ctx, dev),
+                        dev.ip == null ? "" : dev.ip, udn, histStartAt,
+                        PowerGuard.castBlockedByPower(ctx) ? "low_battery" : "failed", err);
+            }
             return r;
         }
         r.ok = true;
@@ -1417,10 +1423,12 @@ public final class LanCastBridge {
         CastService.addListener(new CastService.Listener() {
             @Override public void onCastState(CastService.Snapshot snapshot) {
                 // 3.5.163：新会话已成功起播后清理旧的中断上下文（旧 token/Active 不再需要）。
+                // 3.5.165：历史换设备续播会话与中断上下文独立，不在此清理。
                 if (snapshot != null && snapshot.active && interrupted != null && active != null
-                        && interrupted.active != active) {
+                        && interrupted.active != active && !active.historySwitch) {
                     synchronized (LOCK) {
-                        if (active != null && interrupted != null && interrupted.active != active) {
+                        if (active != null && interrupted != null && interrupted.active != active
+                                && !active.historySwitch) {
                             interrupted = null;
                         }
                     }
@@ -1429,9 +1437,11 @@ public final class LanCastBridge {
 
             @Override public void onCastEnded(CastService.EndInfo end) {
                 String rawKind = end == null ? "" : end.kind;
+                boolean preserveInterrupted = end != null && end.preserveInterrupted;
                 synchronized (LOCK) {
                     String reason = endReason(end == null ? "" : end.kind);
                     Active cur = active;
+                    if (cur != null && cur.historySwitch) preserveInterrupted = true;
                     if (cur != null) {
                         DlnaSender.Device oldDev = cacheDevices.get(cur.udn);
                         String devName = oldDev != null ? oldDev.displayName() : cur.udn;
@@ -1439,11 +1449,15 @@ public final class LanCastBridge {
                         lastEnd = new LastEnd(reason, end == null || end.at <= 0 ? System.currentTimeMillis() : end.at,
                                 cur.media.filename, cur.path);
                         if ("interrupted".equals(rawKind)) {
-                            interrupted = new InterruptedState(cur, end, devName, devIp, oldDev);
-                        } else if (!"switch_failed".equals(rawKind)) {
+                            if (preserveInterrupted) {
+                                // 3.5.165：历史续播会话中断不改写 3.5.164 中断上下文。
+                            } else {
+                                interrupted = new InterruptedState(cur, end, devName, devIp, oldDev);
+                            }
+                        } else if (!preserveInterrupted && !"switch_failed".equals(rawKind)) {
                             interrupted = null;
                         }
-                    } else if (!"switch_failed".equals(rawKind)) {
+                    } else if (!preserveInterrupted && !"switch_failed".equals(rawKind)) {
                         interrupted = null;
                     }
                     active = null;
@@ -2695,6 +2709,447 @@ public final class LanCastBridge {
                 + (plan.paused ? " 并保持暂停…" : " 继续播放…");
         Log.i(TAG, "switch interrupted lan cast -> " + res.deviceName + " pos=" + plan.posMs
                 + " paused=" + plan.paused + " queue=" + plRels.size());
+        return res;
+    }
+
+    /** 3.5.165：历史「换设备续播」候选/切换结果。 */
+    static final class HistoryCandidatesResult {
+        boolean ok;
+        int httpStatus = 200;
+        String error = "";
+        boolean hasHistory;
+        boolean eligible;
+        boolean switchable;
+        String ineligibleReason = "";
+        String historyId = "";
+        String title = "";
+        String source = "";
+        String path = "";
+        String originalName = "";
+        String originalIp = "";
+        String originalUdn = "";
+        boolean originalOnline;
+        boolean originalOffline;
+        String originalNote = "";
+        String message = "";
+        long resumeMs;
+        long durationMs;
+        boolean resumeAdjusted;
+        String resumeNote = "";
+        int queueLength;
+        boolean autoNextEnabled;
+        boolean pageHasNext;
+        String nextRel = "";
+        boolean direct;
+        String kind = "";
+        List<CastDeviceSwitchPolicy.Candidate> candidates = new ArrayList<>();
+
+        boolean hasCandidates() {
+            return candidates != null && !candidates.isEmpty();
+        }
+    }
+
+    static final class HistorySwitchResult {
+        boolean ok;
+        int httpStatus = 200;
+        String error = "";
+        String message = "";
+        String historyId = "";
+        String deviceName = "";
+        String deviceIp = "";
+        String udn = "";
+        long resumeMs;
+        long durationMs;
+        boolean resumeAdjusted;
+        String resumeNote = "";
+        int queueLength;
+        String nextRel = "";
+        boolean direct;
+    }
+
+    private static File historyShareFile(Context ctx, File shareDir, String rel) {
+        File f = shareFileForRel(ctx, rel);
+        if (f != null && f.isFile()) return f;
+        if (shareDir != null && CastHistoryStore.existsInShare(shareDir, rel)) {
+            File s = new File(shareDir, rel.replace('\\', '/').trim());
+            if (s.isFile()) return s;
+        }
+        return null;
+    }
+
+    private static String normHistRel(String rel) {
+        String s = safeStr(rel).replace('\\', '/').trim();
+        while (s.startsWith("/")) s = s.substring(1);
+        return s;
+    }
+
+    private static List<CastDeviceSwitchPolicy.Candidate> historyDeviceCandidates(Context ctx) {
+        List<CastDeviceSwitchPolicy.Candidate> out = new ArrayList<>();
+        List<DeviceInfo> infos;
+        try { infos = discover(ctx, true, true); } catch (Throwable t) { infos = new ArrayList<>(); }
+        if (infos != null) {
+            for (DeviceInfo i : infos) {
+                if (i == null) continue;
+                String name = safeStr(i.displayName);
+                if (name.isEmpty()) name = safeStr(i.name);
+                if (name.isEmpty()) name = safeStr(i.originalName);
+                out.add(new CastDeviceSwitchPolicy.Candidate(safeStr(i.udn), name, safeStr(i.ip),
+                        i.online, i.manual, i.lastUsed, i.lastUsedAt, i.latencyMs));
+            }
+        }
+        return out;
+    }
+
+    /** 3.5.165：历史记录「换设备续播」候选查询（仅在线、排除原设备、别名优先、手动设备同池）。 */
+    static HistoryCandidatesResult historyCandidates(Context ctx, File shareDir, String historyId) {
+        HistoryCandidatesResult res = new HistoryCandidatesResult();
+        if (ctx == null || historyId == null || historyId.trim().isEmpty()) {
+            res.httpStatus = 400;
+            res.error = "缺少历史记录 id";
+            return res;
+        }
+        CastHistoryStore.Entry e;
+        try { e = CastHistoryStore.getSync(ctx, historyId); } catch (Throwable t) { e = null; }
+        if (e == null) {
+            res.httpStatus = 404;
+            res.error = "投屏历史记录不存在或已删除";
+            return res;
+        }
+        boolean exists = false;
+        File cur = null;
+        if ("lanportal".equals(e.source)) {
+            cur = historyShareFile(ctx, shareDir, e.path);
+            exists = cur != null && cur.isFile();
+        } else {
+            exists = CastHistorySwitchPolicy.isHttpUrl(e.mediaUrl);
+        }
+        CastHistorySwitchPolicy.HistoryItem item = CastHistoryStore.switchItem(e, exists);
+        CastHistorySwitchPolicy.ResumePlan plan = CastHistorySwitchPolicy.plan(item, exists,
+                CastService.isAutoNextEnabled(ctx));
+        res.ok = true;
+        res.hasHistory = true;
+        res.eligible = plan.eligible;
+        res.switchable = plan.eligible;
+        res.ineligibleReason = plan.ineligibleReason;
+        res.historyId = safeStr(e.id);
+        res.title = plan.label();
+        res.source = plan.source;
+        res.path = safeStr(e.path);
+        res.originalName = CastHistorySwitchPolicy.originalLabel(e.deviceName, e.udn, e.deviceIp);
+        res.originalIp = safeStr(e.deviceIp);
+        res.originalUdn = safeStr(e.udn);
+        res.resumeMs = plan.resumeMs;
+        res.durationMs = plan.durMs;
+        res.resumeAdjusted = plan.resumeAdjusted;
+        res.resumeNote = plan.resumeNote;
+        res.queueLength = plan.queue.size();
+        res.autoNextEnabled = plan.autoNextEnabled;
+        res.pageHasNext = plan.pageHasNext;
+        res.nextRel = plan.nextRel;
+        res.direct = plan.direct;
+        res.kind = plan.kind;
+        List<CastDeviceSwitchPolicy.Candidate> all = historyDeviceCandidates(ctx);
+        CastHistorySwitchPolicy.CandidateResult cr = CastHistorySwitchPolicy.candidates(
+                all, e.udn, e.deviceIp, e.deviceName);
+        res.candidates = cr.candidates;
+        res.originalOnline = cr.originalOnline;
+        res.originalOffline = cr.originalOffline;
+        res.originalNote = cr.originalNote;
+        if (!plan.eligible) {
+            res.message = plan.ineligibleReason;
+        } else if (!cr.hasCandidates()) {
+            res.message = CastHistorySwitchPolicy.noCandidatesMessage(cr);
+        } else {
+            res.message = "";
+        }
+        Log.i(TAG, "history candidates id=" + safeStr(historyId).length() + " eligible=" + plan.eligible
+                + " candidates=" + res.candidates.size() + " resumeMs=" + plan.resumeMs
+                + " originalOffline=" + cr.originalOffline);
+        return res;
+    }
+
+    /** 3.5.165：按历史记录向用户明确选择的新接收端续播（共享文件直连 / 影视站代理）。 */
+    static HistorySwitchResult historySwitch(Context ctx, File shareDir, String historyId, String targetUdn) {
+        HistorySwitchResult res = new HistorySwitchResult();
+        if (ctx == null || historyId == null || historyId.trim().isEmpty()) {
+            res.httpStatus = 400;
+            res.error = "缺少历史记录 id";
+            return res;
+        }
+        if (targetUdn == null || targetUdn.trim().isEmpty()) {
+            res.httpStatus = 400;
+            res.error = "请先选择要切换到的接收端";
+            return res;
+        }
+        CastHistoryStore.Entry e;
+        try { e = CastHistoryStore.getSync(ctx, historyId); } catch (Throwable t) { e = null; }
+        if (e == null) {
+            res.httpStatus = 404;
+            res.error = "投屏历史记录不存在或已删除";
+            return res;
+        }
+        boolean exists = true;
+        File curFile = null;
+        if ("lanportal".equals(e.source)) {
+            curFile = historyShareFile(ctx, shareDir, e.path);
+            exists = curFile != null && curFile.isFile();
+        } else {
+            exists = CastHistorySwitchPolicy.isHttpUrl(e.mediaUrl);
+        }
+        CastHistorySwitchPolicy.HistoryItem item = CastHistoryStore.switchItem(e, exists);
+        CastHistorySwitchPolicy.ResumePlan plan = CastHistorySwitchPolicy.plan(item, exists,
+                CastService.isAutoNextEnabled(ctx));
+        if (!plan.eligible) {
+            res.httpStatus = 409;
+            res.error = plan.ineligibleReason.isEmpty() ? "该历史记录不可换设备续播" : plan.ineligibleReason;
+            return res;
+        }
+        try {
+            if (PowerGuard.castBlockedByPower(ctx)) {
+                res.httpStatus = 409;
+                res.error = "低电保护中，已禁止新建投屏，请先充电或等电量恢复后再试";
+                return res;
+            }
+        } catch (Throwable ignored) {
+        }
+        CastService.Snapshot activeSnap = CastService.currentSnapshot();
+        Active curActive;
+        synchronized (LOCK) { curActive = active; }
+        if ((activeSnap != null && activeSnap.active) || curActive != null) {
+            res.httpStatus = 409;
+            res.error = "已有投屏会话进行中，请先停止当前投屏";
+            return res;
+        }
+        List<DeviceInfo> infos;
+        try { infos = discover(ctx, true, true); } catch (Throwable t) { infos = new ArrayList<>(); }
+        DeviceInfo ti = null;
+        if (infos != null) {
+            for (DeviceInfo i : infos) {
+                if (i != null && targetUdn.trim().equals(safeStr(i.udn))) { ti = i; break; }
+            }
+        }
+        if (ti == null) {
+            res.httpStatus = 404;
+            res.error = "目标接收端不在当前搜索列表中，请重新搜索后再试";
+            return res;
+        }
+        if (!ti.online) {
+            res.httpStatus = 409;
+            res.error = "目标接收端当前离线，请重新选择";
+            return res;
+        }
+        boolean sameOrig = CastDeviceSwitchPolicy.isSameDevice(ti.udn, ti.ip, e.udn, e.deviceIp);
+        if (!sameOrig && safeStr(e.udn).trim().isEmpty() && safeStr(e.deviceIp).trim().isEmpty()
+                && !safeStr(e.deviceName).trim().isEmpty()
+                && safeStr(e.deviceName).trim().equalsIgnoreCase(safeStr(ti.displayName).trim())) {
+            sameOrig = true;
+        }
+        if (sameOrig) {
+            res.httpStatus = 409;
+            res.error = "请选择其他在线的投屏接收端，不能选择原设备";
+            return res;
+        }
+        DlnaSender.Device target;
+        synchronized (LOCK) { target = cacheDevices.get(ti.udn); }
+        if (target == null) {
+            for (DlnaSender.Device m : CastManualStore.list(ctx)) {
+                if (m != null && deviceMatchesKey(m, ti.udn)) { target = m; break; }
+            }
+        }
+        if (target == null) {
+            res.httpStatus = 404;
+            res.error = "未找到目标接收端的控制信息，请重新搜索后再试";
+            return res;
+        }
+        String deviceLabel = safeStr(ti.displayName).trim();
+        if (deviceLabel.isEmpty()) deviceLabel = target.displayName();
+        if (deviceLabel == null || deviceLabel.trim().isEmpty()) deviceLabel = "新接收端";
+        Log.i(TAG, "history switch begin source=" + plan.source + " idLen=" + safeStr(e.id).length()
+                + " dest=" + deviceLabel + " resumeMs=" + plan.resumeMs + " queue=" + plan.queue.size());
+
+        if (plan.direct) {
+            if (curFile == null || !curFile.isFile()) {
+                res.httpStatus = 409;
+                res.error = "共享文件已不存在（可能已被删除或移动），无法换设备续播";
+                return res;
+            }
+            String lanIp = DlnaSender.pickLanIp();
+            int portalPort = LanPortal.port();
+            if (lanIp == null || lanIp.isEmpty() || portalPort <= 0) {
+                res.httpStatus = 503;
+                res.error = "未找到手机局域网地址或内网服务台未启动";
+                return res;
+            }
+            String curRel = normHistRel(e.path);
+            String curMime = mediaMimeForName(curFile.getName());
+            String kind = plan.kind;
+            List<File> plFiles = new ArrayList<>();
+            List<String> plRels = new ArrayList<>();
+            List<String> plMimes = new ArrayList<>();
+            for (String q : plan.queue) {
+                String rel = normHistRel(q);
+                if (rel.isEmpty() || plFiles.size() >= CastHistorySwitchPolicy.MAX_QUEUE) continue;
+                File f = historyShareFile(ctx, shareDir, rel);
+                if (f == null || !f.isFile()) continue;
+                plFiles.add(f);
+                plRels.add(rel);
+                plMimes.add(mediaMimeForName(f.getName()));
+            }
+            int idx = plRels.indexOf(curRel);
+            if (idx < 0) {
+                plFiles.add(0, curFile);
+                plRels.add(0, curRel);
+                plMimes.add(0, curMime);
+                idx = 0;
+                while (plFiles.size() > CastHistorySwitchPolicy.MAX_QUEUE) {
+                    plFiles.remove(plFiles.size() - 1);
+                    plRels.remove(plRels.size() - 1);
+                    plMimes.remove(plMimes.size() - 1);
+                }
+            } else {
+                plFiles.set(idx, curFile);
+                plMimes.set(idx, curMime);
+            }
+            CastDeviceSwitchPolicy.Plan rp = new CastDeviceSwitchPolicy.Plan();
+            rp.title = plan.title.isEmpty() ? curFile.getName() : plan.title;
+            rp.pageUrl = PAGE_URL;
+            rp.sourceUrl = "";
+            rp.direct = true;
+            rp.directMime = curMime;
+            rp.histSource = "lanportal";
+            rp.histPath = curRel;
+            rp.histId = safeStr(e.id);
+            rp.histTitle = rp.title;
+            rp.histPageUrl = PAGE_URL;
+            rp.histKind = kind;
+            rp.histPlayMode = plan.playMode;
+            rp.histPlaylistIndex = idx;
+            rp.histQueue = new ArrayList<>(plRels);
+            rp.posMs = plan.resumeMs;
+            rp.durMs = plan.durMs;
+            rp.paused = false;
+            rp.volume = plan.volume;
+            rp.volumeKnown = plan.volumeKnown;
+            rp.muted = plan.muted;
+            rp.nextRel = plan.nextRel;
+            rp.nextTitle = plan.nextTitle;
+            rp.queueLength = plRels.size();
+            rp.hasNextClue = !plan.nextRel.isEmpty();
+            rp.autoNextEnabled = plan.autoNextEnabled;
+            rp.pageHasNext = plan.pageHasNext;
+            rp.fromHistory = true;
+            StartResult r = startCast(ctx, curFile, curRel, curMime, kind, plan.resumeMs, target.udn,
+                    lanIp, portalPort, idx, "auto", null, "", "", "", plFiles, plRels, plMimes,
+                    plan.playMode, rp);
+            if (!r.ok) {
+                res.httpStatus = r.httpStatus;
+                res.error = r.error == null || r.error.trim().isEmpty()
+                        ? "启动历史续播失败，原历史记录已保留，请稍后重试" : r.error;
+                return res;
+            }
+            // 原接收端 best-effort 停止（离线/冻结忽略，不阻断新接收端起播）。
+            final DlnaSender.Device oldDev;
+            DlnaSender.Device tmp = null;
+            synchronized (LOCK) { tmp = cacheDevices.get(safeStr(e.udn)); }
+            if (tmp == null) {
+                for (DlnaSender.Device m : CastManualStore.list(ctx)) {
+                    if (m != null && deviceMatchesKey(m, safeStr(e.udn))) { tmp = m; break; }
+                }
+            }
+            oldDev = tmp;
+            if (oldDev != null && !oldDev.udn.equals(target.udn)) {
+                Thread stopOld = new Thread(() -> {
+                    try { DlnaSender.stop(oldDev); } catch (Throwable ignored) {}
+                }, "cast-history-stop-old");
+                stopOld.setDaemon(true);
+                stopOld.start();
+            }
+            res.ok = true;
+            res.historyId = safeStr(e.id);
+            res.deviceName = deviceLabel;
+            res.deviceIp = safeStr(target.ip);
+            res.udn = safeStr(target.udn);
+            res.resumeMs = plan.resumeMs;
+            res.durationMs = plan.durMs;
+            res.resumeAdjusted = plan.resumeAdjusted;
+            res.resumeNote = plan.resumeNote;
+            res.queueLength = plRels.size();
+            res.nextRel = plan.nextRel;
+            res.direct = true;
+            res.message = "正在切换到 " + deviceLabel + " 续播…";
+            Log.i(TAG, "history switch lanportal ok dest=" + deviceLabel + " idx=" + idx
+                    + " queue=" + plRels.size() + " resumeMs=" + plan.resumeMs);
+            return res;
+        }
+
+        // 影视站/代理历史：按保存的媒体源地址重新建立代理会话并走续播序列。
+        String mediaKind = plan.mediaKind;
+        if (mediaKind.isEmpty()) mediaKind = CastMediaProxy.kindForUrl(plan.mediaUrl);
+        DlnaSender.MediaInfo info = new DlnaSender.MediaInfo();
+        info.url = plan.mediaUrl;
+        info.kind = mediaKind;
+        info.title = plan.title;
+        info.pageUrl = plan.pageUrl;
+        info.currentMs = plan.resumeMs;
+        info.durationMs = plan.durMs;
+        CastDeviceSwitchPolicy.Plan rp = new CastDeviceSwitchPolicy.Plan();
+        rp.title = plan.title;
+        rp.pageUrl = plan.pageUrl;
+        rp.sourceUrl = plan.mediaUrl;
+        rp.direct = false;
+        rp.directMime = "";
+        rp.histSource = plan.source.isEmpty() ? "maccms" : plan.source;
+        rp.histPath = "";
+        rp.histId = safeStr(e.id);
+        rp.histTitle = plan.title;
+        rp.histPageUrl = plan.pageUrl;
+        rp.histKind = plan.kind;
+        rp.histPlayMode = plan.playMode;
+        rp.histPlaylistIndex = plan.playlistIndex;
+        rp.histQueue = new ArrayList<>(plan.queue);
+        rp.posMs = plan.resumeMs;
+        rp.durMs = plan.durMs;
+        rp.paused = false;
+        rp.volume = plan.volume;
+        rp.volumeKnown = plan.volumeKnown;
+        rp.muted = plan.muted;
+        rp.nextRel = plan.nextRel;
+        rp.nextTitle = plan.nextTitle;
+        rp.queueLength = plan.queue.size();
+        rp.hasNextClue = plan.pageHasNext || !plan.nextRel.isEmpty();
+        rp.autoNextEnabled = plan.autoNextEnabled;
+        rp.pageHasNext = plan.pageHasNext;
+        rp.fromHistory = true;
+        boolean started;
+        try {
+            started = CastService.startCastProxyWithResume(ctx, info, target, plan.mediaUa, plan.pageUrl,
+                    plan.title, rp.histSource, "", safeStr(e.id), plan.kind, plan.playMode,
+                    plan.queue, plan.playlistIndex, rp);
+        } catch (Throwable t) {
+            started = false;
+        }
+        if (!started) {
+            res.httpStatus = 409;
+            res.error = PowerGuard.castBlockedByPower(ctx)
+                    ? "低电保护中，已禁止新建投屏，请先充电或等电量恢复后再试"
+                    : "启动历史续播失败，原历史记录已保留，请稍后重试";
+            return res;
+        }
+        res.ok = true;
+        res.historyId = safeStr(e.id);
+        res.deviceName = deviceLabel;
+        res.deviceIp = safeStr(target.ip);
+        res.udn = safeStr(target.udn);
+        res.resumeMs = plan.resumeMs;
+        res.durationMs = plan.durMs;
+        res.resumeAdjusted = plan.resumeAdjusted;
+        res.resumeNote = plan.resumeNote;
+        res.queueLength = plan.queue.size();
+        res.nextRel = plan.nextRel;
+        res.direct = false;
+        res.message = "正在切换到 " + deviceLabel + " 续播…";
+        Log.i(TAG, "history switch proxy ok dest=" + deviceLabel + " resumeMs=" + plan.resumeMs
+                + " kind=" + mediaKind);
         return res;
     }
 

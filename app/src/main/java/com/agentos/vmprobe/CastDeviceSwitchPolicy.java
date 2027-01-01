@@ -91,6 +91,8 @@ public final class CastDeviceSwitchPolicy {
         /** 3.5.164：AutoNext 开关与页面下一集线索（中断持久化续播）。 */
         public boolean autoNextEnabled = true;
         public boolean pageHasNext;
+        /** 3.5.165：本次续播来自投屏历史「换设备续播」，与 3.5.164 中断上下文相互独立。 */
+        public boolean fromHistory;
 
         public String targetState() {
             return paused ? "PAUSED_PLAYBACK" : "PLAYING";

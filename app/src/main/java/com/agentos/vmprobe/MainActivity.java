@@ -27337,6 +27337,214 @@ public class MainActivity extends Activity {
         return s == null || s.trim().isEmpty() ? dft : s.trim();
     }
 
+    /** 3.5.165：主 App 首页「最近投屏历史」——列出最近投屏记录，支持对可续播项「换设备续播」。 */
+    private boolean homeHistorySwitchable(CastHistoryStore.Entry e) {
+        if (e == null) return false;
+        String kind = CastHistoryStore.normalizeKind(e.kind, e.path);
+        if ("image".equals(kind)) return false;
+        if ("lanportal".equals(e.source)) {
+            return CastHistoryStore.existsInShare(new File(getFilesDir(), "rootfs/root/share"), e.path);
+        }
+        if ("maccms".equals(e.source)) return CastHistorySwitchPolicy.isHttpUrl(e.mediaUrl);
+        return false;
+    }
+
+    private String homeFmtMs(long ms) {
+        long s = Math.max(0, ms / 1000);
+        return (s / 60) + ":" + String.format(Locale.ROOT, "%02d", s % 60);
+    }
+
+    private void showHomeCastHistoryDialog() {
+        toast("正在读取投屏历史…");
+        CastHistoryStore.listAsync(this, 15, list -> {
+            if (isFinishing() || isDestroyed()) return;
+            LinearLayout root = new LinearLayout(this);
+            root.setOrientation(LinearLayout.VERTICAL);
+            int pad = dp(16);
+            root.setPadding(pad, pad, pad, pad);
+            TextView head = new TextView(this);
+            head.setTextSize(13);
+            head.setTextColor(DIM);
+            head.setPadding(0, 0, 0, dp(8));
+            head.setText("最近投屏（最多保留 30 条）\n共享文件/影视站视频音频历史可点「换设备续播」，切换后以静音 / 音量 0 按原进度继续。");
+            root.addView(head);
+            if (list == null || list.isEmpty()) {
+                TextView empty = new TextView(this);
+                empty.setTextSize(14);
+                empty.setText("暂无投屏记录。\n完成一次投屏后，最近 30 条记录会保存在这里。");
+                root.addView(empty);
+            } else {
+                SimpleDateFormat fmt = new SimpleDateFormat("MM-dd HH:mm", Locale.getDefault());
+                int n = Math.min(list.size(), 15);
+                for (int i = 0; i < n; i++) {
+                    CastHistoryStore.Entry e = list.get(i);
+                    if (e == null) continue;
+                    String titleText = e.title == null || e.title.trim().isEmpty()
+                            ? (e.path == null || e.path.trim().isEmpty() ? "未命名内容" : e.path) : e.title;
+                    StringBuilder sb = new StringBuilder();
+                    sb.append(i + 1).append(". ").append(titleText).append("\n");
+                    sb.append(CastHistoryStore.sourceLabel(e.source)).append(" · ")
+                            .append(e.deviceName == null || e.deviceName.isEmpty() ? "未知设备" : e.deviceName)
+                            .append(" · ").append(CastHistoryStore.resultLabel(e.result)).append("\n");
+                    String timeText = e.startAt > 0 ? fmt.format(new Date(e.startAt)) : "时间未知";
+                    sb.append(timeText).append(" · 时长 ").append(homeFmtMs(Math.max(0, e.durationMs)));
+                    String kind = CastHistoryStore.normalizeKind(e.kind, e.path);
+                    if (CastResumePolicy.isResumeable(kind, e.positionMs, e.mediaDurationMs)) {
+                        sb.append(" · 上次进度 ").append(homeFmtMs(e.positionMs));
+                    }
+                    sb.append("\n");
+                    if (e.reason != null && !e.reason.trim().isEmpty()
+                            && !"stopped".equals(e.result) && !"completed".equals(e.result)) {
+                        sb.append("原因：").append(e.reason.trim()).append("\n");
+                    }
+                    TextView tv = new TextView(this);
+                    tv.setTextSize(14);
+                    tv.setPadding(0, dp(8), 0, dp(4));
+                    tv.setText(sb.toString());
+                    root.addView(tv);
+                    if (homeHistorySwitchable(e)) {
+                        Button sw = new Button(this);
+                        sw.setText("换设备续播");
+                        sw.setAllCaps(false);
+                        sw.setTextSize(13);
+                        sw.setOnClickListener(v -> showHomeHistorySwitchDialog(e));
+                        root.addView(sw);
+                    }
+                }
+                if (list.size() > n) {
+                    TextView more = new TextView(this);
+                    more.setTextSize(13);
+                    more.setText("…仅显示最近 " + n + " 条");
+                    root.addView(more);
+                }
+            }
+            ScrollView sv = new ScrollView(this);
+            sv.addView(root);
+            AlertDialog.Builder b = new AlertDialog.Builder(this)
+                    .setTitle("最近投屏历史")
+                    .setView(sv)
+                    .setNegativeButton("关闭", null)
+                    .setPositiveButton("刷新", (d, w) -> showHomeCastHistoryDialog());
+            if (list != null && !list.isEmpty()) {
+                b.setNeutralButton("清空历史", (d, w) -> CastHistoryStore.clearAsync(this, ok ->
+                        toast(ok ? "已清空投屏历史" : "清空投屏历史失败")));
+            }
+            b.show();
+        });
+    }
+
+    private void showHomeHistorySwitchDialog(CastHistoryStore.Entry entry) {
+        if (entry == null || entry.id == null || entry.id.isEmpty()) return;
+        toast("正在搜索在线接收端…");
+        final android.content.Context app = getApplicationContext();
+        final String historyId = entry.id;
+        new Thread(() -> {
+            LanCastBridge.HistoryCandidatesResult r;
+            try { r = LanCastBridge.historyCandidates(app, null, historyId); } catch (Throwable t) { r = null; }
+            final LanCastBridge.HistoryCandidatesResult rr = r;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (rr == null || !rr.ok) {
+                    new AlertDialog.Builder(this).setTitle("换设备续播")
+                            .setMessage("读取在线接收端失败：" + (rr == null || rr.error == null || rr.error.isEmpty()
+                                    ? "请稍后重试" : rr.error))
+                            .setPositiveButton("关闭", null).show();
+                    return;
+                }
+                if (!rr.eligible) {
+                    new AlertDialog.Builder(this).setTitle("换设备续播")
+                            .setMessage("无法换设备续播：" + (rr.ineligibleReason.isEmpty() ? "该历史记录不可续播" : rr.ineligibleReason))
+                            .setPositiveButton("关闭", null).show();
+                    return;
+                }
+                StringBuilder sb = new StringBuilder();
+                sb.append("历史：").append(rr.title.isEmpty()
+                        ? (entry.path == null ? "未命名内容" : entry.path) : rr.title).append("\n");
+                sb.append("原设备：").append(rr.originalNote == null || rr.originalNote.isEmpty()
+                        ? (rr.originalName.isEmpty() ? "未知设备" : rr.originalName) : rr.originalNote).append("\n");
+                if (rr.resumeMs > 0) sb.append("续播位置：").append(homeFmtMs(rr.resumeMs)).append("（按历史进度继续）\n");
+                else sb.append("续播位置：从头播放").append(rr.resumeNote.isEmpty() ? "" : "（" + rr.resumeNote + "）").append("\n");
+                if (rr.queueLength > 1) {
+                    sb.append("播放队列：共 ").append(rr.queueLength).append(" 项")
+                            .append(rr.nextRel.isEmpty() ? "" : "，下一项 " + rr.nextRel).append("\n");
+                }
+                sb.append("自动连播：").append(rr.autoNextEnabled ? "开启" : "关闭")
+                        .append("\n切换后将以静音 / 音量 0 起播。");
+                if (!rr.hasCandidates()) {
+                    String noMsg = rr.message == null || rr.message.isEmpty()
+                            ? "当前没有其他在线的 DLNA 接收端，请检查设备电源和 Wi-Fi 后再试" : rr.message;
+                    new AlertDialog.Builder(this).setTitle("没有可用的接收端")
+                            .setMessage(sb.toString() + "\n\n" + noMsg)
+                            .setPositiveButton("关闭", null).show();
+                    return;
+                }
+                final String[] labels = new String[rr.candidates.size()];
+                final String[] udns = new String[rr.candidates.size()];
+                LinearLayout box = new LinearLayout(this);
+                box.setOrientation(LinearLayout.VERTICAL);
+                int pad = dp(18);
+                box.setPadding(pad, dp(8), pad, dp(8));
+                TextView msg = new TextView(this);
+                msg.setTextSize(14f);
+                msg.setText(sb.toString());
+                box.addView(msg);
+                final android.widget.RadioGroup rg = new android.widget.RadioGroup(this);
+                rg.setOrientation(LinearLayout.VERTICAL);
+                for (int i = 0; i < rr.candidates.size(); i++) {
+                    CastDeviceSwitchPolicy.Candidate c = rr.candidates.get(i);
+                    udns[i] = c.udn;
+                    labels[i] = c.label() + (c.ip.isEmpty() ? "" : "（" + c.ip + "）")
+                            + (c.manual ? " · 手动" : "") + (c.latencyMs > 0 ? " · " + c.latencyMs + " ms" : "");
+                    android.widget.RadioButton rb = new android.widget.RadioButton(this);
+                    rb.setId(1001 + i);
+                    rb.setText(labels[i]);
+                    rb.setTextSize(14f);
+                    rb.setPadding(0, dp(4), 0, dp(4));
+                    rg.addView(rb);
+                }
+                if (rr.candidates.size() > 0) rg.check(1001);
+                box.addView(rg);
+                ScrollView sv = new ScrollView(this);
+                sv.addView(box);
+                new AlertDialog.Builder(this)
+                        .setTitle("换设备续播")
+                        .setView(sv)
+                        .setPositiveButton("开始续播", (d, w) -> {
+                            int cid = rg.getCheckedRadioButtonId();
+                            int idx = cid >= 1001 ? cid - 1001 : 0;
+                            idx = Math.max(0, Math.min(idx, udns.length - 1));
+                            startHomeHistorySwitch(entry.id, udns[idx], labels[idx]);
+                        })
+                        .setNegativeButton("取消", null).show();
+            });
+        }, "home-history-candidates").start();
+    }
+
+    private void startHomeHistorySwitch(String historyId, String udn, String label) {
+        String nm = label == null ? "新接收端" : label;
+        int p = nm.indexOf('（');
+        if (p > 0) nm = nm.substring(0, p);
+        final String devName = nm;
+        toast("正在切换到 " + devName + " 续播…");
+        final android.content.Context app = getApplicationContext();
+        new Thread(() -> {
+            LanCastBridge.HistorySwitchResult r;
+            try { r = LanCastBridge.historySwitch(app, null, historyId, udn); } catch (Throwable t) { r = null; }
+            final LanCastBridge.HistorySwitchResult rr = r;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (rr != null && rr.ok) {
+                    StringBuilder msg = new StringBuilder(rr.message == null ? ("正在切换到 " + devName + " 续播…") : rr.message);
+                    if (rr.resumeMs > 0) msg.append("（从 ").append(homeFmtMs(rr.resumeMs)).append(" 继续，静音起播）");
+                    toast(msg.toString());
+                } else {
+                    String err = rr == null || rr.error == null || rr.error.isEmpty() ? "请稍后重试" : rr.error;
+                    toast("换设备续播失败：" + err + "；原历史记录已保留");
+                }
+            });
+        }, "home-history-switch").start();
+    }
+
     private void showLanPortalDialog() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -27401,6 +27609,7 @@ public class MainActivity extends Activity {
         AlertDialog dlg = new AlertDialog.Builder(this)
                 .setTitle("电脑访问 · 内网服务台")
                 .setView(box)
+                .setNeutralButton("最近投屏历史", (d, w) -> showHomeCastHistoryDialog())
                 .setPositiveButton("关闭", null)
                 .create();
 

@@ -576,6 +576,15 @@ public final class LanPortal {
                 handleCastHistory(out, h, query);
                 return;
             }
+            /* 3.5.165：投屏历史「换设备续播」——候选在线接收端（排除原设备）与按历史续播 */
+            if ("GET".equals(method) && "/api/cast/history/switch/candidates".equals(path)) {
+                handleCastHistorySwitchCandidates(out, h, query);
+                return;
+            }
+            if ("POST".equals(method) && "/api/cast/history/switch".equals(path)) {
+                handleCastHistorySwitch(in, out, h, hd);
+                return;
+            }
             if ("POST".equals(method) && "/api/cast/history/delete".equals(path)) {
                 handleCastHistoryDelete(in, out, h, hd);
                 return;
@@ -1028,13 +1037,26 @@ public final class LanPortal {
                 .append(".rc-acts{display:flex;gap:7px;flex-wrap:wrap;margin-top:4px}.rc-empty{display:none;color:#8791a5;font-size:13px;padding:10px 0}.rc-empty.show{display:block}")
                 .append(".rc-msg{margin-top:8px;font-size:13px;color:#2456d6;line-height:1.55;min-height:0;word-break:break-all}.rc-msg.err{color:#c62828}")
                 .append(".rc-del{background:transparent;color:#8791a5;border:1px solid #d9e1ef;border-radius:10px;padding:6px 11px;font-size:12px;min-height:36px;cursor:pointer}")
-                .append("@media (prefers-color-scheme:dark){.rc-card{background:#131a24;border-color:#263140;box-shadow:0 8px 24px rgba(0,0,0,.35)}.rc-row{border-color:#263140}.rc-sub,.rc-meta,.rc-empty{color:#95a3b8}.rc-btn.gray{background:#334155}.rc-del{color:#95a3b8;border-color:#334155}.rc-badge.stopped{background:#334155;color:#cbd5e1}.rc-badge.playing{background:#1e3a8a;color:#bfdbfe}}")
+                .append(".rc-modal{position:fixed;inset:0;background:rgba(15,23,42,.55);display:none;align-items:center;justify-content:center;z-index:9999;padding:16px}.rc-modal.show{display:flex}")
+                .append(".rc-modal-box{background:#fff;color:#1f2937;border-radius:18px;max-width:430px;width:100%;max-height:82vh;overflow:auto;padding:18px;box-shadow:0 18px 48px rgba(0,0,0,.28)}")
+                .append(".rc-modal-box h3{margin:0 0 8px;font-size:16px;word-break:break-all}.rc-modal-note{font-size:13px;color:#657086;line-height:1.6;margin:6px 0;white-space:pre-line;word-break:break-all}")
+                .append(".rc-modal-sel{width:100%;min-height:42px;border:1px solid #cfd8e8;border-radius:11px;padding:8px;font-size:13.5px;margin:10px 0;background:#fff;color:#1f2937}")
+                .append(".rc-modal-acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:12px}")
+                .append("@media (prefers-color-scheme:dark){.rc-card{background:#131a24;border-color:#263140;box-shadow:0 8px 24px rgba(0,0,0,.35)}.rc-row{border-color:#263140}.rc-sub,.rc-meta,.rc-empty{color:#95a3b8}.rc-btn.gray{background:#334155}.rc-del{color:#95a3b8;border-color:#334155}.rc-badge.stopped{background:#334155;color:#cbd5e1}.rc-badge.playing{background:#1e3a8a;color:#bfdbfe}.rc-modal-box{background:#131a24;color:#e2e8f0}.rc-modal-note{color:#95a3b8}.rc-modal-sel{background:#0f172a;color:#e2e8f0;border-color:#334155}}")
                 .append("</style>");
         sb.append("<div class=\"rc-card\" id=\"recentCastCard\" data-limit=\"30\">")
                 .append("<div class=\"rc-head\"><b>最近投屏</b><span class=\"rc-meta\" id=\"recentCastMeta\">最多保留 30 条</span><button type=\"button\" class=\"rc-btn gray\" id=\"recentCastClear\">清空记录</button></div>")
                 .append("<div id=\"recentCastList\"></div>")
                 .append("<div class=\"rc-empty\" id=\"recentCastEmpty\">暂无投屏记录</div>")
-                .append("<div class=\"rc-msg\" id=\"recentCastMsg\"></div></div>");
+                .append("<div class=\"rc-msg\" id=\"recentCastMsg\"></div></div>")
+                .append("<div class=\"rc-modal\" id=\"rcSwitchModal\"><div class=\"rc-modal-box\">")
+                .append("<h3 id=\"rcSwitchTitle\">换设备续播</h3>")
+                .append("<div class=\"rc-modal-note\" id=\"rcSwitchInfo\"></div>")
+                .append("<select class=\"rc-modal-sel\" id=\"rcSwitchSel\"></select>")
+                .append("<div class=\"rc-modal-note\" id=\"rcSwitchNote\"></div>")
+                .append("<div class=\"rc-modal-acts\"><button type=\"button\" class=\"rc-btn gray\" id=\"rcSwitchCancel\">取消</button>")
+                .append("<button type=\"button\" class=\"rc-btn\" id=\"rcSwitchGo\">开始续播</button></div>")
+                .append("</div></div>");
         sb.append("<script>(function(){")
                 .append("var listEl=document.getElementById('recentCastList'),emptyEl=document.getElementById('recentCastEmpty'),metaEl=document.getElementById('recentCastMeta'),clearEl=document.getElementById('recentCastClear'),msgEl=document.getElementById('recentCastMsg');if(!listEl)return;")
                 .append("var rows=[],busy=false;function el(tag,cls,txt){var e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e;}function show(m,err){if(!msgEl)return;msgEl.textContent=m||'';msgEl.className='rc-msg'+(err?' err':'');}")
@@ -1051,9 +1073,16 @@ public final class LanPortal {
                 .append("var acts=el('div','rc-acts');")
                 .append("if(it.source==='lanportal'&&it.path){var res=Number(it.resumeMs||0);var isA=(it.kind==='audio'||it.isAudio);var canResume=it.resumeable&&res>0&&it.exists;if(!it.exists){var miss=el('span','rc-sub','文件已删除');acts.appendChild(miss);}if(canResume){var rb=el('button','rc-btn',isA?'接着听':'接着看');rb.type='button';rb.onclick=function(){replay(it,false);};acts.appendChild(rb);var ob=el('button','rc-btn gray','从头播放');ob.type='button';ob.onclick=function(){replay(it,true);};acts.appendChild(ob);}else{var rb2=el('button','rc-btn'+(it.exists?'':' gray'),'再投');rb2.type='button';rb2.onclick=function(){replay(it,true);};acts.appendChild(rb2);}}")
                 .append("if(it.source==='maccms'&&it.pageUrl&&/^https?:\\/\\//i.test(it.pageUrl)){var a=el('a','rc-btn gray','打开页面');a.href=it.pageUrl;a.target='_blank';a.rel='noopener';acts.appendChild(a);}")
+                .append("if(it.switchable){var swb=el('button','rc-btn gray','换设备续播');swb.type='button';swb.onclick=function(){openSwitch(it);};acts.appendChild(swb);}")
                 .append("var db=el('button','rc-del','删除');db.type='button';db.setAttribute('data-del',it.id||'');db.onclick=function(){del(it);};acts.appendChild(db);row.appendChild(acts);listEl.appendChild(row);})(rows[i]);}}")
                 .append("async function load(){try{var r=await fetch('/api/cast/history?limit=30',{cache:'no-store'});var j=await r.json();if(!j||!j.ok){show((j&&j.error)||'读取投屏历史失败',true);return;}render(j);}catch(e){show('无法连接内网服务台，读取投屏历史失败',true);}}")
                 .append("async function replay(it,fromStart){if(busy)return;if(!it||!it.path){show('缺少共享文件路径，无法再投',true);return;}if(!it.exists){show('共享文件已不存在（可能已被删除或移动），无法再投：'+(it.path||''),true);return;}busy=true;show('正在检查共享文件和投屏设备…');try{var dr=await fetch('/api/cast/devices?refresh=1&probe=1',{cache:'no-store'});var dj=await dr.json();if(!dj||!dj.ok){busy=false;show((dj&&dj.error)||'读取投屏设备失败，无法再投',true);return;}var ds=dj.devices||[],dev=null;for(var i=0;i<ds.length;i++){if(it.udn&&ds[i].udn===it.udn){dev=ds[i];break;}}if(!dev&&it.deviceName){for(var k=0;k<ds.length;k++){if(ds[k].displayName===it.deviceName||ds[k].name===it.deviceName||ds[k].alias===it.deviceName){dev=ds[k];break;}}}if(!dev){busy=false;show('未找到上次投屏设备「'+(it.deviceName||'未知设备')+'」，请确认设备已开机并与手机在同一 Wi-Fi，或重新搜索设备后再试。',true);return;}if(dev.online===false){busy=false;show('上次投屏设备「'+(dev.displayName||dev.name||it.deviceName||'未知设备')+'」当前离线，请检查电视/接收端电源和网络后再试。',true);return;}var res=Number(it.resumeMs||0);var resumeMs=(fromStart||!it.resumeable||res<=0)?0:res;var isA=(it.kind==='audio'||it.isAudio);var body='path='+encodeURIComponent(it.path)+'&udn='+encodeURIComponent(dev.udn)+'&startMs='+encodeURIComponent(String(resumeMs))+'&playlistIndex=';var q=(isA&&Array.isArray(it.queue))?it.queue:[];var qi=q.indexOf(it.path);if(q.length&&qi>=0){var md=it.playMode||'seq';var nr='';if(q.length>1){if(md==='one')nr=it.path;else if(md==='seq'||md==='list')nr=q[(qi+1)%q.length];else nr=q[Math.floor(Math.random()*q.length)];if(nr===it.path)nr='';}body+=encodeURIComponent(String(qi))+'&playlist='+encodeURIComponent(q.join('\\n'))+'&mode='+encodeURIComponent(md)+'&nextRel='+encodeURIComponent(nr);}else{body+='-1';}body+='&subtitle='+encodeURIComponent(subSelVal());var sr=await fetch('/api/cast/start',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body});var sj=await sr.json();busy=false;if(!sj||!sj.ok){show((sj&&sj.error)||'重新投屏失败，请稍后重试',true);return;}var resumeTxt=(sj.resumedFromMs>0&&!sj.startMsIgnored)?(' · 已从 '+fmtDur(sj.resumedFromMs)+(isA?' 接着听':' 继续')):'';if(sj.startMsIgnored&&sj.startMsNote)resumeTxt+=' · '+sj.startMsNote;show('已重新投屏到 '+(sj.device||'电视')+(sj.deviceIp?'（'+sj.deviceIp+'）':'')+' · '+(sj.filename||it.title||it.path)+resumeTxt);}catch(e){busy=false;show('无法连接内网服务台，重新投屏失败',true);}}")
+                .append("var swModal=document.getElementById('rcSwitchModal'),swTitle=document.getElementById('rcSwitchTitle'),swInfo=document.getElementById('rcSwitchInfo'),swSel=document.getElementById('rcSwitchSel'),swNote=document.getElementById('rcSwitchNote'),swGo=document.getElementById('rcSwitchGo'),swCancel=document.getElementById('rcSwitchCancel');var swCurrent=null,swCand=[],swBusy=false;")
+                .append("function closeSwitch(){if(swBusy)return;if(swModal)swModal.classList.remove('show');swCurrent=null;swCand=[];}")
+                .append("function openSwitch(it){if(!it||!it.id)return;swCurrent=it;swCand=[];swBusy=false;swTitle.textContent='换设备续播 · '+(it.title||it.path||'未命名内容');swInfo.textContent='正在搜索其他在线的投屏接收端…';swNote.textContent='';swSel.innerHTML='';swSel.style.display='none';swGo.style.display='none';swGo.disabled=true;swModal.classList.add('show');loadSwitch();}")
+                .append("async function loadSwitch(){if(!swCurrent)return;var cur=swCurrent;swNote.textContent='正在搜索…';swGo.style.display='none';swGo.disabled=true;swSel.style.display='none';try{var r=await fetch('/api/cast/history/switch/candidates?id='+encodeURIComponent(cur.id),{cache:'no-store'});var j=await r.json();if(!swCurrent||swCurrent!==cur)return;if(!j||!j.ok){swNote.textContent=(j&&j.error)||'读取在线接收端失败，请稍后重试';return;}swCand=j.candidates||[];if(!j.eligible){swInfo.textContent='历史：'+(j.title||cur.title||'');swNote.textContent=j.ineligibleReason||'该历史记录不可换设备续播';return;}var lines=[];lines.push('原设备：'+(j.originalNote||j.originalName||'未知设备'));var rr=Number(j.resumeMs||0);if(rr>0){lines.push('续播位置：'+fmtDur(rr));}else{lines.push('续播位置：从头播放'+(j.resumeNote?('（'+j.resumeNote+'）'):''));}if(Number(j.queueLength||0)>1){lines.push('播放队列：共 '+j.queueLength+' 项'+(j.nextRel?('，下一项 '+j.nextRel):''));}lines.push('自动连播：'+(j.autoNextEnabled?'开启':'关闭'));lines.push('切换后将以静音 / 音量 0 起播，避免突然出声');swInfo.textContent=lines.join('\\n');if(!swCand.length){swNote.textContent=j.message||'当前没有其他在线的 DLNA 接收端，请检查设备电源和 Wi-Fi 后再试';return;}swSel.innerHTML='';for(var i=0;i<swCand.length;i++){var c=swCand[i]||{};var o=document.createElement('option');o.value=c.udn||'';o.textContent=(c.name||c.ip||c.udn||'未知设备')+(c.ip?('（'+c.ip+'）'):'')+(c.manual?' · 手动':'')+(c.latencyMs>0?' · '+c.latencyMs+' ms':'');swSel.appendChild(o);}swSel.style.display='block';swGo.style.display='inline-flex';swGo.disabled=false;swNote.textContent='请选择一个在线接收端开始续播';}catch(e){swNote.textContent='无法连接内网服务台，读取在线接收端失败，请稍后重试';}}")
+                .append("async function startSwitch(){if(swBusy||!swCurrent)return;var udn=swSel.value;if(!udn){swNote.textContent='请先选择要切换到的接收端';return;}var sel=swSel.options[swSel.selectedIndex];var nm=sel?sel.textContent.split('（')[0]:'新接收端';swBusy=true;swGo.disabled=true;swNote.textContent='正在切换到 '+nm+' 续播…';try{var r=await fetch('/api/cast/history/switch',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'id='+encodeURIComponent(swCurrent.id)+'&udn='+encodeURIComponent(udn)});var j=await r.json();if(!j||!j.ok){swBusy=false;swGo.disabled=false;swNote.textContent=(j&&j.error)||'历史续播失败，原历史记录已保留，请稍后重试';return;}var msg=j.message||('正在切换到 '+nm+' 续播…');swBusy=false;swModal.classList.remove('show');swCurrent=null;show(msg);setTimeout(load,1200);setTimeout(load,2600);}catch(e){swBusy=false;swGo.disabled=false;swNote.textContent='无法连接内网服务台，历史续播失败，原历史记录已保留';}}")
+                .append("if(swCancel)swCancel.onclick=closeSwitch;if(swGo)swGo.onclick=startSwitch;if(swModal)swModal.addEventListener('click',function(e){if(e.target===swModal)closeSwitch();});")
                 .append("async function del(it){if(!it||!it.id)return;try{var r=await fetch('/api/cast/history/delete',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'id='+encodeURIComponent(it.id)});var j=await r.json();if(!j||!j.ok){show((j&&j.error)||'删除投屏历史失败',true);return;}show('已删除 1 条投屏记录');await load();}catch(e){show('无法连接内网服务台，删除投屏历史失败',true);}}")
                 .append("if(clearEl)clearEl.onclick=async function(){if(!rows.length){show('暂无投屏记录');return;}if(!confirm('确定清空全部投屏历史记录？'))return;try{var r=await fetch('/api/cast/history/clear',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:''});var j=await r.json();if(!j||!j.ok){show((j&&j.error)||'清空投屏历史失败',true);return;}show('已清空全部投屏历史');await load();}catch(e){show('无法连接内网服务台，清空投屏历史失败',true);}};")
                 .append("window.agentosCastHistory={load:load,rows:function(){return rows;}};load();setInterval(function(){if(!busy&&!document.hidden)load();},10000);")
@@ -3611,6 +3640,126 @@ public final class LanPortal {
         }
         if (st == null || st.isEmpty()) st = "{\"ok\":true,\"active\":false,\"owned\":false}";
         sendJson(out, 200, "OK", st);
+    }
+
+    /** 3.5.165：历史记录换设备续播候选（在线、排除原设备、别名优先，原设备离线给出中文不可选提示）。 */
+    private static void handleCastHistorySwitchCandidates(OutputStream out, Host h, String query) throws IOException {
+        Map<String, String> q = parseUrlEncoded(query);
+        String id = trim(q.get("id"));
+        if (id.isEmpty()) {
+            sendJson(out, 400, "Bad Request", castErr(400, "缺少历史记录 id"));
+            return;
+        }
+        Context ctx = appCtx;
+        if (ctx == null) {
+            sendJson(out, 503, "Service Unavailable", castErr(503, "内网服务台上下文不可用，请回到手机重试"));
+            return;
+        }
+        LanCastBridge.HistoryCandidatesResult r;
+        try {
+            r = LanCastBridge.historyCandidates(ctx, h == null ? null : h.shareDir(), id);
+        } catch (Throwable e) {
+            r = null;
+        }
+        if (r == null || !r.ok) {
+            int code = r == null ? 500 : (r.httpStatus <= 0 ? 500 : r.httpStatus);
+            String msg = r == null || r.error == null || r.error.isEmpty()
+                    ? "读取可切换接收端失败，请稍后重试" : r.error;
+            sendJson(out, code, code == 404 ? "Not Found" : (code == 400 ? "Bad Request" : "Internal Server Error"),
+                    castErr(code, msg));
+            return;
+        }
+        StringBuilder sb = new StringBuilder(512);
+        sb.append("{\"ok\":true,\"id\":\"").append(jsStr(r.historyId))
+                .append("\",\"title\":\"").append(jsStr(r.title))
+                .append("\",\"source\":\"").append(jsStr(r.source))
+                .append("\",\"path\":\"").append(jsStr(r.path))
+                .append("\",\"eligible\":").append(r.eligible)
+                .append(",\"switchable\":").append(r.switchable)
+                .append(",\"ineligibleReason\":\"").append(jsStr(r.ineligibleReason))
+                .append("\",\"kind\":\"").append(jsStr(r.kind))
+                .append("\",\"direct\":").append(r.direct)
+                .append(",\"resumeMs\":").append(r.resumeMs)
+                .append(",\"durationMs\":").append(r.durationMs)
+                .append(",\"resumeAdjusted\":").append(r.resumeAdjusted)
+                .append(",\"resumeNote\":\"").append(jsStr(r.resumeNote))
+                .append("\",\"queueLength\":").append(r.queueLength)
+                .append(",\"autoNextEnabled\":").append(r.autoNextEnabled)
+                .append(",\"pageHasNext\":").append(r.pageHasNext)
+                .append(",\"nextRel\":\"").append(jsStr(r.nextRel))
+                .append("\",\"originalName\":\"").append(jsStr(r.originalName))
+                .append("\",\"originalIp\":\"").append(jsStr(r.originalIp))
+                .append("\",\"originalUdn\":\"").append(jsStr(r.originalUdn))
+                .append("\",\"originalOnline\":").append(r.originalOnline)
+                .append(",\"originalOffline\":").append(r.originalOffline)
+                .append(",\"originalNote\":\"").append(jsStr(r.originalNote))
+                .append("\",\"message\":\"").append(jsStr(r.message))
+                .append("\",\"count\":").append(r.candidates == null ? 0 : r.candidates.size())
+                .append(",\"candidates\":[");
+        if (r.candidates != null) {
+            for (int i = 0; i < r.candidates.size(); i++) {
+                CastDeviceSwitchPolicy.Candidate c = r.candidates.get(i);
+                if (i > 0) sb.append(',');
+                sb.append("{\"udn\":\"").append(jsStr(c.udn))
+                        .append("\",\"name\":\"").append(jsStr(c.label()))
+                        .append("\",\"ip\":\"").append(jsStr(c.ip))
+                        .append("\",\"online\":").append(c.online)
+                        .append(",\"manual\":").append(c.manual)
+                        .append(",\"latencyMs\":").append(c.latencyMs)
+                        .append(",\"lastUsedAt\":").append(c.lastUsedAt).append('}');
+            }
+        }
+        sb.append("]}");
+        sendJson(out, 200, "OK", sb.toString());
+    }
+
+    /** 3.5.165：按历史记录向用户明确选择的新接收端续播（共享文件/影视站；失败保留原历史）。 */
+    private static void handleCastHistorySwitch(InputStream in, OutputStream out, Host h, Map<String, String> hd) throws IOException {
+        Map<String, String> form = readForm(in, hd);
+        String id = trim(form.get("id"));
+        String udn = trim(form.get("udn"));
+        if (id.isEmpty()) {
+            sendJson(out, 400, "Bad Request", castErr(400, "缺少历史记录 id"));
+            return;
+        }
+        if (udn.isEmpty()) {
+            sendJson(out, 400, "Bad Request", castErr(400, "请先选择要切换到的接收端"));
+            return;
+        }
+        Context ctx = appCtx;
+        if (ctx == null) {
+            sendJson(out, 503, "Service Unavailable", castErr(503, "内网服务台上下文不可用，请回到手机重试"));
+            return;
+        }
+        LanCastBridge.HistorySwitchResult r;
+        try {
+            r = LanCastBridge.historySwitch(ctx, h == null ? null : h.shareDir(), id, udn);
+        } catch (Throwable e) {
+            r = null;
+        }
+        if (r == null || !r.ok) {
+            int code = r == null ? 500 : (r.httpStatus <= 0 ? 500 : r.httpStatus);
+            String msg = r == null || r.error == null || r.error.isEmpty()
+                    ? "历史续播失败，原历史记录已保留，请稍后重试" : r.error;
+            String reason = code == 400 ? "Bad Request" : (code == 404 ? "Not Found"
+                    : (code == 409 ? "Conflict" : (code == 503 ? "Service Unavailable" : "Internal Server Error")));
+            sendJson(out, code, reason, castErr(code, msg));
+            return;
+        }
+        StringBuilder sb = new StringBuilder(256);
+        sb.append("{\"ok\":true,\"message\":\"").append(jsStr(r.message))
+                .append("\",\"id\":\"").append(jsStr(r.historyId))
+                .append("\",\"deviceName\":\"").append(jsStr(r.deviceName))
+                .append("\",\"deviceIp\":\"").append(jsStr(r.deviceIp))
+                .append("\",\"udn\":\"").append(jsStr(r.udn))
+                .append("\",\"resumeMs\":").append(r.resumeMs)
+                .append(",\"durationMs\":").append(r.durationMs)
+                .append(",\"resumeAdjusted\":").append(r.resumeAdjusted)
+                .append(",\"resumeNote\":\"").append(jsStr(r.resumeNote))
+                .append("\",\"queueLength\":").append(r.queueLength)
+                .append(",\"nextRel\":\"").append(jsStr(r.nextRel))
+                .append("\",\"direct\":").append(r.direct).append('}');
+        sendJson(out, 200, "OK", sb.toString());
     }
 
     /** 3.5.129：GET /api/cast/history?limit=N（最多 30 条，最近优先）。 */

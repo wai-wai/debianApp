@@ -69,6 +69,13 @@ public final class CastHistoryStore {
         public ArrayList<String> queue = new ArrayList<>();
         /** 当前项在队列中的下标（未知 -1）。 */
         public int playlistIndex = -1;
+        /** 3.5.165：影视站历史续播所需的原始媒体地址/类型/UA（仅私有存储，接口返回时剔除）。 */
+        public String mediaUrl = "";
+        public String mediaKind = "";
+        public String mediaUa = "";
+        /** 3.5.165：历史中的 AutoNext 开关与页面下一集线索。 */
+        public boolean autoNextEnabled = true;
+        public boolean pageHasNext;
 
         JSONObject toJson() {
             JSONObject o = new JSONObject();
@@ -101,6 +108,11 @@ public final class CastHistoryStore {
                     }
                 }
                 o.put("queue", q);
+                o.put("mediaUrl", safe(mediaUrl));
+                o.put("mediaKind", safe(mediaKind));
+                o.put("mediaUa", safe(mediaUa));
+                o.put("autoNextEnabled", autoNextEnabled);
+                o.put("pageHasNext", pageHasNext);
             } catch (Throwable ignored) {
             }
             return o;
@@ -135,6 +147,13 @@ public final class CastHistoryStore {
                     if (!qr.isEmpty()) e.queue.add(qr);
                 }
             }
+            e.mediaUrl = o.optString("mediaUrl", "");
+            String mk = o.optString("mediaKind", "");
+            e.mediaKind = ("hls".equals(mk) || "mp4".equals(mk) || "dash".equals(mk)
+                    || "flv".equals(mk) || "mkv".equals(mk)) ? mk : "";
+            e.mediaUa = o.optString("mediaUa", "");
+            e.autoNextEnabled = o.optBoolean("autoNextEnabled", true);
+            e.pageHasNext = o.optBoolean("pageHasNext", false);
             return e;
         }
 
@@ -159,6 +178,11 @@ public final class CastHistoryStore {
             e.playMode = playMode;
             e.playlistIndex = playlistIndex;
             e.queue = queue == null ? new ArrayList<>() : new ArrayList<>(queue);
+            e.mediaUrl = mediaUrl;
+            e.mediaKind = mediaKind;
+            e.mediaUa = mediaUa;
+            e.autoNextEnabled = autoNextEnabled;
+            e.pageHasNext = pageHasNext;
             return e;
         }
     }
@@ -520,8 +544,112 @@ public final class CastHistoryStore {
         }
     }
 
-    public static boolean existsInShare(File shareDir, String rel) {
-        if (shareDir == null) return false;
+    /** 3.5.165：按 id 读取单条历史（同步，供 HTTP/后台线程使用）。 */
+    public static Entry getSync(Context ctx, String id) {
+        final String target = safe(id).trim();
+        if (target.isEmpty()) return null;
+        Entry r = runSync(ctx, () -> {
+            Context app = app(ctx);
+            if (app == null) return null;
+            SharedPreferences sp = app.getSharedPreferences(PREF, Context.MODE_PRIVATE);
+            for (Entry e : load(sp)) {
+                if (e != null && target.equals(e.id)) return e.copy();
+            }
+            return null;
+        }, null);
+        return r;
+    }
+
+    /** 3.5.165：历史记录 → 纯 JVM 续播策略输入。 */
+    public static CastHistorySwitchPolicy.HistoryItem switchItem(Entry e, boolean exists) {
+        CastHistorySwitchPolicy.HistoryItem h = new CastHistorySwitchPolicy.HistoryItem();
+        if (e == null) return h;
+        h.id = safe(e.id);
+        h.source = safe(e.source);
+        h.title = safe(e.title);
+        h.path = safe(e.path);
+        h.pageUrl = safe(e.pageUrl);
+        h.mediaUrl = safe(e.mediaUrl);
+        h.mediaKind = safe(e.mediaKind);
+        h.mediaUa = safe(e.mediaUa);
+        h.deviceName = safe(e.deviceName);
+        h.deviceIp = safe(e.deviceIp);
+        h.udn = safe(e.udn);
+        h.kind = normalizeKind(e.kind, e.path);
+        h.positionMs = Math.max(0L, e.positionMs);
+        h.mediaDurationMs = Math.max(0L, e.mediaDurationMs);
+        h.playMode = normalizePlayMode(e.playMode);
+        h.playlistIndex = e.playlistIndex;
+        h.queue = e.queue == null ? new ArrayList<>() : new ArrayList<>(e.queue);
+        h.exists = exists;
+        h.autoNextEnabled = e.autoNextEnabled;
+        h.pageHasNext = e.pageHasNext;
+        h.result = safe(e.result);
+        h.reason = safe(e.reason);
+        h.endAt = e.endAt;
+        return h;
+    }
+
+    private static Entry updateAfterSwitchInternal(Context app, String id, String deviceName,
+                                                   String deviceIp, String udn, long resumeMs, long now) {
+        if (app == null) return null;
+        String target = safe(id).trim();
+        if (target.isEmpty()) return null;
+        SharedPreferences sp = app.getSharedPreferences(PREF, Context.MODE_PRIVATE);
+        List<Entry> old = load(sp);
+        List<Entry> out = new ArrayList<>();
+        Entry changed = null;
+        for (Entry x : old) {
+            if (x == null) continue;
+            if (changed == null && target.equals(x.id)) {
+                Entry e = x.copy();
+                e.deviceName = safe(deviceName);
+                e.deviceIp = safe(deviceIp);
+                e.udn = safe(udn);
+                e.positionMs = Math.max(0L, resumeMs);
+                e.result = "playing";
+                e.reason = "";
+                e.endAt = Math.max(0L, now);
+                e.pageUrl = "lanportal".equals(e.source) ? "" : sanitizePageUrl(e.pageUrl);
+                changed = e;
+                out.add(e);
+            } else {
+                out.add(x);
+            }
+        }
+        if (changed == null) return null;
+        save(sp, out);
+        return changed.copy();
+    }
+
+    /** 3.5.165：历史换设备续播成功后同步更新目标设备/UDN 与进度（保留队列/AutoNext/存在证据）。 */
+    public static Entry updateAfterSwitch(Context ctx, String id, String deviceName, String deviceIp,
+                                          String udn, long resumeMs, long nowMs) {
+        final long now = nowMs > 0L ? nowMs : System.currentTimeMillis();
+        Entry r = runSync(ctx, () -> updateAfterSwitchInternal(app(ctx), id, deviceName, deviceIp,
+                udn, resumeMs, now), null);
+        return r;
+    }
+
+    /** 3.5.165：后台线程异步更新历史目标；失败保留原历史。 */
+    public static void updateAfterSwitchAsync(Context ctx, String id, String deviceName, String deviceIp,
+                                              String udn, long resumeMs, long nowMs) {
+        final Context app = app(ctx);
+        if (app == null) return;
+        final long now = nowMs > 0L ? nowMs : System.currentTimeMillis();
+        try {
+            IO.execute(() -> {
+                try {
+                    updateAfterSwitchInternal(app, id, deviceName, deviceIp, udn, resumeMs, now);
+                } catch (Throwable e) {
+                    Log.w(TAG, "switch history update failed: " + e.getClass().getSimpleName());
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static boolean existsInShare(File shareDir, String rel) {        if (shareDir == null) return false;
         String r = safe(rel).replace('\\', '/').trim();
         if (r.isEmpty() || r.startsWith("/") || r.contains("../") || r.equals("..") || r.endsWith("/..")) {
             return false;
@@ -560,6 +688,17 @@ public final class CastHistoryStore {
                 o.put("resultLabel", resultLabel(e.result));
                 o.put("exists", exists);
                 o.put("replayable", replayable);
+                // 3.5.165：敏感媒体地址/UA 不通过接口返回；只暴露是否可换设备续播与必要摘要。
+                o.remove("mediaUrl");
+                o.remove("mediaUa");
+                boolean switchable = false;
+                if ("lanportal".equals(e.source)) {
+                    switchable = exists && !"image".equals(normalizeKind(e.kind, e.path));
+                } else if ("maccms".equals(e.source)) {
+                    switchable = CastHistorySwitchPolicy.isHttpUrl(e.mediaUrl)
+                            && !"image".equals(normalizeKind(e.kind, e.path));
+                }
+                o.put("switchable", switchable);
                 // 3.5.147：按真实媒体类型判定续播（音频/视频可用，图片永不可续播；音频保留续播进度，不被强制归零）。
                 String kind = normalizeKind(e.kind, e.path);
                 boolean resumeable = CastResumePolicy.isResumeable(kind, e.positionMs, e.mediaDurationMs);

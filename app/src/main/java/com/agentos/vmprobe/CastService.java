@@ -97,6 +97,9 @@ public class CastService extends Service {
     private static final String EXTRA_SWITCH_VOLUME = "switch_volume";
     private static final String EXTRA_SWITCH_VOLUME_KNOWN = "switch_volume_known";
     private static final String EXTRA_SWITCH_MUTED = "switch_muted";
+    /** 3.5.165：历史记录换设备续播（独立于 3.5.164 中断上下文，不清空/不覆盖中断快照）。 */
+    private static final String EXTRA_SWITCH_HISTORY = "switch_history";
+    private static final String EXTRA_SWITCH_PAGE_HAS_NEXT = "switch_page_has_next";
 
     private static final Object LISTENER_LOCK = new Object();
     private static final List<Listener> listeners = new CopyOnWriteArrayList<>();
@@ -297,6 +300,8 @@ public class CastService extends Service {
         public int volume = -1;
         public boolean volumeKnown;
         public boolean muted;
+        /** 3.5.165：历史换设备续播会话结束，不得清理/覆盖 3.5.164 中断上下文。 */
+        public boolean preserveInterrupted;
 
         EndInfo(String kind, String reason, long posMs, String deviceName, String deviceIp) {
             this.kind = kind == null ? "" : kind;
@@ -421,6 +426,8 @@ public class CastService extends Service {
     private int switchResumeVolume = -1;
     private boolean switchResumeVolumeKnown;
     private boolean switchResumeMuted;
+    /** 3.5.165：本次会话由历史记录「换设备续播」发起，不触碰 3.5.164 中断上下文。 */
+    private boolean historySwitchMode;
     /** 断线前的播放状态，恢复后据此回到 PLAYING/PAUSED_PLAYBACK。 */
     private String rememberedState = "PLAYING";
     /** 3.5.151：最近一次会话恢复诊断信息（重下/仅同步）与重下失败标记。 */
@@ -649,12 +656,77 @@ public class CastService extends Service {
         i.putExtra(EXTRA_SWITCH_VOLUME, volume);
         i.putExtra(EXTRA_SWITCH_VOLUME_KNOWN, plan.volumeKnown);
         i.putExtra(EXTRA_SWITCH_MUTED, muted);
+        i.putExtra(EXTRA_SWITCH_HISTORY, plan.fromHistory);
+        i.putExtra(EXTRA_SWITCH_PAGE_HAS_NEXT, plan.pageHasNext);
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i);
             else ctx.startService(i);
             return true;
         } catch (Throwable e) {
             Log.w(TAG, "startCastDirectWithResume failed: " + e.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    /** 3.5.165：影视站（代理）历史记录换设备续播——按历史媒体源重建代理会话并走 SetAV→Seek→音量→Play。 */
+    static boolean startCastProxyWithResume(Context ctx, DlnaSender.MediaInfo info, DlnaSender.Device dev,
+                                            String ua, String page, String pageTitle,
+                                            String histSource, String histPath, String histId,
+                                            String histKind, String histMode, List<String> histQueue, int histIndex,
+                                            CastDeviceSwitchPolicy.Plan plan) {
+        if (ctx == null || info == null || dev == null || plan == null) return false;
+        if (info.url == null || info.url.isEmpty()) return false;
+        if (PowerGuard.castBlockedByPower(ctx)) {
+            Log.i(TAG, "startCastProxyWithResume blocked: low battery protection");
+            return false;
+        }
+        Intent i = new Intent(ctx, CastService.class).setAction(ACTION_START);
+        i.putExtra(EXTRA_URL, info.url);
+        i.putExtra(EXTRA_DIRECT, false);
+        i.putExtra(EXTRA_MIME, "");
+        i.putExtra(EXTRA_HIST_SOURCE, histSource == null ? "" : histSource);
+        i.putExtra(EXTRA_HIST_PATH, histPath == null ? "" : histPath);
+        i.putExtra(EXTRA_HIST_ID, histId == null ? "" : histId);
+        String hk = histKind == null ? "" : histKind.trim();
+        if (hk.isEmpty()) hk = AudioResumePolicy.isAudio(info.kind, "") ? "audio" : "video";
+        i.putExtra(EXTRA_HIST_KIND, hk);
+        i.putExtra(EXTRA_HIST_MODE, CastHistoryStore.normalizePlayMode(histMode));
+        i.putExtra(EXTRA_HIST_INDEX, histIndex);
+        if (histQueue != null) {
+            ArrayList<String> q = new ArrayList<>();
+            for (String one : histQueue) {
+                String s = one == null ? "" : one.trim();
+                if (!s.isEmpty() && q.size() < 100) q.add(s);
+            }
+            i.putStringArrayListExtra(EXTRA_HIST_QUEUE, q);
+        }
+        i.putExtra(EXTRA_KIND, info.kind == null ? "" : info.kind);
+        i.putExtra(EXTRA_SUB_URL, info.subtitleUrl == null ? "" : info.subtitleUrl);
+        i.putExtra(EXTRA_SUB_NAME, info.subtitleName == null ? "" : info.subtitleName);
+        i.putExtra(EXTRA_SUB_MIME, info.subtitleMime == null ? "" : info.subtitleMime);
+        i.putExtra(EXTRA_SUB_LANG, info.subtitleLang == null || info.subtitleLang.isEmpty() ? "zh-CN" : info.subtitleLang);
+        String t = info.title;
+        if (t == null || t.trim().isEmpty()) t = pageTitle == null ? "" : pageTitle;
+        i.putExtra(EXTRA_TITLE, t);
+        String pg = page != null && !page.isEmpty() ? page : (info.pageUrl == null ? "" : info.pageUrl);
+        i.putExtra(EXTRA_PAGE_URL, pg);
+        i.putExtra(EXTRA_UA, ua == null ? "" : ua);
+        i.putExtra(EXTRA_POS, info.currentMs);
+        i.putExtra(EXTRA_DUR, info.durationMs);
+        putDeviceExtras(i, dev);
+        i.putExtra(EXTRA_SWITCH_RESUME, true);
+        i.putExtra(EXTRA_SWITCH_PAUSED, false);
+        i.putExtra(EXTRA_SWITCH_VOLUME, plan.volumeKnown ? CastDeviceSwitchPolicy.clampVolume(plan.volume) : -1);
+        i.putExtra(EXTRA_SWITCH_VOLUME_KNOWN, plan.volumeKnown);
+        i.putExtra(EXTRA_SWITCH_MUTED, plan.muted);
+        i.putExtra(EXTRA_SWITCH_HISTORY, true);
+        i.putExtra(EXTRA_SWITCH_PAGE_HAS_NEXT, plan.pageHasNext);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i);
+            else ctx.startService(i);
+            return true;
+        } catch (Throwable e) {
+            Log.w(TAG, "startCastProxyWithResume failed: " + e.getClass().getSimpleName());
             return false;
         }
     }
@@ -961,6 +1033,8 @@ public class CastService extends Service {
         switchResumeVolumeKnown = intent.getBooleanExtra(EXTRA_SWITCH_VOLUME_KNOWN, false);
         switchResumeVolume = intent.getIntExtra(EXTRA_SWITCH_VOLUME, -1);
         switchResumeMuted = intent.getBooleanExtra(EXTRA_SWITCH_MUTED, false);
+        historySwitchMode = switchResumeMode && intent.getBooleanExtra(EXTRA_SWITCH_HISTORY, false);
+        boolean switchPageHasNext = switchResumeMode && intent.getBooleanExtra(EXTRA_SWITCH_PAGE_HAS_NEXT, false);
         if (!switchResumeMode) {
             clearInterruptedSnapshot(this, "new_cast");
         }
@@ -1029,6 +1103,11 @@ public class CastService extends Service {
         clearNextClue();
         if (PowerGuard.castBlockedByPower(this)) {
             Log.i(TAG, "start blocked: low battery protection");
+            if (historySwitchMode) {
+                // 3.5.165：低电禁止新建；历史换设备续播失败不得覆盖/污染原历史记录。
+                failStart("低电保护中，已禁止新建投屏，请先充电或等电量恢复后再试");
+                return;
+            }
             historyRecorded = true; // 低电禁止新建：直接记录 low_battery，避免 failStart 重复写入
             CastHistoryStore.Entry lowEntry = CastHistoryStore.makeEntry(histId, histSource, histTitle,
                     histPath, pg, histDeviceName, histDeviceIp, histUdn, histStartAt,
@@ -1111,7 +1190,7 @@ public class CastService extends Service {
         cancelAutoNextTimeout();
         pendingAutoNextGen = 0;
         pendingManualNext = false;
-        pageHasNext = false;
+        pageHasNext = switchPageHasNext;
         lastNotifState = "";
         lastNotifCanNext = false;
         active = true;
@@ -1224,11 +1303,25 @@ public class CastService extends Service {
         final String castTitle = title;
         final long castStart = info.currentMs;
         final DlnaSender.MediaInfo proxyInfo = proxyCastInfo(ss, castTitle);
+        final boolean resuming = switchResumeMode;
+        final boolean paused = switchResumePaused;
+        final int sVol = switchResumeVolume;
+        final boolean sVolKnown = switchResumeVolumeKnown;
+        final boolean sMuted = switchResumeMuted;
         try {
-            exec.execute(() -> DlnaSender.cast(d, proxyInfo, castStart,
-                    out -> main.post(() -> onCastStarted(g, d, out, "代理"))));
+            if (resuming) {
+                exec.execute(() -> {
+                    SwitchOutcome out = performSwitchCastSequence(d, proxyInfo, castStart, paused,
+                            sVol, sVolKnown, sMuted);
+                    main.post(() -> onSwitchResumeOutcome(g, d, out));
+                });
+            } else {
+                exec.execute(() -> DlnaSender.cast(d, proxyInfo, castStart,
+                        out -> main.post(() -> onCastStarted(g, d, out, "代理"))));
+            }
         } catch (Throwable e) {
-            fail("投递任务启动失败：" + safe(e.getMessage()));
+            if (resuming) abortSwitchResume(g, d, "投递任务启动失败：" + safe(e.getMessage()));
+            else fail("投递任务启动失败：" + safe(e.getMessage()));
         }
     }
 
@@ -1326,7 +1419,10 @@ public class CastService extends Service {
         String r = safe(reason);
         boolean lowPower = false;
         try { lowPower = PowerGuard.castBlockedByPower(this); } catch (Throwable ignored) {}
-        recordHistoryOnce(lowPower ? "low_battery" : "failed", r);
+        final boolean fromHistory = historySwitchMode;
+        if (!fromHistory) {
+            recordHistoryOnce(lowPower ? "low_battery" : "failed", r);
+        }
         lastError = r;
         lastEndReason = "投屏失败：" + r;
         lastDeviceName = device != null ? device.displayName() : lastDeviceName;
@@ -1338,12 +1434,14 @@ public class CastService extends Service {
         lastSessionId = "";
         updateDiag();
         EndInfo end = new EndInfo("start_failed", r, posMs, lastDeviceName, lastDeviceIp);
+        end.preserveInterrupted = fromHistory;
         deliverEnd(end);
         active = false;
         directMode = false;
         directMime = "";
         pageHasNext = false;
         pendingManualNext = false;
+        historySwitchMode = false;
         stopForegroundAndSelf();
         finishTeardownIfInactive();
     }
@@ -1701,11 +1799,15 @@ public class CastService extends Service {
 
     private void endSession(String kind, String reason) {
         // 3.5.163：连接中断时在清理字段/关闭代理前保存中断会话上下文，供用户切换其他接收端续播。
-        String interruptedLifecycle = CastInterruptedSwitchStore.lifecycleAction(kind);
-        if ("save".equals(interruptedLifecycle)) {
-            saveInterruptedSnapshot(reason);
-        } else if ("clear".equals(interruptedLifecycle)) {
-            clearInterruptedSnapshot(this, "end_" + safe(kind));
+        // 3.5.165：历史「换设备续播」会话与 3.5.164 中断上下文相互独立，不保存也不清理中断快照。
+        final boolean fromHistoryEnd = historySwitchMode;
+        if (!historySwitchMode) {
+            String interruptedLifecycle = CastInterruptedSwitchStore.lifecycleAction(kind);
+            if ("save".equals(interruptedLifecycle)) {
+                saveInterruptedSnapshot(reason);
+            } else if ("clear".equals(interruptedLifecycle)) {
+                clearInterruptedSnapshot(this, "end_" + safe(kind));
+            }
         }
         // 3.5.152：显式停止/自然结束/失败/低电/导航等任何会话收尾都清理活跃快照，避免重启后恢复已结束会话。
         // 3.5.153：显式 Stop 同时取消待重放 Next 预载并作废旧代次；不改动 LanPortal 持久化启用状态。
@@ -1751,6 +1853,7 @@ public class CastService extends Service {
         final String r = safe(reason);
         // 3.5.129：结束/失败/低电/中断统一写入投屏历史（每个会话只写一次，后台落盘）
         recordHistoryOnce(CastHistoryStore.resultFromKind(kind), r);
+        historySwitchMode = false;
 
         lastDeviceName = devName;
         lastDeviceIp = devIp;
@@ -1801,6 +1904,7 @@ public class CastService extends Service {
         end.volume = endVol;
         end.volumeKnown = endVolKnown;
         end.muted = endMuted;
+        end.preserveInterrupted = fromHistoryEnd;
         deliverEnd(end);
 
         // Stop the remote renderer asynchronously, then stop ourselves. The proxy
@@ -1859,6 +1963,13 @@ public class CastService extends Service {
         e.playMode = CastHistoryStore.normalizePlayMode(histPlayMode);
         e.playlistIndex = histPlaylistIndex;
         e.queue = new ArrayList<>(histQueue == null ? new ArrayList<String>() : histQueue);
+        if (!"lanportal".equals(src)) {
+            e.mediaUrl = safe(sourceUrl);
+            e.mediaKind = currentInfo == null ? "" : safe(currentInfo.kind);
+            e.mediaUa = safe(userAgent);
+        }
+        e.autoNextEnabled = isAutoNextEnabled(this);
+        e.pageHasNext = pageHasNext;
         return e;
     }
 
@@ -3881,6 +3992,7 @@ public class CastService extends Service {
             abortSwitchResume(g, d, out == null ? "接收端未响应" : out.error);
             return;
         }
+        final boolean fromHistory = historySwitchMode;
         final boolean paused = switchResumePaused;
         state = paused ? "PAUSED_PLAYBACK" : "PLAYING";
         startWall = System.currentTimeMillis();
@@ -3889,7 +4001,7 @@ public class CastService extends Service {
         startMsApplied = out.seekOk;
         resumedFromMs = out.seekOk ? posMs : 0;
         startMsIgnored = !out.seekOk;
-        startMsNote = out.seekOk ? "" : "起始进度未能同步，已从头播放";
+        startMsNote = out.seekOk ? "" : CastHistorySwitchPolicy.seekDegradeNote();
         if (d != null) {
             histDeviceName = d.displayName();
             histDeviceIp = safe(d.ip);
@@ -3897,10 +4009,24 @@ public class CastService extends Service {
             saveLastDevice(d);
         }
         switchResumeMode = false;
-        clearInterruptedSnapshot(this, "switch_ok");
-        String msg = CastDeviceSwitchPolicy.successMessage(d == null ? "" : d.displayName(), paused, !out.seekOk);
+        historySwitchMode = false;
+        if (!fromHistory) {
+            clearInterruptedSnapshot(this, "switch_ok");
+        } else {
+            // 3.5.165：历史续播成功——立即把该历史记录的目标设备/UDN 与进度更新为新接收端；
+            // 不触碰 3.5.164 中断上下文；失败路径不会调用本方法，原历史严格保留。
+            try {
+                CastHistoryStore.updateAfterSwitchAsync(this, histId, histDeviceName, histDeviceIp, histUdn,
+                        out.seekOk ? posMs : 0L, System.currentTimeMillis());
+            } catch (Throwable ignored) {
+            }
+        }
+        String msg = fromHistory
+                ? CastHistorySwitchPolicy.successMessage(d == null ? "" : d.displayName(), !out.seekOk)
+                : CastDeviceSwitchPolicy.successMessage(d == null ? "" : d.displayName(), paused, !out.seekOk);
         Log.i(TAG, "switch resume ok gen=" + g + " pos=" + posMs + " paused=" + paused
-                + " seekOk=" + out.seekOk + " queue=" + (histQueue == null ? 0 : histQueue.size()));
+                + " seekOk=" + out.seekOk + " queue=" + (histQueue == null ? 0 : histQueue.size())
+                + " history=" + fromHistory);
         if (d != null) refreshVolumeAsync(g, d);
         attachEvents(g);
         startPolling(g);
@@ -3929,6 +4055,8 @@ public class CastService extends Service {
         active = false;
         stopping = true;
         switchResumeMode = false;
+        final boolean fromHistory = historySwitchMode;
+        historySwitchMode = false;
         device = null;
         session = null;
         directMode = false;
@@ -3943,12 +4071,18 @@ public class CastService extends Service {
         clearNextClue();
         lastError = safe(reason);
         enqueueClearActiveSnapshot("switch_failed");
-        notifyNotice(CastDeviceSwitchPolicy.failureMessage(devName, reason));
-        deliverEnd(new EndInfo("switch_failed", safe(reason), failPos, devName, devIp));
+        notifyNotice(fromHistory
+                ? CastHistorySwitchPolicy.failureMessage(devName, reason)
+                : CastDeviceSwitchPolicy.failureMessage(devName, reason));
+        EndInfo end = new EndInfo(fromHistory ? "history_switch_failed" : "switch_failed",
+                safe(reason), failPos, devName, devIp);
+        end.preserveInterrupted = fromHistory;
+        deliverEnd(end);
         stopForegroundAndCancel();
         releaseLocks();
         stopForegroundAndSelf();
-        Log.w(TAG, "switch resume failed gen=" + g + " reason=" + safe(reason) + " contextKept=" + true);
+        Log.w(TAG, "switch resume failed gen=" + g + " reason=" + safe(reason)
+                + " history=" + fromHistory + " contextKept=" + !fromHistory);
     }
 
     /** 3.5.163：代理投屏中断后，读取中断快照并在新接收端按续播序列恢复。 */
