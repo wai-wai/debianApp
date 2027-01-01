@@ -8339,3 +8339,9 @@ rootfs.tar.gz 148MB 超 Gitee 单附件 100MB 上限，改「分卷 + manifest�
 ![3.5.83 视频页播放列表手动排序：排序下拉选中「手动排序」，列表按 03.wav / 01.mp4 / 02.mp4 排列并显示 ↑↓ 按钮，头部显示「当前第 2 / 3 个」](artifacts/3.5.83/manual-order-list.png)
 
 ![3.5.83 手动顺序在切换文件后保持：02.mp4 页面仍为 03.wav / 01.mp4 / 02.mp4 手动顺序，头部显示「当前第 3 / 3 个」](artifacts/3.5.83/manual-order-nav.png)
+
+## 2027-01-01 11:50 补记：接收端 1.0.29/30 修复发版与真机收尾
+
+- 接收端 1.0.29/30：修复 `TrackType` 与 Media3 常量错位（轨道面板把视频轨当字幕轨、点「字幕：关闭」误禁视频轨导致画面变音频占位卡，跨源偏好 PARTIAL 真因）；关闭字幕后仍挂载 sidecar 保留 `zh` 可重选恢复；新增 `TrackTypeContractTest`，`:domain:test` 211 tests 全绿；APK 5,684,376 B / SHA-256 `2bce2f5c47bf39fe6f1bef863471ad3c96acf582fbf3e878751a597b0f83c1af`；Gitee Release `castreceiver-v1.0.29` 2 附件匿名校验一致；d803a8e7 真机 A/B/C 跨源字幕关闭/继承/恢复全 PASS（静音/音量 0）。
+- 3.5.140 断线重连真机 UI：KBUS 发送→d803 接收，recover/timeout 均 PASS（迷你条中文重连、缓存进度 Seek/预载保持、超窗 interrupted 中文收尾、不写失败历史）；发现 P3 通知正文重连文案缺陷（主 App 保持 3.5.161/452，列遗留）。
+- 播放态息屏：KBUS 60s 未冻结，V2055A T+60s `/frozen`、平板 T+20/60s Group 冻结；2020ba9a 120s 无干扰复核全程 Asleep/PASS；其余设备仍 1.0.28/29，待后续升级；文档证据见 `tools/night-regression-3.5.161.md`、`tools/release-3.5.161.md`。

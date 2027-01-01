@@ -72,3 +72,11 @@
 - **收尾**：停止主机测试服务 18081（PID 21980）/18765（PID 25248、24372），端口已关闭；文档更新 README P279、`tools/night-regression-3.5.161.md`、`tools/release-3.5.161.md`、`tools/roadmap-remaining.md`（行 132 过期待办已改为完成/引用、行 133/134 补记）。
 
 
+
+## 11:50 补记：接收端 1.0.29/30 P1/P2 修复发版 + 3.5.140 重连真机闭环 + 2020 120s PASS
+
+- **接收端 1.0.29（versionCode 30）发布**：修复 `TrackType` 与 Media3 常量错位（AUDIO=1/VIDEO=2/TEXT=3）、字幕关闭仍挂载 sidecar 可恢复、关闭行 `●` 标记；新增 `TrackTypeContractTest`；`:domain:test` **211 tests 全绿**；clean 离线 `:app:assembleRelease` BUILD SUCCESSFUL（1m 58s）。包 `artifacts/castreceiver-1.0.29/AgentOS-CastReceiver-1.0.29.apk`，5,684,376 B，SHA-256 `2bce2f5c47bf39fe6f1bef863471ad3c96acf582fbf3e878751a597b0f83c1af`，MD5 `0437e379c6c6d48a2ea6b0452a9469ae`；权限 12 项同 1.0.28（无危险权限/无 `.so`）。Gitee Release `https://gitee.com/smalleryuan/debian-app-cast-receiver/releases/tag/castreceiver-v1.0.29`（2 附件匿名校验 200/SHA-256 一致）；cast-receiver commit `aaa44ac`、tag `castreceiver-v1.0.29` 已 push。
+- **d803a8e7 1.0.29 真机**：UI 模拟安装 versionName/Code 1.0.29/30，base.apk SHA-256 与发布包一致；pm clear 后 A/B/C 三源跨源字幕关闭/继承/恢复全 PASS（静音/音量 0）：关闭字幕不再丢视频、B 源继承 off 且面板保留 `zh` 可重选恢复、C 源继承 on；证据 `artifacts/1.0.28-receiver/d803-panel/stable-*.png`、`artifacts/castreceiver-1.0.29/`（含修复前缺陷对照）。
+- **3.5.140 重连 UI 真机**：KBUS 发送→d803 接收：recover 轮 PASS（迷你条中文重连文案、进度 00:08/预载保持、历史无失败、恢复 PLAYING）；timeout 轮 PASS（lastEnd interrupted、历史 reason `投屏连接中断，已停止` / `resultLabel=已中断`、resumeMs 8000、failed delta 0）。发现 P3：通知正文重连期间仍显示旧「已连接…」文案（迷你条正确，主 App 未改、列为遗留）。证据 `artifacts/3.5.140-recheck/`、`artifacts/1.0.28-receiver/reconnect_ui_test.py`。
+- **播放态息屏与 2020 120s**：V2055A 播放态 T+20s 可达、T+60s `/frozen` 超时；平板 T+20/60s Group 冻结；KBUS 播放态 60s 未冻结（空闲 T+15s 即冻结），区分空闲/播放态；2020ba9a 无干扰 120s 全程 Asleep、HTTP/SOAP 200 PASS（旧 Awake 未复现，备份 `.prev.log`）。日志 `artifacts/1.0.28-receiver/*_128_playback_screenoff.log`、`2020_128_long_screenoff_120s.log`。
+- **最终状态**：2020/KBUS/平板/V2055A 接收端仍 1.0.28/29，d803 为 1.0.29/30；主 App 全部 3.5.161/452（SHA-256 `a9c63047…c84c7f8f`）；音量均 0/静音；主机 18081/18765 已停。剩余：他机升级 1.0.29、3.5.140 通知 P3 文案、OEM 息屏冻结说明。
