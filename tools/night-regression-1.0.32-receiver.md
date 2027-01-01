@@ -23,7 +23,7 @@
 
 | 设备 | 接收端 | base.apk SHA-256 | HTTP `/desc.xml` / friendlyName | FGS / WakeLock / WiFiLock | 媒体音量 | 主 App | 电量/状态 |
 |---|---|---|---|---|---|---|---|
-| 2020ba9a | 1.0.32/33（16:45:13） | 11096b57…3691cc | 200 / V1921A（临时改名/恢复均验证） | FGS true；ScreenOffKeepAlive ACQ；WifiHighPerf 持有 | 0 | 未装 | 100% 充电中 Awake |
+| 2020ba9a | 1.0.32/33（16:45:13） | 11096b57…3691cc | 200 / V1921A（临时改名/恢复均验证） | FGS true；ScreenOffKeepAlive ACQ；WifiHighPerf 持有 | 0 | 3.5.162/453（17:43:48 补装官方包） | 100% 充电中 Awake |
 | d803a8e7 | 1.0.32/33（16:51:27） | 11096b57…3691cc | 200 / vivo X21A | FGS true；ScreenOffKeepAlive ACQ；WifiHighPerf 持有 | 0 | 3.5.162/453 | 76% Awake |
 | V2055A（192.168.0.141:5555） | 1.0.32/33（16:51:35） | 11096b57…3691cc | 200 / V2055A | FGS true（types=00000002）；ScreenOffKeepAlive ACQ；WifiHighPerf 持有 | 0 | 3.5.162/453 | 100% 充电中 Awake |
 | KBUS（KBUSQGGE998HH6R4） | 1.0.32/33（16:51:45） | 11096b57…3691cc | 200 / AgentOS-V1986A | FGS true；ScreenOffKeepAlive ACQ；WifiHighPerf 持有 | 0 | 3.5.162/453 | 100% 充电中 Awake |
@@ -35,3 +35,24 @@
 - `reannounce()` 的 byebye/alive 由保存时触发（alive 头单测覆盖）；PC 端组播监听在当前网络环境未收到通知包，真机实时验证了改名后的 M-SEARCH 响应、`/desc.xml` 与主 App 发送端发现实时刷新，未做原始 byebye/alive 组播抓包。
 - 1.0.31 的仅手动检查更新、不自动下载/安装、错误中文提示与重试语义不变；OEM 息屏 freezer 仍为系统限制，1.0.30 检测/提醒/恢复语义不变；五台媒体音量保持 0。
 - 平板本轮 USB 序列掉线，改用固定无线 ADB `192.168.0.142:5555` 完成最终安装与状态核对。
+
+## 5. 最终跨机回归与协议回归（2027-01-01 17:30–18:10，1.0.32 最终包；不升 1.0.33）
+
+### 5.1 单机协议回归（d803a8e7，1.0.32/33）
+
+- 全量控制点 E2E 86 项：**85 PASS / 0 FAIL / 1 WARN**；唯一 WARN 为 `T014 超长 header（20KiB 头值）` 的 `ConnectionResetError [WinError 10054]` 干净断连（不挂起、不崩溃，按规则允许）。命令：`python tools\e2e_control_point.py http://192.168.0.63:18765/demo-video.mp4 --target http://192.168.0.3:49152 --adb d803a8e7 --iface 192.168.0.63 --report-dir D:\work\virtual\artifacts\castreceiver-1.0.32\regression\d803a8e7`；日志 `regression\d803a8e7\e2e-results.md/.json`、`e2e-run.log`。
+- 字幕专项 16 项：**16/16 PASS**（UTF-8/GBK/VTT/ASS/BOM/Big5 加载与失败隔离分支 404/bad-format/403/oversize/garbage-encoding/timeout/unknown-host、no-subtitle、non-zero instance 718、idle）；日志 `regression\d803a8e7\subtitle-e2e.json`、`sub-e2e-run.log`、`sub-*.png`。
+- 说明：E2E 脚本调用时未传 `--adb-path` 导致其内部自动降音量步骤 `FileNotFoundError`，但系统媒体音量全程实测保持 0，测试前/后均通过 SOAP `SetVolume=0 / SetMute=1` 复位接收端 UPnP 音量状态。
+
+### 5.2 四机跨机互投矩阵（2020ba9a / KBUS / d803a8e7 / V2055A，全 12 对）
+
+- 结果：**12/12 对 PASS，0 FAIL，421/421 项检查 PASS**（每对视频+音频各 17 项 + 1 项发现/直连；首对含手动添加 d803 + 列表核验共 36 项，其余 35 项）。聚合证据 `artifacts\castreceiver-1.0.32\regression\matrix-results.md/.json`，逐批日志 `matrix-batch1..5.log`、脚本 `matrix_run.py` / `consolidate_matrix.py`。
+- 覆盖：每台手机作为发送端 3 次、接收端 3 次；每对验证发现/直连（首对 2020→d803 另验证 `POST /api/cast/devices/add` 手动添加与列表出现、结束时 remove）、短视频（`demo-video.mp4`）与音频（12s 8kHz 单声道全零 PCM WAV）、PLAYING、接收端 SOAP PLAYING+URI、初始音量 0/静音、进度推进、远程音量 0、远程静音取消/恢复（音量仍 0）、暂停/恢复、Seek（视频 3s/音频 2s）、队列预载下一项（`nextRel`/`nextPrefetched=true`）、SOAP `Next` 切换下一项并保持 PLAYING、停止、结束后 UPnP 音量 0/静音。全程系统媒体音量 0。
+- 首轮两处非产品失败已复核：① 2020→V2055A 首轮因 V2055A 接收端在后台被 OriginOS freezer 冻结（HTTP/SOAP 超时，`ps` 显示 `D` 状态），将接收端切回前台解冻后重跑 35/35 PASS（确认 OEM 息屏/后台冻结限制，不属矩阵功能 FAIL）；② V2055A→d803 首轮 1 项“初始音量0/静音”读到发送端状态刷新前 `volume=-1/muted=False`（接收端 SOAP 已 `(0,1)`），脚本改为轮询等待后重跑 35/35 PASS，非产品缺陷。均无 P1/P2 需要 1.0.33。
+- 2020ba9a 本轮补装官方主 App 3.5.162/453（APK `artifacts\3.5.162-main\AgentOS-3.5.162-debug.apk`，UI 安装 `lastUpdateTime=2027-01-01 17:43:48`，`base.apk` SHA-256 `148f2324…ed82b8`）；rootfs 未初始化不影响 LanPortal 发送端测试；测试用 `matrix/*` 共享文件与 `/data/local/tmp/matrix_*` 已清理。
+
+### 5.3 清理与最终状态（`artifacts\castreceiver-1.0.32\regression\final-state-after-matrix.log`，RESULT ALL_OK）
+
+- 收尾：四机发送端 `POST /api/cast/stop`；五台 `am force-stop com.agentos.vmprobe` 停止临时 LanPortal（五台 8086/8087 均不可达）；五台接收端回到 `com.agentos.castreceiver/.app.MainActivity` 默认首页；接收端 SOAP `Stop` + `SetMute=1/SetVolume=0`；系统媒体音量 0。
+- 五台一致：接收端均 1.0.32/33，`base.apk` SHA-256 全为 `11096b579741d5e5f0a0c67925931cb1a9c4fcfb34d2fbd552f3edc26b3691cc`，requested 权限 12 项一致（无危险权限、无 `.so`）；主 App 均 3.5.162/453（2020/d803/V2055A/KBUS/平板五台全部），`base.apk` SHA-256 全为 `148f2324853b7d9964d261dd53e64dffac6b7a083fcf1e95d4e2832aeeed82b8`（静态 manifest/权限随同一 APK 一致）。
+- 五台 `/desc.xml` 全 HTTP 200：2020 `V1921A`、d803 `vivo X21A`、V2055A `V2055A`、KBUS 保留 `AgentOS-V1986A`、平板保留 `AgentOS-HEY2`；五台 FGS `isForeground=true`、`AgentOSCastReceiver:ScreenOffKeepAlive` PARTIAL_WAKE_LOCK ACQ、`AgentOSCastReceiver:WifiHighPerf` WiFiLock 持有；SOAP 状态 `STOPPED/NO_MEDIA_PRESENT`、音量 `(0,1)`；系统音量均 0；电量 2020 100%(充电)、d803 73%、V2055A 100%、KBUS 100%、平板 82%。
