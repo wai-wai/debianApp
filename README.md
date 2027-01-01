@@ -8361,3 +8361,8 @@ rootfs.tar.gz 148MB 超 Gitee 单附件 100MB 上限，改「分卷 + manifest�
 - 在 V2055A（OriginOS）实测方案 A（MediaSession active+PLAYING，无音频）与方案 B（全 0 PCM AudioTrack，轨音量 0，不 requestAudioFocus），MulticastLock 全程持有；两者息屏后仍进入 `4:freezer:/frozen`（进程 D、WakeLock DISABLED mIsFrozen、`desc.xml`/SOAP 超时），亮屏后解冻恢复 HTTP 200。
 - 按约定不引入该 hack、不发 1.0.30；cast-receiver 源码还原至 `aaa44ac` 干净工作树，接收端保持 1.0.29/30；主 App 保持 3.5.162/453 不重发。实验代码/APK/日志归档 `artifacts/castreceiver-exp-1030/`，完整结论见 `tools/oem-freezer-keepalive-experiment.md`。
 - V2055A 实验包因随后进入安全锁屏、按约束未试 PIN 而无法当场卸载回退：已通过 debug `run-as` 关闭实验偏好并 force-stop 接收端，待用户解锁一次后重装官方 1.0.29 APK（其余 2020/KBUS/d803/平板仍为官方 1.0.29/30）。
+
+
+## 2027-01-01 14:35 结清：V2055A 已恢复官方接收端 1.0.29
+- 14:33 设备解锁后已卸载实验包并 UI 模拟全新安装官方 1.0.29/30：base.apk SHA-256 `2bce2f5c…83c1af`、权限 12 项无新增危险、无 DebugExperiment 接收器/无 debuggable、无旧 prefs 残留；通知/电池优化/后台弹出权限已恢复，音量 0；`desc.xml` HTTP 200、WakeLock ACQ、WiFiLock 持有、FGS `types=00000002`（mediaPlayback）；主 App 3.5.162/453 未受影响。证据 `artifacts/castreceiver-exp-1030/V2055A_restore_verify.log`。
+- 全设备最终状态一致：2020/KBUS/d803/V2055A/平板 主 App 3.5.162/453 + 接收端 1.0.29/30 官方包；1.0.30 不发布。

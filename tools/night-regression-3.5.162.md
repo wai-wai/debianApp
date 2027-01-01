@@ -41,3 +41,9 @@
 
 ## 2027-01-01 12:55 后续：OEM 息屏 freezer 保活实验（1.0.30 未发布）
 - 详见 `tools/oem-freezer-keepalive-experiment.md`：V2055A 上 MediaSession（A）与零数据 PCM AudioTrack（B，音量 0、不抢焦点）均未阻止 OEM `/frozen`，MulticastLock 已持有也无改善；按约定不发 1.0.30，接收端保持 1.0.29/30，主 App 保持 3.5.162/453。V2055A 实验包已禁用实验开关并停服务，待解锁后恢复官方 1.0.29 包。
+
+
+---
+
+## 2027-01-01 14:35 V2055A 恢复官方 1.0.29（遗留已解除）
+- V2055A 解锁后已卸载实验包并全新 UI 模拟安装官方接收端 1.0.29/30（SHA-256 `2bce2f5c…83c1af`，权限 12 项无新增危险，无 DebugExperiment 接收器/无 debuggable、无旧实验 prefs）；通知/电池优化/后台弹出恢复，音量 0；HTTP 200、WakeLock ACQ、WiFiLock 持有、FGS `types=00000002`。主 App 3.5.162/453 未受影响。证据 `artifacts/castreceiver-exp-1030/V2055A_restore_verify.log`。

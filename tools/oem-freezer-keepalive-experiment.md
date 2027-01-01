@@ -41,3 +41,12 @@
 - 用户侧设置路径（同前）：设置→电池→后台高耗电（允许）/忽略电池优化；设置→应用与权限→权限管理→自启动/悬浮窗/后台弹出界面；最近任务卡片锁定。V2055A OriginOS 即使全部放行仍冻结，属系统策略。
 - 未在 KBUS/平板复测：按任务“若仍 `/frozen` 或无效果，不引入该 hack，保持 1.0.29”，V2055A 两种方案均已失败，无继续扩散实验的必要；既有 KBUS/平板冻结记录保留为系统限制结论。
 - 证据目录：`artifacts/castreceiver-exp-1030/`（`build.log`、`V2055A_session_screenoff.log`、`V2055A_pcm_screenoff.log`、`V2055A_pcm_audio_dumpsys.txt`、`exp_test.py`、`source/`、`AgentOS-CastReceiver-1.0.30-exp.apk`、`V2055A_receiver_prefs.xml`、`receiver-disabled.xml`）。
+
+
+## 2027-01-01 14:33 V2055A 恢复记录（已解除遗留）
+- 14:33 检测到 V2055A 已解锁（`mWakefulness=Awake`、`showing=false`、launcher 焦点），未尝试 PIN/未强行唤醒。
+- 先 `adb uninstall com.agentos.castreceiver` 卸载实验包，再 UI 模拟安装官方 `artifacts/castreceiver-1.0.29/AgentOS-CastReceiver-1.0.29.apk`（点「继续安装」）；首次安装时间/更新时间均为 `2027-01-01 14:33:53`，数据全新。
+- 核对：`versionName=1.0.29` / `versionCode=30`；设备内 `base.apk` SHA-256 `2bce2f5c47bf39fe6f1bef863471ad3c96acf582fbf3e878751a597b0f83c1af` 与发布包一致；请求权限 12 项（11 个 `android.permission` + 1 个 `com.agentos.castreceiver.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`）与 1.0.29 清单一致，无新增危险权限；`dumpsys package` 无 `DebugExperiment` 接收器，`run-as` 报 `package not debuggable`，确认无实验代码；因全新安装无 `receiver.xml` 旧实验偏好，`deep_keep_alive=false` / `experiment_keep_alive_mode=none` 残留已随卸载清除。
+- 恢复原权限状态：通知权限对话框点「允许」（POST_NOTIFICATIONS granted=true）、`cmd deviceidle whitelist +com.agentos.castreceiver`、appops `SYSTEM_ALERT_WINDOW/RUN_IN_BACKGROUND/RUN_ANY_IN_BACKGROUND=allow`；媒体音量 0。
+- 启动冒烟（`artifacts/castreceiver-exp-1030/V2055A_restore_verify.log`、`V2055A_official_1029_home.png`）：`desc.xml` HTTP 200 len=1782；`PARTIAL_WAKE_LOCK 'AgentOSCastReceiver:ScreenOffKeepAlive'` ACQ；`WifiLock{AgentOSCastReceiver:WifiHighPerf type=4}`；`ReceiverService isForeground=true foregroundId=1 types=00000002`（mediaPlayback）；主 App 3.5.162/453 未受影响；电量 80% 充电中。
+- 至此五机最终一致：主 App 3.5.162/453（SHA `148f2324…ed82b8`），接收端 1.0.29/30（SHA `2bce2f5c…83c1af`），均官方包、无实验残留。
