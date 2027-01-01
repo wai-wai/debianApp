@@ -112,6 +112,8 @@ public final class LanCastBridge {
         public int latencyMs = -1;
         public boolean lastUsed;
         public long lastUsedAt;
+        /** 3.5.167：设备上次失败标记（如「上次连接超时 · 2 分钟前 · 可能被系统后台冻结」），无/过期为空。 */
+        public String failureTag = "";
     }
 
     public static final class StartResult {
@@ -269,12 +271,20 @@ public final class LanCastBridge {
         final long at;
         final String title;
         final String path;
+        final String detail;
+        final String advice;
 
         LastEnd(String reason, long at, String title, String path) {
+            this(reason, at, title, path, "", "");
+        }
+
+        LastEnd(String reason, long at, String title, String path, String detail, String advice) {
             this.reason = reason;
             this.at = at;
             this.title = title == null ? "" : title;
             this.path = path == null ? "" : path;
+            this.detail = detail == null ? "" : detail;
+            this.advice = advice == null ? "" : advice;
         }
     }
 
@@ -558,6 +568,11 @@ public final class LanCastBridge {
         info.latencyMs = d.latencyMs;
         info.lastUsed = d.lastUsed;
         info.lastUsedAt = d.lastUsedAt;
+        try {
+            info.failureTag = CastFailureStore.tagForDevice(ctx, d, System.currentTimeMillis());
+        } catch (Throwable ignored) {
+            info.failureTag = "";
+        }
         return info;
     }
 
@@ -729,6 +744,7 @@ public final class LanCastBridge {
         if (dev == null) {
             r.httpStatus = 404;
             r.error = "投屏设备不在当前搜索列表中，请重新搜索后再试";
+            try { CastFailureStore.recordFailureKeys(ctx, java.util.Collections.singletonList(udn), r.error); } catch (Throwable ignored) {}
             if (!preserveHistoryOnFail) recordLanFail(ctx, histId, r, "", "", udn, histStartAt, "failed", r.error);
             return r;
         }
@@ -849,7 +865,8 @@ public final class LanCastBridge {
                     : "启动投屏失败，请稍后重试";
             synchronized (LOCK) {
                 active = null;
-                lastEnd = new LastEnd("failed", System.currentTimeMillis(), r.filename, r.path);
+                lastEnd = new LastEnd("failed", System.currentTimeMillis(), r.filename, r.path,
+                        err, CastFailureHintPolicy.advice(err));
                 // 3.5.163：续播失败时保留中断上下文，供用户重试/改选其他设备。
                 if (resumePlan == null) interrupted = null;
             }
@@ -1446,8 +1463,12 @@ public final class LanCastBridge {
                         DlnaSender.Device oldDev = cacheDevices.get(cur.udn);
                         String devName = oldDev != null ? oldDev.displayName() : cur.udn;
                         String devIp = oldDev != null && oldDev.ip != null ? oldDev.ip : "";
+                        String detail = end == null ? "" : safeStr(end.reason);
+                        boolean failKind = "interrupted".equals(rawKind) || "start_failed".equals(rawKind)
+                                || "switch_failed".equals(rawKind) || "history_switch_failed".equals(rawKind);
+                        String advice = failKind && !detail.isEmpty() ? CastFailureHintPolicy.advice(detail) : "";
                         lastEnd = new LastEnd(reason, end == null || end.at <= 0 ? System.currentTimeMillis() : end.at,
-                                cur.media.filename, cur.path);
+                                cur.media.filename, cur.path, detail, advice);
                         if ("interrupted".equals(rawKind)) {
                             if (preserveInterrupted) {
                                 // 3.5.165：历史续播会话中断不改写 3.5.164 中断上下文。
@@ -2346,6 +2367,7 @@ public final class LanCastBridge {
         long intAt = ic != null ? ic.interruptedAtMs : (ist != null ? ist.at : 0L);
         int intQueue = ic != null && ic.histQueue != null ? ic.histQueue.size() : 0;
         String intReason = ic != null ? safeStr(ic.interruptReason) : (ist != null ? ist.reason : "");
+        String intAdvice = intReason.isEmpty() ? "" : CastFailureHintPolicy.advice(intReason);
         sb.append(",\"interrupted\":").append(interruptedNow);
         sb.append(",\"interruptedTitle\":\"").append(js(intTitle)).append("\"");
         sb.append(",\"interruptedDevice\":\"").append(js(intDevice)).append("\"");
@@ -2357,6 +2379,7 @@ public final class LanCastBridge {
         sb.append(",\"interruptedAt\":").append(intAt);
         sb.append(",\"interruptedQueueLength\":").append(intQueue);
         sb.append(",\"interruptedReason\":\"").append(js(intReason)).append("\"");
+        sb.append(",\"interruptedAdvice\":\"").append(js(intAdvice)).append("\"");
         sb.append(",\"lastEnd\":");
         if (le == null || owned) {
             sb.append("null");
@@ -2364,7 +2387,9 @@ public final class LanCastBridge {
             sb.append("{\"reason\":\"").append(js(le.reason))
                     .append("\",\"at\":").append(le.at)
                     .append(",\"title\":\"").append(js(le.title))
-                    .append("\",\"path\":\"").append(js(le.path)).append("\"}");
+                    .append("\",\"path\":\"").append(js(le.path))
+                    .append("\",\"detail\":\"").append(js(le.detail))
+                    .append("\",\"advice\":\"").append(js(le.advice)).append("\"}");
         }
         sb.append("}");
         return sb.toString();
@@ -2458,7 +2483,7 @@ public final class LanCastBridge {
                 if (name.isEmpty()) name = safeStr(i.name);
                 if (name.isEmpty()) name = safeStr(i.originalName);
                 out.add(new CastDeviceSwitchPolicy.Candidate(safeStr(i.udn), name, safeStr(i.ip),
-                        i.online, i.manual, i.lastUsed, i.lastUsedAt, i.latencyMs));
+                        i.online, i.manual, i.lastUsed, i.lastUsedAt, i.latencyMs, safeStr(i.failureTag)));
             }
         }
         return CastDeviceSwitchPolicy.rankCandidates(out, failedUdn, failedIp);
@@ -2596,6 +2621,7 @@ public final class LanCastBridge {
         if (!ti.online) {
             res.httpStatus = 409;
             res.error = "目标接收端当前离线，请重新选择";
+            try { CastFailureStore.recordFailure(ctx, ti, res.error); } catch (Throwable ignored) {}
             return res;
         }
         String oldUdn = old.udn;
@@ -2794,7 +2820,7 @@ public final class LanCastBridge {
                 if (name.isEmpty()) name = safeStr(i.name);
                 if (name.isEmpty()) name = safeStr(i.originalName);
                 out.add(new CastDeviceSwitchPolicy.Candidate(safeStr(i.udn), name, safeStr(i.ip),
-                        i.online, i.manual, i.lastUsed, i.lastUsedAt, i.latencyMs));
+                        i.online, i.manual, i.lastUsed, i.lastUsedAt, i.latencyMs, safeStr(i.failureTag)));
             }
         }
         return out;
@@ -2936,6 +2962,7 @@ public final class LanCastBridge {
         if (!ti.online) {
             res.httpStatus = 409;
             res.error = "目标接收端当前离线，请重新选择";
+            try { CastFailureStore.recordFailure(ctx, ti, res.error); } catch (Throwable ignored) {}
             return res;
         }
         boolean sameOrig = CastDeviceSwitchPolicy.isSameDevice(ti.udn, ti.ip, e.udn, e.deviceIp);
@@ -3492,7 +3519,8 @@ public final class LanCastBridge {
                         .append(",\"online\":").append(d.online)
                         .append(",\"latencyMs\":").append(d.latencyMs)
                         .append(",\"lastUsed\":").append(d.lastUsed)
-                        .append(",\"lastUsedAt\":").append(d.lastUsedAt).append("}");
+                        .append(",\"lastUsedAt\":").append(d.lastUsedAt)
+                        .append(",\"failureTag\":\"").append(js(d.failureTag)).append("\"}");
             }
         }
         sb.append("]}");

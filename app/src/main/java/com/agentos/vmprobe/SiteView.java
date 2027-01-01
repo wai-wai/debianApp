@@ -661,7 +661,7 @@ public class SiteView extends Activity {
         public void onCastNotice(String message) {
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
-                if (message != null && !message.isEmpty()) toast(message);
+                if (message != null && !message.isEmpty()) toast(CastFailureHintPolicy.toastMessage(message));
             });
         }
 
@@ -1498,14 +1498,20 @@ public class SiteView extends Activity {
         if ("start_failed".equals(kind)) {
             resumeLocalAt(e.posMs);
             String reason = e.reason == null || e.reason.trim().isEmpty() ? "接收端未响应" : e.reason;
-            showCastDialog("投屏失败", "接收端投递失败：" + reason
+            CastFailureHintPolicy.Hint hint = CastFailureHintPolicy.hintFor(reason);
+            showCastDialog("投屏失败 · " + hint.title, "接收端投递失败：" + reason
+                    + "\n" + hint.advice
                     + "\n已保持本地播放（进度 " + fmtTime(e.posMs) + "）。");
             return;
         }
         if ("interrupted".equals(kind)) {
             resumeLocalAt(e.posMs);
             String msg = e.reason == null || e.reason.trim().isEmpty() ? "投屏会话异常" : e.reason;
-            showCastDialog("投屏中断", msg + "\n已自动切回本地播放，保留进度 " + fmtTime(e.posMs) + "。");
+            CastFailureHintPolicy.Hint hint = CastFailureHintPolicy.hintFor(msg);
+            showCastDialog("投屏中断 · " + hint.title, msg
+                    + "\n" + hint.advice
+                    + "\n已自动切回本地播放，保留进度 " + fmtTime(e.posMs) + "。"
+                    + "\n可点击首页「投屏已中断」卡片的「切换设备续播」改用其他在线设备。");
             return;
         }
         if ("completed".equals(kind)) {
@@ -2599,6 +2605,11 @@ public class SiteView extends Activity {
                 if (!addr.isEmpty()) sub.append(" · ").append(addr);
                 if (d.manual) sub.append(" · 手动直连");
                 sub.append(d.hasRenderingControl() ? " · AVTransport / RenderingControl" : " · AVTransport");
+                try {
+                    String failTag = CastFailureStore.tagForDevice(this, d, System.currentTimeMillis());
+                    if (!failTag.isEmpty()) sub.append(" · ").append(failTag);
+                } catch (Throwable ignored) {
+                }
                 row.put("name", mainName);
                 row.put("ip", sub.toString());
                 deviceRows.add(row);
@@ -2995,7 +3006,8 @@ private void startCasting(DlnaSender.Device d) {
                     CastDeviceSwitchPolicy.Candidate c = rr.candidates.get(i);
                     udns[i] = c.udn;
                     labels[i] = c.label() + (c.ip.isEmpty() ? "" : "（" + c.ip + "）")
-                            + (c.manual ? " · 手动" : "") + (c.latencyMs > 0 ? " · " + c.latencyMs + " ms" : "");
+                            + (c.manual ? " · 手动" : "") + (c.latencyMs > 0 ? " · " + c.latencyMs + " ms" : "")
+                            + (c.failureTag == null || c.failureTag.isEmpty() ? "" : " · " + c.failureTag);
                 }
                 final int[] chosen = new int[]{0};
                 AlertDialog.Builder b = new AlertDialog.Builder(this)
@@ -3038,7 +3050,7 @@ private void startCasting(DlnaSender.Device d) {
                 } else {
                     String err = rr == null || rr.error == null || rr.error.isEmpty()
                             ? "请稍后重试" : rr.error;
-                    toast("换设备续播失败：" + err + "；原历史记录已保留");
+                    toast("换设备续播失败：" + err + "；原历史记录已保留\n" + CastFailureHintPolicy.advice(err));
                 }
             });
         }, "cast-history-switch").start();

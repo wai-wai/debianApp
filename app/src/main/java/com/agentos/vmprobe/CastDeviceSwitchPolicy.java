@@ -35,12 +35,19 @@ public final class CastDeviceSwitchPolicy {
         public boolean lastUsed;
         public long lastUsedAt;
         public int latencyMs = -1;
+        /** 3.5.167：设备上次失败标记（如「上次连接超时 · 2 分钟前 · 可能被系统后台冻结」），仅展示不参与过滤/自动排除。 */
+        public String failureTag = "";
 
         public Candidate() {
         }
 
         public Candidate(String udn, String name, String ip, boolean online, boolean manual,
                          boolean lastUsed, long lastUsedAt, int latencyMs) {
+            this(udn, name, ip, online, manual, lastUsed, lastUsedAt, latencyMs, "");
+        }
+
+        public Candidate(String udn, String name, String ip, boolean online, boolean manual,
+                         boolean lastUsed, long lastUsedAt, int latencyMs, String failureTag) {
             this.udn = udn == null ? "" : udn.trim();
             this.name = name == null ? "" : name.trim();
             this.ip = ip == null ? "" : ip.trim();
@@ -49,12 +56,18 @@ public final class CastDeviceSwitchPolicy {
             this.lastUsed = lastUsed;
             this.lastUsedAt = Math.max(0L, lastUsedAt);
             this.latencyMs = latencyMs;
+            this.failureTag = failureTag == null ? "" : failureTag.trim();
         }
 
         public String label() {
             if (!name.isEmpty()) return name;
             if (!ip.isEmpty()) return ip;
             return udn;
+        }
+
+        /** 候选列表展示用：名称 + 上次失败标记（无标记时与 label() 相同，候选仍允许重试）。 */
+        public String labelWithFailure() {
+            return failureTag.isEmpty() ? label() : label() + " · " + failureTag;
         }
     }
 

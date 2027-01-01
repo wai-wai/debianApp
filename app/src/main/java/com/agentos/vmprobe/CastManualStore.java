@@ -232,6 +232,7 @@ final class CastManualStore {
                         }
                     }
                     clearLastIfMatchesLocked(ctx, d);
+                    try { CastFailureStore.clearForDevice(ctx, d); } catch (Throwable ignored) {}
                     cur.remove(i);
                     removed = true;
                 }
@@ -319,7 +320,7 @@ final class CastManualStore {
         return s(d.avControlUrl).trim();
     }
 
-    private static List<String> deviceKeys(DlnaSender.Device d) {
+    static List<String> deviceKeys(DlnaSender.Device d) {
         List<String> keys = new ArrayList<>();
         if (d == null) return keys;
         for (String k : new String[]{s(d.udn).trim(), s(d.location).trim(), s(d.avControlUrl).trim()}) {
@@ -662,6 +663,11 @@ final class CastManualStore {
     }
 
     private static void migrateAliasLocked(Context ctx, DlnaSender.Device oldD, DlnaSender.Device newD) {
+        try {
+            CastFailureStore.migrateDevice(ctx, oldD, newD);
+        } catch (Throwable e) {
+            Log.w(TAG, "migrateFailureHint failed: " + e.getClass().getSimpleName());
+        }
         try {
             String oldKey = keyOf(oldD);
             String newKey = keyOf(newD);

@@ -815,6 +815,10 @@ public class MainActivity extends Activity {
                 if (snap.durMs > 0) sb.append(" / ").append(switchFmtMs(snap.durMs));
             }
             if (paused) sb.append(" · 暂停态");
+            String ir = snap.interruptReason == null ? "" : snap.interruptReason.trim();
+            if (!ir.isEmpty()) {
+                sb.append("\n失败提示：").append(CastFailureHintPolicy.advice(ir));
+            }
             sb.append("\n可选其他在线接收端继续播放（不会自动切回原设备）；也可点击“放弃续播”清除中断上下文");
             castInterruptedText.setText(sb.toString());
             castInterruptedCard.setVisibility(View.VISIBLE);
@@ -855,7 +859,7 @@ public class MainActivity extends Activity {
                         if (name.isEmpty()) name = i.name == null ? "" : i.name.trim();
                         if (name.isEmpty()) name = i.originalName == null ? "" : i.originalName.trim();
                         all.add(new CastDeviceSwitchPolicy.Candidate(i.udn, name, i.ip, i.online,
-                                i.manual, i.lastUsed, i.lastUsedAt, i.latencyMs));
+                                i.manual, i.lastUsed, i.lastUsedAt, i.latencyMs, i.failureTag == null ? "" : i.failureTag));
                     }
                 }
                 ranked = CastDeviceSwitchPolicy.rankCandidates(all, snap.deviceUdn, snap.deviceIp);
@@ -882,6 +886,7 @@ public class MainActivity extends Activity {
                         if (!c.ip.isEmpty()) lb.append("（").append(c.ip).append("）");
                         if (c.manual) lb.append(" · 手动");
                         if (c.latencyMs > 0) lb.append(" · ").append(c.latencyMs).append(" ms");
+                        if (c.failureTag != null && !c.failureTag.isEmpty()) lb.append(" · ").append(c.failureTag);
                         labels[i] = lb.toString();
                     }
                     b.setItems(labels, (d, i) -> switchInterruptedTo(list.get(i)));
@@ -913,7 +918,8 @@ public class MainActivity extends Activity {
                 if (r != null && r.ok) {
                     Toast.makeText(this, r.message, Toast.LENGTH_SHORT).show();
                 } else {
-                    Toast.makeText(this, r == null || r.error == null ? "切换接收端失败，请稍后重试" : r.error,
+                    String err = r == null || r.error == null || r.error.isEmpty() ? "切换接收端失败，请稍后重试" : r.error;
+                    Toast.makeText(this, err + "\n" + CastFailureHintPolicy.advice(err),
                             Toast.LENGTH_LONG).show();
                 }
             } else {
@@ -27498,7 +27504,8 @@ public class MainActivity extends Activity {
                     CastDeviceSwitchPolicy.Candidate c = rr.candidates.get(i);
                     udns[i] = c.udn;
                     labels[i] = c.label() + (c.ip.isEmpty() ? "" : "（" + c.ip + "）")
-                            + (c.manual ? " · 手动" : "") + (c.latencyMs > 0 ? " · " + c.latencyMs + " ms" : "");
+                            + (c.manual ? " · 手动" : "") + (c.latencyMs > 0 ? " · " + c.latencyMs + " ms" : "")
+                            + (c.failureTag == null || c.failureTag.isEmpty() ? "" : " · " + c.failureTag);
                     android.widget.RadioButton rb = new android.widget.RadioButton(this);
                     rb.setId(1001 + i);
                     rb.setText(labels[i]);
@@ -27543,7 +27550,7 @@ public class MainActivity extends Activity {
                     toast(msg.toString());
                 } else {
                     String err = rr == null || rr.error == null || rr.error.isEmpty() ? "请稍后重试" : rr.error;
-                    toast("换设备续播失败：" + err + "；原历史记录已保留");
+                    toast("换设备续播失败：" + err + "；原历史记录已保留\n" + CastFailureHintPolicy.advice(err));
                 }
             });
         }, "home-history-switch").start();

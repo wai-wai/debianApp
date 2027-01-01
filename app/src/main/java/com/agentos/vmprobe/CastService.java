@@ -1427,6 +1427,12 @@ public class CastService extends Service {
         if (!fromHistory) {
             recordHistoryOnce(lowPower ? "low_battery" : "failed", r);
         }
+        try {
+            if (!lowPower && device != null && CastFailureHintPolicy.isDeviceFailureReason(r)) {
+                CastFailureStore.recordFailure(this, device, r);
+            }
+        } catch (Throwable ignored) {
+        }
         lastError = r;
         lastEndReason = "投屏失败：" + r;
         lastDeviceName = device != null ? device.displayName() : lastDeviceName;
@@ -1857,6 +1863,15 @@ public class CastService extends Service {
         final String r = safe(reason);
         // 3.5.129：结束/失败/低电/中断统一写入投屏历史（每个会话只写一次，后台落盘）
         recordHistoryOnce(CastHistoryStore.resultFromKind(kind), r);
+        try {
+            if (dev != null && ("interrupted".equals(kind) || "start_failed".equals(kind))) {
+                String fr = (lastError != null && !lastError.trim().isEmpty()) ? lastError : r;
+                if (CastFailureHintPolicy.isDeviceFailureReason(fr)) {
+                    CastFailureStore.recordFailure(this, dev, fr);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
         historySwitchMode = false;
 
         lastDeviceName = devName;
@@ -4074,6 +4089,12 @@ public class CastService extends Service {
         cancelAutoNextTimeout();
         clearNextClue();
         lastError = safe(reason);
+        try {
+            if (d != null && CastFailureHintPolicy.isDeviceFailureReason(reason)) {
+                CastFailureStore.recordFailure(this, d, reason);
+            }
+        } catch (Throwable ignored) {
+        }
         enqueueClearActiveSnapshot("switch_failed");
         notifyNotice(fromHistory
                 ? CastHistorySwitchPolicy.failureMessage(devName, reason)
@@ -5112,6 +5133,7 @@ public class CastService extends Service {
 
     private void saveLastDevice(DlnaSender.Device d) {
         if (d == null) return;
+        try { CastFailureStore.clearForDevice(this, d); } catch (Throwable ignored) {}
         try {
             SharedPreferences sp = getSharedPreferences(CAST_PREF, MODE_PRIVATE);
             sp.edit()
