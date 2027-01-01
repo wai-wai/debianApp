@@ -44,4 +44,5 @@
 1. 3.5.163 中断快照旧 properties 已自动迁移为 JSON 并清理；3.5.164 生命周期覆盖完成。
 2. 发现并修复：断线重连期间接收端短暂不可达时 `refreshVolumeAsync` 失败会把已知 volume/volumeKnown 清空导致中断 JSON 丢失音量 0；3.5.164 改为读取失败保留最后已知音量/静音，最终版真机已确认 JSON `volume 0/volumeKnown true/muted true`。
 3. 接收端保持 1.0.32/33 不重发；无协议改动。
-4. 发版后按约定清理过期 `build-35163` 等构建目录与旧分卷临时目录，保留当前 `build-35164` 与 `apk-parts-3.5.164`。
+4. Gitee Release `v3.5.164` 13 附件匿名逐卷校验通过：`ALL_ATTACHMENTS_MATCH=True count=13 total_part_bytes=192337362 manifest_sha256=35869739...938a71`（manifest `4503688` + parts `4503693..4503736`）；已清理 v3.5.163 旧 13 附件。
+5. 发版后按约定清理过期 `build-35163` 等构建目录与旧分卷临时目录，保留当前 `build-35164` 与 `apk-parts-3.5.164`。

@@ -28,7 +28,8 @@
 - 接收端：保持 `castreceiver-v1.0.32`（1.0.32/33）不重发。
 
 ### Gitee Release 与附件
-- Release：`https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.164`。
+- Release：`https://gitee.com/smalleryuan/debian-app/releases/tag/v3.5.164`（标题：`v3.5.164 中断续播会话持久化 + 跨重启切换接收端发版`）。
 - 上传前清理 v3.5.163 的旧 13 个 APK 附件（Release 页面保留；`cleanup-35163.log` 剩 0）。
-- v3.5.164 13 个附件（`apk-manifest.json` + `apk.part0`~`apk.part11`）上传与匿名逐卷校验结果见 `artifacts/3.5.164-main/release-verify.log`、`release-submit.log`、`upload.log`、`finish.log`。
+- v3.5.164 13 个附件：manifest `4503688` + part0..11 `4503693,4503696,4503698,4503699,4503701,4503704,4503708,4503714,4503719,4503724,4503729,4503736`（`release-submit.log`、`upload.log`、`finish.log`）。
+- 匿名逐卷校验：`ALL_ATTACHMENTS_MATCH=True count=13 total_part_bytes=192337362 manifest_sha256=35869739b64136e2b9d438f693c81555899a63f88e5703a452189dd84f938a71`（`artifacts/3.5.164-main/release-verify.log`）。
 
