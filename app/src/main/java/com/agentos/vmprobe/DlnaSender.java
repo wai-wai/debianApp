@@ -727,6 +727,45 @@ public final class DlnaSender {
     public static final String HEADER_AUTO_NEXT = "X-AgentOS-AutoNext";
     public static final String HEADER_AUTO_NEXT_VALUE = "1";
 
+    /** 3.5.166: optional sender identity header, safe-cleaned and percent-encoded UTF-8. */
+    private static volatile String localSenderName = null;
+
+    /**
+     * 3.5.166: resolves the current Android device/user name (Settings.Global
+     * `device_name`, falling back to Build.MODEL) and stores its sanitized form.
+     * Called from MainActivity and CastService onCreate; pure policy owns cleaning.
+     */
+    public static void configureSenderName(Context context) {
+        String systemName = null;
+        try {
+            if (context != null) {
+                systemName = android.provider.Settings.Global.getString(
+                        context.getContentResolver(), "device_name");
+            }
+        } catch (Throwable ignored) {
+        }
+        String model = null;
+        try {
+            model = android.os.Build.MODEL;
+        } catch (Throwable ignored) {
+        }
+        localSenderName = CastSenderIdentityPolicy.resolve(systemName, model);
+    }
+
+    /** Test/override hook: null or blank clears the header (old behavior). */
+    public static void setLocalSenderName(String rawName) {
+        localSenderName = CastSenderIdentityPolicy.sanitizeName(rawName);
+    }
+
+    public static String localSenderName() {
+        return localSenderName;
+    }
+
+    /** Header value for the current sender, or null when no name is configured. */
+    public static String senderHeaderValue() {
+        return CastSenderIdentityPolicy.encodeHeaderValue(localSenderName);
+    }
+
     static Result callRaw(String controlUrl, String serviceType, String action,
                           LinkedHashMap<String, String> args, int timeoutMs) {
         return callRaw(controlUrl, serviceType, action, args, timeoutMs, null);
@@ -754,12 +793,22 @@ public final class DlnaSender {
             conn.setRequestProperty("SOAPACTION", "\"" + serviceType + "#" + action + "\"");
             conn.setRequestProperty("Connection", "close");
             // 3.5.154：自动连播标记等附加请求头（不改变 SOAP 信封与标准客户端兼容性）。
+            // 3.5.166：所有控制请求统一附带安全清洗后的来源设备头，覆盖普通投屏、队列预载、
+            // 自动连播、音频、换设备/中断续播；旧接收端忽略未知头无影响。
+            LinkedHashMap<String, String> mergedHeaders = new LinkedHashMap<>();
+            String senderHeader = senderHeaderValue();
+            if (senderHeader != null && !senderHeader.isEmpty()) {
+                mergedHeaders.put(CastSenderIdentityPolicy.HEADER, senderHeader);
+            }
             if (extraHeaders != null) {
                 for (Map.Entry<String, String> h : extraHeaders.entrySet()) {
                     if (h.getKey() != null && h.getValue() != null) {
-                        conn.setRequestProperty(h.getKey(), h.getValue());
+                        mergedHeaders.put(h.getKey(), h.getValue());
                     }
                 }
+            }
+            for (Map.Entry<String, String> h : mergedHeaders.entrySet()) {
+                conn.setRequestProperty(h.getKey(), h.getValue());
             }
             conn.setFixedLengthStreamingMode(bytes.length);
             try (OutputStream os = conn.getOutputStream()) {

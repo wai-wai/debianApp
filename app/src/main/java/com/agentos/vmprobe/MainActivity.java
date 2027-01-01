@@ -448,6 +448,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        try {
+            DlnaSender.configureSenderName(this);
+        } catch (Throwable ignored) {
+        }
         PagePerf.bindFile(new java.io.File(getFilesDir(), "agentos-perf.log"));
         loadThemePref();
         applySystemBars();

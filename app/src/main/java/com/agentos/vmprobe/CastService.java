@@ -918,6 +918,10 @@ public class CastService extends Service {
     public void onCreate() {
         super.onCreate();
         instance = this;
+        try {
+            DlnaSender.configureSenderName(this);
+        } catch (Throwable ignored) {
+        }
         ensureChannel();
         try {
             batteryLowReceiver = new BroadcastReceiver() {
