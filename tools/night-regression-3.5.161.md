@@ -26,3 +26,14 @@
 - KBUS 本机接收端后台长时间运行后 HTTP 无响应（D 状态）待确认是否与旧会话/网络回调有关；86 项 E2E 最新日志沿用 `artifacts/3.5.158-real/receiver-kbus/`。
 - 平板当前未升级 3.5.161；d803a8e7 低电离线未操作。
 
+---
+
+## 后续补记（2027-01-01 09:xx）：接收端 1.0.28/29 与 3.5.161 全机收尾
+
+- **接收端 1.0.28/29 发版与真机验收**：clean 离线构建成功，`:domain:test` 210/0/0；APK `5,684,230 B` SHA-256 `11df0154…15757c`，仅新增 normal `WAKE_LOCK`/`FOREGROUND_SERVICE_MEDIA_PLAYBACK`、无危险权限、无 `.so`；Gitee Release `castreceiver-v1.0.28` 2 附件匿名逐字节校验通过。KBUS 与 V2055A UI 模拟安装并核对 `base.apk` 哈希（V2055A 09:19:47、KBUS 09:18:06）。
+- **V2055A（3.5.161/452，接收端 1.0.28，媒体音量 0/SetMute 1）**：启动后 `WakeLock ACQ`、`WifiLock type=4`、mediaPlayback FGS、`/desc.xml` 200；息屏 T+1s/5s 200，**T+20s/60s cgroup `/frozen`、`mIsFrozen`、HTTP 000**（OriginOS 冻结限制无法由应用绕过）；唤醒 +3s cgroup `/`、WakeLock 重新 ACQ、HTTP 200 0.043s；锁屏亮屏态 SOAP `SetMute`/`SetVolume 0`/`GetVolume`/`GetTransportInfo` 200（`CurrentVolume=0`、`NO_MEDIA_PRESENT`）。测试中尝试锁屏 PIN 891212 多次触发系统「请稍后再试」，随后不再重试；最终媒体音量 0，保持静音/可息屏。证据 `artifacts/1.0.28-receiver/V2055A_128_final_screenoff_http.log`、`V2055A_128_final_locked_soap.log`。
+- **KBUS（3.5.161/452，接收端 1.0.28，媒体音量 0）**：启动及 force-stop 重启后 cgroup `/`、WakeLock ACQ、Wi‑Fi 锁重持有、HTTP 200（0.040s/0.056s）；息屏 T+2s HTTP 200 0.034s，T+10/22s `/frozen`/000；唤醒 +3s（锁屏态）WakeLock 重新 ACQ（09:19:23.165）、cgroup `/`、HTTP 200 0.046s；最终包 100 次 HTTP/SOAP `100/100 max 0.080s`。截图 `KBUS_128_final_home_keepalive.png` 显示息屏保持连接已开启/双锁持有/HTTP 看门狗正常/SSDP 看门狗正常。证据 `artifacts/1.0.28-receiver/KBUS_128_final_screenoff_on.log`、`KBUS_128_final_soap100.log`、`KBUS_128_final_force_stop_restart.log`。
+- **根因/清理复核**：旧版 D 状态实证为系统 freezer（`4:freezer:/frozen`、线程 State D/wchan=0、`isForeground=true`、standby bucket=5），非磁盘 IO/主线程 fsync/锁/连接泄漏；1.0.28 完成 `DiagLog` ThreadLocal/后台 mkdirs/异步导出、`SessionSnapshotStore.save()` 编码写盘移出主线程、HTTP/SSDP 看门狗。
+- **主 App 全机 3.5.161/452**：2020ba9a UI 安装 3.5.161（lastUpdateTime `09:30:25`，media volume 0，base.apk SHA-256 `a9c63047…c84c7f8f` 与发布包一致）；平板 A3FEUN4104H03842、V2055A、KBUS 均核对 3.5.161/452 且 base.apk 哈希一致；`dist/app-update.json` 保持 3.5.161/452；d803a8e7 低电离线未碰。接收端仓库 commit `6b127b1`/`751b768`/`c4dd78d`、tag `castreceiver-v1.0.28` 已 push；接收端 Release 2 附件匿名校验通过。
+- **剩余遗留**：V2055A 息屏 20s/60s 仍被 OriginOS freezer 冻结（需用户在系统设置允许后台高耗电/自启动后复测）；KBUS 息屏约 10s 同样被 ColorOS 冻结（亮屏自动恢复已验证，长时后台策略仍受 OEM 限制）；V2055A 锁屏 PIN 解锁因多次尝试触发系统冷却，未继续尝试；2020/平板接收端仍为 1.0.27（本轮未要求）；d803 低电离线未操作。
+

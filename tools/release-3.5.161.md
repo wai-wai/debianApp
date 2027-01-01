@@ -30,3 +30,18 @@
 - V2055A 息屏后接收端网络不可达（需进一步评估 WakeLock/WifiLock/电池白名单）；V2055A 引导卡（后台高耗电/忽略电池优化/后台弹出界面）本轮未复测，设备已息屏不唤醒。
 - d803a8e7 低电离线未操作。
 
+---
+
+## 后续补记（2027-01-01 09:xx）：接收端 1.0.28/29 与 3.5.161 全机升级
+
+- **接收端 1.0.28（versionCode 29）已发版**：clean 离线 `clean :domain:test :app:assembleRelease --offline --no-build-cache --console=plain --no-daemon` BUILD SUCCESSFUL（3m36s），`:domain:test` **210 / 0 / 0**；APK `AgentOS-CastReceiver-1.0.28.apk` **5,684,230 B**，SHA-256 `11df01542cabc93f12086abeddedd349d019a03c91c26db8617f7c7b1a15757c`，MD5 `a4f9acf56e24c0480ddfccc7748aa635`，`aapt` versionCode 29/1.0.28，新增仅 normal `WAKE_LOCK`、`FOREGROUND_SERVICE_MEDIA_PLAYBACK`（服务 `foregroundServiceType="mediaPlayback"`），无新增危险权限、无 `.so`。
+- **改动**：默认开启可关闭「息屏保持连接」CPU `PARTIAL_WAKE_LOCK` + `WIFI_MODE_FULL_HIGH_PERF` Wi‑Fi 锁（服务销毁/停止/关闭开关释放；亮屏解锁广播+health tick 强制重收敛修复 ROM 冻结释放 WakeLock 后 `isHeld` 仍 true）；HTTP 看门狗 10s 真实 `GET /__health`（阈值 2、冷却 30s 自动 `requestRebind()` 不中断播放）与 SSDP 15s socket 健康检查；`DiagLog`/`SessionSnapshotStore` 主线程阻塞清理；首页/自检/诊断中文状态、电源状态与 vivo 引导（不虚报）。根因实证旧版 HTTP 无响应为系统 freezer cgroup（`4:freezer:/frozen`、线程 D/wchan=0），非磁盘 IO/主线程 fsync/锁泄漏。
+- **真机验收**：
+  - 接收端 V2055A（`192.168.0.141:5555`，Android 14，媒体音量 0/SetMute 1）与 KBUS（V1986A，Android 12，媒体音量 0）均 UI 模拟安装并核对 `base.apk` SHA-256 与发布包一致（V2055A lastUpdateTime `09:19:47`、KBUS `09:18:06`）。
+  - V2055A：启动后 WakeLock ACQ、WifiLock type=4、FGS `types=00000002`、`/desc.xml` 200 0.064s；息屏 T+1s/5s 200（0.055s/0.185s），**T+20s/60s cgroup `/frozen`、`DISABLED ... mIsFrozen`、HTTP 000**（OriginOS 系统冻结限制）；唤醒 +3s cgroup `/`、WakeLock 重 ACQ、HTTP 200 0.043s；锁屏亮屏态 SOAP `SetMute`/`SetVolume 0`/`GetVolume`/`GetTransportInfo` 200（`CurrentVolume=0`、`NO_MEDIA_PRESENT`）。
+  - KBUS：启动后 cgroup `/`、WakeLock ACQ、HTTP 200 0.040s；息屏 T+2s 200，T+10/22s `/frozen`/000；唤醒 +3s（锁屏态）WakeLock 重新 ACQ（09:19:23.165）、cgroup `/`、HTTP 200 0.046s；最终包 100 次 HTTP/SOAP `ok=100 fail=0 max_roundtrip_s=0.080`；force-stop 后无残留锁，重启 PID 8504 锁重持有、HTTP 200 0.056s。截图 `artifacts/3.5.155-real/ui/KBUS_128_final_home_keepalive.png`。
+  - 限制如实：V2055A OriginOS 息屏 20s/60s 仍冻结、KBUS ColorOS 约 10s 冻结；需用户手动在系统设置允许后台高耗电/自启动；亮屏后可自动恢复。
+- **主 App 全机 3.5.161/452**：2020ba9a UI 安装 3.5.161（lastUpdateTime `09:30:25`，media volume 0）并核对 `base.apk` SHA-256 `a9c63047668bd437cebf2d57bfd3b962b5e4cc61287992bf235ba459584c7f8f`；平板 A3FEUN4104H03842、V2055A、KBUS 均已核对 3.5.161/452 且 `base.apk` 哈希一致；`dist/app-update.json` 保持 3.5.161/452；d803a8e7 低电未碰。
+- **接收端仓库/发布**：`cast-receiver` commit `6b127b1`（功能）+ `751b768`/`c4dd78d`（文档），tag `castreceiver-v1.0.28`（annotated tag 对象 `9368021` -> `c4dd78d`）已 push master 与 tag；Gitee Release `https://gitee.com/smalleryuan/debian-app-cast-receiver/releases/tag/castreceiver-v1.0.28` 已创建，2 附件 `AgentOS-CastReceiver-1.0.28.apk`（attach 4495055）与 `SHA256SUMS`（attach 4495056），匿名逐字节校验 `ALL_ATTACHMENTS_MATCH=True count=2`（`artifacts/castreceiver-1.0.28/release-verify.log`）。
+- **遗留**：V2055A 息屏可达性仍受 OriginOS 冻结限制（1.0.28 已尽力申请锁/前台类型并诚实提示，需用户手动开后台高耗电/自启动后复测）；V2055A 测试中尝试解锁 PIN 891212 触发系统「请稍后再试」后未再强行重试，测试结束时保持媒体音量 0 并锁屏/可息屏；KBUS 后台长时冻结同样受 ColorOS 限制（亮屏自动恢复已验证）；d803a8e7 低电离线未操作；2020/平板仍为接收端 1.0.27（本轮按要求只升 V2055A/KBUS 接收端）。
+
