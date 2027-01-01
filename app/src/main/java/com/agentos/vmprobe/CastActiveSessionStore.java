@@ -101,6 +101,11 @@ public final class CastActiveSessionStore {
         public long posMs;
         public long durMs;
         public String state = "";
+        /** 3.5.163：中断前播放/暂停意图（PLAYING/PAUSED_PLAYBACK），不依赖瞬时 state=RECONNECTING。 */
+        public String rememberedState = "";
+        /** 3.5.163：中断上下文写入时间与原因（仅用于本地续播与诊断，不含敏感信息）。 */
+        public long interruptedAtMs;
+        public String interruptReason = "";
         public int volume = -1;
         public boolean volumeKnown;
         public boolean volumeUnsupported;
@@ -304,6 +309,9 @@ public final class CastActiveSessionStore {
         p.setProperty("posMs", String.valueOf(Math.max(0L, s.posMs)));
         p.setProperty("durMs", String.valueOf(Math.max(0L, s.durMs)));
         p.setProperty("state", safe(s.state));
+        p.setProperty("rememberedState", safe(s.rememberedState));
+        p.setProperty("interruptedAtMs", String.valueOf(Math.max(0L, s.interruptedAtMs)));
+        p.setProperty("interruptReason", safe(s.interruptReason));
         p.setProperty("volume", String.valueOf(s.volume));
         p.setProperty("volumeKnown", String.valueOf(s.volumeKnown));
         p.setProperty("volumeUnsupported", String.valueOf(s.volumeUnsupported));
@@ -374,6 +382,9 @@ public final class CastActiveSessionStore {
             s.posMs = Math.max(0L, parseLong(p.getProperty("posMs"), 0));
             s.durMs = Math.max(0L, parseLong(p.getProperty("durMs"), 0));
             s.state = p.getProperty("state", "");
+            s.rememberedState = p.getProperty("rememberedState", "");
+            s.interruptedAtMs = Math.max(0L, parseLong(p.getProperty("interruptedAtMs"), 0));
+            s.interruptReason = p.getProperty("interruptReason", "");
             s.volume = parseInt(p.getProperty("volume"), -1);
             s.volumeKnown = parseBool(p.getProperty("volumeKnown"));
             s.volumeUnsupported = parseBool(p.getProperty("volumeUnsupported"));

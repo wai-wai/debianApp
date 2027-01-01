@@ -8398,3 +8398,12 @@ rootfs.tar.gz 148MB 超 Gitee 单附件 100MB 上限，改「分卷 + manifest�
 - **非产品失败复核**：2020→V2055A 首轮因 V2055A 接收端后台被 OriginOS freezer 冻结（HTTP 超时、进程 D 状态）失败，切回接收端前台后重跑 35/35 PASS（OEM 已知限制）；V2055A→d803 首轮 1 项初始音量断言在发送端状态刷新前误读 `-1`（接收端 SOAP 已 `(0,1)`），改为轮询后重跑 35/35 PASS；无 P1/P2 缺陷，不升 1.0.33。
 - **最终设备状态**（`regression/final-state-after-matrix.log`，`RESULT ALL_OK`）：五台接收端均 1.0.32/33，`base.apk` SHA-256 全为 `11096b579741d5e5f0a0c67925931cb1a9c4fcfb34d2fbd552f3edc26b3691cc`，requested 权限 12 项一致（无危险权限、无 `.so`）；主 App 五台均 3.5.162/453（2020 于 17:43:48 补装官方 3.5.162），`base.apk` SHA-256 全为 `148f2324853b7d9964d261dd53e64dffac6b7a083fcf1e95d4e2832aeeed82b8`；五台 `/desc.xml` HTTP 200（`V1921A`/`vivo X21A`/`V2055A`/`AgentOS-V1986A`/`AgentOS-HEY2`），FGS/WakeLock/WiFiLock 正常、SOAP 停止且音量 0/静音、系统音量 0；临时 LanPortal 已全部停止（8086/8087 关闭）、接收端均回默认首页，测试用 `matrix/*` 媒体已清理。
 - 文档回填：`tools/night-regression-1.0.32-receiver.md` 第 5 节、`tools/release-1.0.32-receiver.md` 最终回归节；1.0.32 保持最终版，主 App 保持 3.5.162 不重发。
+
+## 2027-01-01 18:52 补记：主 App 3.5.163/454 投屏中断切换接收端续播、真机验证与发版收口
+
+- **新增能力**：`CastDeviceSwitchPolicy`（纯 JVM 候选过滤/排序/续播计划）+ `CastActiveSessionStore` 中断上下文快照 + `CastService` 切换续播序列（SetAVTransportURI→预载→Seek→音量/静音同步→按原播放/暂停态 Play/Pause）+ `LanCastBridge` 中断态/token 回退/候选接口 + `LanPortal` 中断面板与 `/api/cast/switch` + `MainActivity` 首页「投屏已中断」提醒卡与候选弹窗；失败保留上下文可重试、不自动切回原设备、旧接收端降级不崩溃。
+- **主机测试**：`CastDeviceSwitchHarness` **63 PASS / 0 FAIL**（`artifacts/3.5.163-main/cast-switch-harness.log`）；旧 `ReconnectMiniBarHarness` 全通过。
+- **构建发版**：clean 离线构建 1m8s；APK 192,337,362 B，SHA-256 `b060526672b226c14e57b727566f17d64ed7d310818f6f11379cac604021089d`，MD5 `a76319d19ec6bcc2df3d0e162abb8c18`；Gitee Release `v3.5.163` 13 附件匿名逐卷校验 `ALL_ATTACHMENTS_MATCH=True count=13 total_part_bytes=192337362`（`artifacts/3.5.163-main/release-verify.log`）；因仓库附件配额清理了 v3.5.162 旧 13 附件（Release 页面保留）；`dist/app-update.json` 更新为 3.5.163/454；接收端保持 1.0.32/33 不重发。
+- **真机验证**：播放态 2020ba9a→V2055A 接收端因强制离线触发 25s 重连超时中断后切 d803 续播 **17/17 PASS**（位置 6000ms/PLAYING/音量 0/队列预载/历史）；暂停态经 MainActivity UI 中断卡与弹窗选择 d803 **21/21 PASS**（保持 PAUSED_PLAYBACK/位置 6000ms/音量 0/原设备恢复不自动切回）；截图 `artifacts/3.5.163-main/2020_main_*.png`。
+- **全设备一致**：2020ba9a、d803a8e7、V2055A、KBUS、平板主 App 全部 3.5.163/454（base.apk SHA-256 一致），接收端全部 1.0.32/33（`11096b57…3691cc`），权限无新增、音量 0、接收端默认首页「就绪」、LanPortal 已停（`final-device-verify.log`、`final-state.log`）。
+- **文档**：新增 `tools/release-3.5.163.md`、`tools/night-regression-3.5.163.md`；路线图回填 3.5.163/454。

@@ -51,6 +51,8 @@ public class CastService extends Service {
     /** 3.5.117：通知栏暂停/继续、下一集 */
     static final String ACTION_TOGGLE_PAUSE = "com.agentos.vmprobe.action.CAST_TOGGLE_PAUSE";
     static final String ACTION_NEXT = "com.agentos.vmprobe.action.CAST_NEXT";
+    /** 3.5.163：投屏中断后按已保留的中断会话上下文切换到新接收端续播。 */
+    static final String ACTION_SWITCH_RESUME = "com.agentos.vmprobe.action.CAST_SWITCH_RESUME";
 
     private static final String CHANNEL_ID = "agentos-cast";
     private static final int NOTIFY_ID = 1002;
@@ -89,6 +91,12 @@ public class CastService extends Service {
     private static final String EXTRA_HIST_MODE = "hist_mode";
     private static final String EXTRA_HIST_QUEUE = "hist_queue";
     private static final String EXTRA_HIST_INDEX = "hist_index";
+    /** 3.5.163：直接投屏续播选项（由 LanCastBridge 透传，普通新投屏不带这些 extra）。 */
+    private static final String EXTRA_SWITCH_RESUME = "switch_resume";
+    private static final String EXTRA_SWITCH_PAUSED = "switch_paused";
+    private static final String EXTRA_SWITCH_VOLUME = "switch_volume";
+    private static final String EXTRA_SWITCH_VOLUME_KNOWN = "switch_volume_known";
+    private static final String EXTRA_SWITCH_MUTED = "switch_muted";
 
     private static final Object LISTENER_LOCK = new Object();
     private static final List<Listener> listeners = new CopyOnWriteArrayList<>();
@@ -113,6 +121,8 @@ public class CastService extends Service {
     static final long RESTORE_BASE_MS = CastActiveSessionStore.RESTORE_BASE_MS;
     static final long RESTORE_MAX_MS = CastActiveSessionStore.RESTORE_MAX_MS;
     static final String ACTIVE_STORE_NAME = "cast_active_session.json";
+    /** 3.5.163：中断会话上下文（复用 CastActiveSessionStore 序列化格式，独立文件，不触发 START_STICKY 自动恢复）。 */
+    static final String INTERRUPTED_STORE_NAME = "cast_interrupted_session.properties";
 
     /** 3.5.152：最近一次恢复结果（进程内保留，供诊断/投屏面板显示；不包含任何敏感头）。 */
     private static volatile String lastRestoreResult = "none"; // none / ok / failed
@@ -279,6 +289,12 @@ public class CastService extends Service {
         public final String deviceName;
         public final String deviceIp;
         public final long at;
+        /** 3.5.163：中断时保留的续播线索（时长/暂停态/音量/静音），供切换接收端续播使用。 */
+        public long durMs;
+        public boolean paused;
+        public int volume = -1;
+        public boolean volumeKnown;
+        public boolean muted;
 
         EndInfo(String kind, String reason, long posMs, String deviceName, String deviceIp) {
             this.kind = kind == null ? "" : kind;
@@ -397,6 +413,12 @@ public class CastService extends Service {
     private int retryCount;
     private long reconnectStartedAt;
     private Runnable reconnectRunnable;
+    /** 3.5.163：切换接收端续播状态（main 线程口径；每次新投屏/切换前重置）。 */
+    private boolean switchResumeMode;
+    private boolean switchResumePaused;
+    private int switchResumeVolume = -1;
+    private boolean switchResumeVolumeKnown;
+    private boolean switchResumeMuted;
     /** 断线前的播放状态，恢复后据此回到 PLAYING/PAUSED_PLAYBACK。 */
     private String rememberedState = "PLAYING";
     /** 3.5.151：最近一次会话恢复诊断信息（重下/仅同步）与重下失败标记。 */
@@ -567,6 +589,137 @@ public class CastService extends Service {
         }
     }
 
+    /**
+     * 3.5.163：直接投屏（LanPortal 共享文件）从旧会话切换到新接收端续播。
+     * 复用既有 ACTION_START 投递链路，额外携带暂停态/音量/静音与「不立即清理中断上下文」标记；
+     * 实际 SetAVTransportURI→预载→Seek→音量静音→Play/Pause 序列在 beginSession 中走 switchResume 分支。
+     */
+    static boolean startCastDirectWithResume(Context ctx, DlnaSender.MediaInfo info, DlnaSender.Device dev,
+                                             String mime, String page, String pageTitle,
+                                             String histSource, String histPath, String histId,
+                                             String histKind, String histMode, List<String> histQueue, int histIndex,
+                                             CastDeviceSwitchPolicy.Plan plan) {
+        if (ctx == null || info == null || dev == null || plan == null) return false;
+        if (info.url == null || info.url.isEmpty()) return false;
+        if (PowerGuard.castBlockedByPower(ctx)) {
+            Log.i(TAG, "startCastDirectWithResume blocked: low battery protection");
+            return false;
+        }
+        boolean paused = plan.paused;
+        int volume = plan.volumeKnown ? CastDeviceSwitchPolicy.clampVolume(plan.volume) : -1;
+        boolean muted = plan.muted;
+        Intent i = new Intent(ctx, CastService.class).setAction(ACTION_START);
+        i.putExtra(EXTRA_URL, info.url == null ? "" : info.url);
+        i.putExtra(EXTRA_DIRECT, true);
+        i.putExtra(EXTRA_MIME, mime == null ? "" : mime);
+        i.putExtra(EXTRA_HIST_SOURCE, histSource == null ? "" : histSource);
+        i.putExtra(EXTRA_HIST_PATH, histPath == null ? "" : histPath);
+        i.putExtra(EXTRA_HIST_ID, histId == null ? "" : histId);
+        String hk = histKind == null ? "" : histKind.trim();
+        if (hk.isEmpty()) hk = AudioResumePolicy.isAudio(info.kind, mime) ? "audio" : ("image".equals(info.kind) ? "image" : "video");
+        i.putExtra(EXTRA_HIST_KIND, hk);
+        i.putExtra(EXTRA_HIST_MODE, CastHistoryStore.normalizePlayMode(histMode));
+        i.putExtra(EXTRA_HIST_INDEX, histIndex);
+        if (histQueue != null) {
+            ArrayList<String> q = new ArrayList<>();
+            for (String one : histQueue) {
+                String s = one == null ? "" : one.trim();
+                if (!s.isEmpty() && q.size() < 100) q.add(s);
+            }
+            i.putStringArrayListExtra(EXTRA_HIST_QUEUE, q);
+        }
+        i.putExtra(EXTRA_KIND, info.kind == null ? "" : info.kind);
+        i.putExtra(EXTRA_SUB_URL, info.subtitleUrl == null ? "" : info.subtitleUrl);
+        i.putExtra(EXTRA_SUB_NAME, info.subtitleName == null ? "" : info.subtitleName);
+        i.putExtra(EXTRA_SUB_MIME, info.subtitleMime == null ? "" : info.subtitleMime);
+        i.putExtra(EXTRA_SUB_LANG, info.subtitleLang == null || info.subtitleLang.isEmpty() ? "zh-CN" : info.subtitleLang);
+        String t = info.title;
+        if (t == null || t.trim().isEmpty()) t = pageTitle == null ? "" : pageTitle;
+        i.putExtra(EXTRA_TITLE, t);
+        String pg = page != null && !page.isEmpty() ? page : (info.pageUrl == null ? "" : info.pageUrl);
+        i.putExtra(EXTRA_PAGE_URL, pg);
+        i.putExtra(EXTRA_UA, "");
+        i.putExtra(EXTRA_POS, info.currentMs);
+        i.putExtra(EXTRA_DUR, info.durationMs);
+        putDeviceExtras(i, dev);
+        i.putExtra(EXTRA_SWITCH_RESUME, true);
+        i.putExtra(EXTRA_SWITCH_PAUSED, paused);
+        i.putExtra(EXTRA_SWITCH_VOLUME, volume);
+        i.putExtra(EXTRA_SWITCH_VOLUME_KNOWN, plan.volumeKnown);
+        i.putExtra(EXTRA_SWITCH_MUTED, muted);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i);
+            else ctx.startService(i);
+            return true;
+        } catch (Throwable e) {
+            Log.w(TAG, "startCastDirectWithResume failed: " + e.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    /** 3.5.163：代理投屏中断后，从私有中断上下文启动服务并在指定新接收端续播。 */
+    static boolean startSwitchResume(Context ctx, DlnaSender.Device target) {
+        if (ctx == null || target == null) return false;
+        try {
+            if (PowerGuard.castBlockedByPower(ctx)) return false;
+            CastActiveSessionStore.Snapshot snap = loadInterruptedSnapshot(ctx);
+            if (snap == null) return false;
+            Intent i = new Intent(ctx, CastService.class).setAction(ACTION_SWITCH_RESUME);
+            putDeviceExtras(i, target);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i);
+            else ctx.startService(i);
+            return true;
+        } catch (Throwable e) {
+            Log.w(TAG, "startSwitchResume failed: " + e.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    private static void putDeviceExtras(Intent i, DlnaSender.Device dev) {
+        if (i == null || dev == null) return;
+        i.putExtra(EXTRA_DEV_NAME, dev.friendlyName == null ? "" : dev.friendlyName);
+        i.putExtra(EXTRA_DEV_IP, dev.ip == null ? "" : dev.ip);
+        i.putExtra(EXTRA_DEV_LOCATION, dev.location == null ? "" : dev.location);
+        i.putExtra(EXTRA_DEV_UDN, dev.udn == null ? "" : dev.udn);
+        i.putExtra(EXTRA_DEV_AV_CTRL, dev.avControlUrl == null ? "" : dev.avControlUrl);
+        i.putExtra(EXTRA_DEV_AV_TYPE, dev.avServiceType == null ? "" : dev.avServiceType);
+        i.putExtra(EXTRA_DEV_AV_EVENT, dev.avEventUrl == null ? "" : dev.avEventUrl);
+        i.putExtra(EXTRA_DEV_RC_CTRL, dev.rcControlUrl == null ? "" : dev.rcControlUrl);
+        i.putExtra(EXTRA_DEV_RC_TYPE, dev.rcServiceType == null ? "" : dev.rcServiceType);
+        i.putExtra(EXTRA_DEV_RC_EVENT, dev.rcEventUrl == null ? "" : dev.rcEventUrl);
+    }
+
+    /** 3.5.163：读取仍新鲜的中断上下文快照；无/损坏/过期返回 null（不主动删除调用方可能仍需诊断的文件）。 */
+    static CastActiveSessionStore.Snapshot loadInterruptedSnapshot(Context ctx) {
+        if (ctx == null) return null;
+        try {
+            File f = new File(ctx.getFilesDir(), INTERRUPTED_STORE_NAME);
+            if (!f.isFile()) return null;
+            CastActiveSessionStore.Snapshot s = CastActiveSessionStore.load(f);
+            if (s == null) return null;
+            long now = System.currentTimeMillis();
+            long at = s.interruptedAtMs > 0 ? s.interruptedAtMs : s.savedAtMs;
+            if (!CastDeviceSwitchPolicy.contextFresh(at, now)) return null;
+            return s;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    static boolean hasInterruptedContext(Context ctx) {
+        return loadInterruptedSnapshot(ctx) != null;
+    }
+
+    static void clearInterruptedSnapshot(Context ctx, String reason) {
+        if (ctx == null) return;
+        try {
+            File f = new File(ctx.getFilesDir(), INTERRUPTED_STORE_NAME);
+            if (f.exists()) f.delete();
+            Log.i(TAG, "interrupted session context cleared reason=" + safe(reason));
+        } catch (Throwable ignored) {
+        }
+    }
+
     static void addListener(Listener l) {
         if (l != null && !listeners.contains(l)) listeners.add(l);
     }
@@ -730,6 +883,10 @@ public class CastService extends Service {
             handleStart(intent, startId);
             return active || restoring ? START_STICKY : START_NOT_STICKY;
         }
+        if (ACTION_SWITCH_RESUME.equals(action)) {
+            handleSwitchResume(intent);
+            return active ? START_STICKY : START_NOT_STICKY;
+        }
         return active || restoring ? START_STICKY : START_NOT_STICKY;
     }
 
@@ -775,6 +932,15 @@ public class CastService extends Service {
         // Promote to foreground before any validation/diagnostics so Android O+
         // never sees a startForegroundService() that skipped startForeground().
         promoteForeground(buildNotification());
+        // 3.5.163：普通新投屏清理旧中断上下文；直接投屏续播保留到新会话真正起播成功后再清理。
+        switchResumeMode = intent.getBooleanExtra(EXTRA_SWITCH_RESUME, false);
+        switchResumePaused = intent.getBooleanExtra(EXTRA_SWITCH_PAUSED, false);
+        switchResumeVolumeKnown = intent.getBooleanExtra(EXTRA_SWITCH_VOLUME_KNOWN, false);
+        switchResumeVolume = intent.getIntExtra(EXTRA_SWITCH_VOLUME, -1);
+        switchResumeMuted = intent.getBooleanExtra(EXTRA_SWITCH_MUTED, false);
+        if (!switchResumeMode) {
+            clearInterruptedSnapshot(this, "new_cast");
+        }
         // 3.5.152：新投屏立即作废旧活跃快照并取消未完成的恢复，避免旧会话被恢复或覆盖新会话。
         // 3.5.153：同时作废旧代次的待重放 Next 预载，防止恢复期旧任务覆盖新投屏。
         restorePrefetchQueue.cancelAll();
@@ -972,11 +1138,26 @@ public class CastService extends Service {
             final String castTitle = title;
             final long castStart = info.currentMs;
             final String castMime = directMime;
+            final boolean resuming = switchResumeMode;
+            final boolean paused = switchResumePaused;
+            final int sVol = switchResumeVolume;
+            final boolean sVolKnown = switchResumeVolumeKnown;
+            final boolean sMuted = switchResumeMuted;
+            final DlnaSender.MediaInfo castInfo = info;
             try {
-                exec.execute(() -> DlnaSender.cast(d, info, castStart,
-                        out -> main.post(() -> onCastStarted(g, d, out, "直连"))));
+                if (resuming) {
+                    exec.execute(() -> {
+                        SwitchOutcome out = performSwitchCastSequence(d, castInfo, castStart, paused,
+                                sVol, sVolKnown, sMuted);
+                        main.post(() -> onSwitchResumeOutcome(g, d, out));
+                    });
+                } else {
+                    exec.execute(() -> DlnaSender.cast(d, info, castStart,
+                            out -> main.post(() -> onCastStarted(g, d, out, "直连"))));
+                }
             } catch (Throwable e) {
-                fail("投递任务启动失败：" + safe(e.getMessage()));
+                if (resuming) abortSwitchResume(g, d, "投递任务启动失败：" + safe(e.getMessage()));
+                else fail("投递任务启动失败：" + safe(e.getMessage()));
             }
             return;
         }
@@ -1496,6 +1677,12 @@ public class CastService extends Service {
     }
 
     private void endSession(String kind, String reason) {
+        // 3.5.163：连接中断时在清理字段/关闭代理前保存中断会话上下文，供用户切换其他接收端续播。
+        if ("interrupted".equals(kind)) {
+            saveInterruptedSnapshot(reason);
+        } else if (!"switch_failed".equals(kind)) {
+            clearInterruptedSnapshot(this, "end_" + safe(kind));
+        }
         // 3.5.152：显式停止/自然结束/失败/低电/导航等任何会话收尾都清理活跃快照，避免重启后恢复已结束会话。
         // 3.5.153：显式 Stop 同时取消待重放 Next 预载并作废旧代次；不改动 LanPortal 持久化启用状态。
         restorePrefetchQueue.cancelAll();
@@ -1530,6 +1717,11 @@ public class CastService extends Service {
         final DlnaSender.Device dev = device;
         final CastMediaProxy.SessionInfo sess = session;
         final long lastPos = Math.max(0, posMs);
+        final long endDur = Math.max(0L, durMs);
+        final boolean endPaused = isPausedIntent();
+        final int endVol = volume;
+        final boolean endVolKnown = volumeKnown && !volumeUnsupported && volume >= 0;
+        final boolean endMuted = muted;
         final String devName = dev != null ? dev.displayName() : lastDeviceName;
         final String devIp = dev != null ? dev.ip : lastDeviceIp;
         final String r = safe(reason);
@@ -1580,6 +1772,11 @@ public class CastService extends Service {
         stopForegroundAndCancel();
         releaseLocks();
         EndInfo end = new EndInfo(kind, r, lastPos, devName, devIp);
+        end.durMs = endDur;
+        end.paused = endPaused;
+        end.volume = endVol;
+        end.volumeKnown = endVolKnown;
+        end.muted = endMuted;
         deliverEnd(end);
 
         // Stop the remote renderer asynchronously, then stop ourselves. The proxy
@@ -3482,6 +3679,7 @@ public class CastService extends Service {
         o.posMs = Math.max(0L, posMs);
         o.durMs = Math.max(0L, durMs);
         o.state = safe(state);
+        o.rememberedState = isPausedIntent() ? "PAUSED_PLAYBACK" : "PLAYING";
         o.volume = volume;
         o.volumeKnown = volumeKnown;
         o.volumeUnsupported = volumeUnsupported;
@@ -3525,6 +3723,368 @@ public class CastService extends Service {
             try { CastActiveSessionStore.clear(f); } catch (Throwable ignored) {}
         }
         Log.i(TAG, "active session snapshot cleared reason=" + safe(reason));
+    }
+
+    /** 3.5.163：当前会话按“播放/暂停意图”判断，重连中 state=RECONNECTING 时以 rememberedState 为准。 */
+    private boolean isPausedIntent() {
+        String rs = safe(rememberedState).trim();
+        if (!rs.isEmpty()) return "PAUSED_PLAYBACK".equalsIgnoreCase(rs);
+        return "PAUSED_PLAYBACK".equalsIgnoreCase(safe(state).trim());
+    }
+
+    /** 3.5.163：中断前同步写入独立中断上下文（复用 CastActiveSessionStore 格式；不写日志敏感信息）。 */
+    private void saveInterruptedSnapshot(String reason) {
+        try {
+            CastActiveSessionStore.Snapshot o = buildActiveSessionSnapshot();
+            String src = safe(o.sourceUrl);
+            if (src.isEmpty() && o.histPath.isEmpty()) return;
+            long now = System.currentTimeMillis();
+            o.savedAtMs = now;
+            o.interruptedAtMs = now;
+            o.rememberedState = isPausedIntent() ? "PAUSED_PLAYBACK" : "PLAYING";
+            o.state = o.rememberedState;
+            o.interruptReason = safe(reason);
+            File f = new File(getFilesDir(), INTERRUPTED_STORE_NAME);
+            CastActiveSessionStore.save(f, o);
+            Log.i(TAG, "interrupted session context saved title=" + safe(o.title).length()
+                    + " pos=" + o.posMs + " paused=" + "PAUSED_PLAYBACK".equals(o.rememberedState)
+                    + " queue=" + (o.histQueue == null ? 0 : o.histQueue.size()));
+        } catch (Throwable t) {
+            Log.w(TAG, "save interrupted context failed: " + t.getClass().getSimpleName());
+        }
+    }
+
+    /** 3.5.163：切换续播单次投递结果。 */
+    private static final class SwitchOutcome {
+        boolean ok;
+        boolean seekOk = true;
+        boolean preloadAttempted;
+        boolean preloadOk;
+        boolean volumeSynced;
+        String error = "";
+    }
+
+    /**
+     * 3.5.163：切换接收端续播序列（后台线程，直接/代理共用）：
+     * SetAVTransportURI → 预载下一项 SetNextAVTransportURI（旧端不支持静默降级）→ Seek 原位置（失败降级从头，
+     * 不阻断）→ 同步音量/静音（失败不阻断）→ 按中断前播放/暂停态 Play/Pause。
+     */
+    private SwitchOutcome performSwitchCastSequence(final DlnaSender.Device d, final DlnaSender.MediaInfo info,
+                                                    final long targetPos, final boolean paused,
+                                                    final int vol, final boolean volKnown, final boolean muted) {
+        SwitchOutcome out = new SwitchOutcome();
+        if (d == null || info == null || info.url == null || info.url.isEmpty()) {
+            out.error = "缺少目标接收端或媒体地址";
+            return out;
+        }
+        try {
+            DlnaSender.Result set = DlnaSender.setCurrentAVTransportURI(d, info);
+            if (set == null || !set.ok) {
+                out.error = "SetAVTransportURI 失败：" + (set == null ? "null" : safe(set.error));
+                return out;
+            }
+            // 1) 预载队列下一项：复用既有 prefetch 监听（旧接收端不支持时返回 false/忽略，不阻断）。
+            boolean anyListener = false;
+            for (Listener l : new ArrayList<>(listeners)) {
+                anyListener = true;
+                try {
+                    boolean ok = l.onCastSessionReloaded(d);
+                    if (ok) out.preloadOk = true;
+                } catch (Throwable ignored) {
+                }
+            }
+            out.preloadAttempted = anyListener;
+            // 2) Seek 到中断前位置；旧接收端不支持时按既有降级从头播放，不阻断切换。
+            if (targetPos > 0) {
+                boolean seekOk = false;
+                try { seekOk = DlnaSender.seekWithRetry(d, targetPos); } catch (Throwable ignored) {}
+                out.seekOk = seekOk;
+                if (!seekOk) Log.w(TAG, "switch resume Seek degraded pos=" + targetPos);
+            }
+            // 3) 同步音量/静音（仅当原会话已知音量且非不支持；失败不阻断）。
+            if (volKnown) {
+                try {
+                    DlnaSender.Result sv = DlnaSender.setVolume(d, CastVolumePolicy.clamp(vol));
+                    DlnaSender.Result sm = DlnaSender.setMute(d, muted);
+                    out.volumeSynced = sv != null && sv.ok;
+                    Log.i(TAG, "switch resume volume vol=" + CastVolumePolicy.clamp(vol)
+                            + " mute=" + muted + " ok=" + out.volumeSynced
+                            + "/" + (sm != null && sm.ok));
+                } catch (Throwable ignored) {
+                }
+            }
+            // 4) 按中断前播放/暂停态起播；暂停目标失败时沿用既有 Play→短等→Pause 兼容降级。
+            DlnaSender.Result pr;
+            if (paused) {
+                pr = DlnaSender.pause(d);
+                if (pr == null || !pr.ok) {
+                    try {
+                        DlnaSender.play(d);
+                        Thread.sleep(250);
+                        pr = DlnaSender.pause(d);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            } else {
+                pr = DlnaSender.play(d);
+            }
+            if (pr == null || !pr.ok) {
+                out.error = (paused ? "Pause" : "Play") + " 失败：" + (pr == null ? "null" : safe(pr.error));
+                return out;
+            }
+            out.ok = true;
+            Log.i(TAG, "switch resume sequence ok pos=" + targetPos + " paused=" + paused
+                    + " seekOk=" + out.seekOk + " volSynced=" + out.volumeSynced
+                    + " preload=" + out.preloadOk);
+            return out;
+        } catch (Throwable t) {
+            out.error = t.getClass().getSimpleName();
+            return out;
+        }
+    }
+
+    /** 3.5.163：切换续播投递完成（main 线程）——成功收尾/失败保留中断上下文。 */
+    private void onSwitchResumeOutcome(final int g, final DlnaSender.Device d, final SwitchOutcome out) {
+        if (!active || g != gen || !switchResumeMode) return;
+        if (out == null || !out.ok) {
+            abortSwitchResume(g, d, out == null ? "接收端未响应" : out.error);
+            return;
+        }
+        final boolean paused = switchResumePaused;
+        state = paused ? "PAUSED_PLAYBACK" : "PLAYING";
+        startWall = System.currentTimeMillis();
+        seenActive = true;
+        lastError = "";
+        startMsApplied = out.seekOk;
+        resumedFromMs = out.seekOk ? posMs : 0;
+        startMsIgnored = !out.seekOk;
+        startMsNote = out.seekOk ? "" : "起始进度未能同步，已从头播放";
+        if (d != null) {
+            histDeviceName = d.displayName();
+            histDeviceIp = safe(d.ip);
+            histUdn = safe(d.udn);
+            saveLastDevice(d);
+        }
+        switchResumeMode = false;
+        clearInterruptedSnapshot(this, "switch_ok");
+        String msg = CastDeviceSwitchPolicy.successMessage(d == null ? "" : d.displayName(), paused, !out.seekOk);
+        Log.i(TAG, "switch resume ok gen=" + g + " pos=" + posMs + " paused=" + paused
+                + " seekOk=" + out.seekOk + " queue=" + (histQueue == null ? 0 : histQueue.size()));
+        if (d != null) refreshVolumeAsync(g, d);
+        attachEvents(g);
+        startPolling(g);
+        maybeSaveActiveSnapshot(true);
+        notifyNotice(msg);
+        notifyState();
+        updateNotification(true);
+        updateDiag();
+    }
+
+    /** 3.5.163：切换失败回退——保留中断会话上下文供重试；清理新会话状态但不覆盖原中断快照。 */
+    private void abortSwitchResume(final int g, final DlnaSender.Device d, final String reason) {
+        if (g != gen) return;
+        final String devName = d != null ? d.displayName() : lastDeviceName;
+        final String devIp = d != null ? safe(d.ip) : lastDeviceIp;
+        final long failPos = Math.max(0L, posMs);
+        final long failDur = Math.max(0L, durMs);
+        cancelPolling();
+        stopEvents();
+        clearReconnect();
+        final CastMediaProxy.SessionInfo sess = session;
+        if (sess != null) {
+            try { proxy.stopSession(sess.sessionId); } catch (Throwable ignored) {}
+        }
+        try { proxy.stop(); } catch (Throwable ignored) {}
+        active = false;
+        stopping = true;
+        switchResumeMode = false;
+        device = null;
+        session = null;
+        directMode = false;
+        directMime = "";
+        state = "";
+        eventsHint = "";
+        resetVolumeState();
+        resetSeekState();
+        autoNextWaiting = false;
+        autoNextActive = false;
+        cancelAutoNextTimeout();
+        clearNextClue();
+        lastError = safe(reason);
+        enqueueClearActiveSnapshot("switch_failed");
+        notifyNotice(CastDeviceSwitchPolicy.failureMessage(devName, reason));
+        deliverEnd(new EndInfo("switch_failed", safe(reason), failPos, devName, devIp));
+        stopForegroundAndCancel();
+        releaseLocks();
+        stopForegroundAndSelf();
+        Log.w(TAG, "switch resume failed gen=" + g + " reason=" + safe(reason) + " contextKept=" + true);
+    }
+
+    /** 3.5.163：代理投屏中断后，读取中断快照并在新接收端按续播序列恢复。 */
+    private void handleSwitchResume(Intent intent) {
+        promoteForeground(buildNotification());
+        restorePrefetchQueue.cancelAll();
+        restorePrefetchPending = false;
+        restorePrefetchMessage = "";
+        restoreDirectFallback = false;
+        restorePortalWaitStartedAt = 0;
+        restorePortalStartRequested = false;
+        restoreExtraNotice = "";
+        if (restoring) {
+            restoring = false;
+            restoreInFlight = false;
+            cancelRestoreRunnable();
+        }
+        clearReconnect();
+        cancelBackgroundNext();
+        enqueueClearActiveSnapshot("switch_resume");
+        activeStoreThrottle.reset();
+        final DlnaSender.Device target = deviceFromIntent(intent);
+        final CastActiveSessionStore.Snapshot snap = loadInterruptedSnapshot(this);
+        if (target == null || snap == null) {
+            notifyNotice("原中断会话已过期或不存在，请重新投屏");
+            stopForegroundAndSelf();
+            return;
+        }
+        if (CastDeviceSwitchPolicy.isSameDevice(target.udn, target.ip, snap.deviceUdn, snap.deviceIp)) {
+            notifyNotice("请选择其他在线的投屏接收端，不能切换到原设备");
+            stopForegroundAndSelf();
+            return;
+        }
+        CastDeviceSwitchPolicy.Plan plan = CastDeviceSwitchPolicy.planFromSnapshot(snap);
+        if (safe(plan.sourceUrl).isEmpty()) {
+            notifyNotice(CastDeviceSwitchPolicy.failureMessage(target.displayName(), "中断会话缺少媒体源地址"));
+            stopForegroundAndSelf();
+            return;
+        }
+        final long now = System.currentTimeMillis();
+        device = target;
+        directMode = plan.direct;
+        directMime = plan.directMime;
+        title = plan.title;
+        pageUrl = plan.pageUrl;
+        userAgent = safe(snap.userAgent);
+        sourceUrl = plan.sourceUrl;
+        currentInfo = restoreMediaInfoFromSnapshot(snap);
+        histId = CastHistoryStore.newId("lanportal".equals(plan.histSource) ? "lp" : "mm");
+        histSource = plan.histSource;
+        histPath = plan.histPath;
+        histTitle = plan.histTitle.isEmpty() ? title : plan.histTitle;
+        histPageUrl = plan.histPageUrl.isEmpty() ? pageUrl : plan.histPageUrl;
+        histDeviceName = target.displayName();
+        histDeviceIp = safe(target.ip);
+        histUdn = safe(target.udn);
+        histKind = plan.histKind;
+        histPlayMode = CastHistoryStore.normalizePlayMode(plan.histPlayMode);
+        histPlaylistIndex = plan.histPlaylistIndex;
+        histQueue = new ArrayList<>(plan.histQueue);
+        histStartAt = now;
+        historyRecorded = false;
+        lastProgressSaveAt = 0;
+        lastProgressSavePos = 0;
+        posMs = plan.posMs;
+        durMs = plan.durMs;
+        startPosMs = posMs;
+        resumedFromMs = 0;
+        startMsApplied = false;
+        startMsIgnored = false;
+        startMsNote = "";
+        rememberedState = plan.targetState();
+        state = "TRANSITIONING";
+        volume = plan.volumeKnown ? plan.volume : -1;
+        volumeKnown = plan.volumeKnown;
+        volumeUnsupported = plan.volumeUnsupported;
+        muted = plan.muted;
+        volumeError = "";
+        resetSeekState();
+        posGuardUntil = 0;
+        posGuardMs = 0;
+        eventsHint = "";
+        lastError = "";
+        lastEndReason = "";
+        lastNotifState = "";
+        lastNotifCanNext = false;
+        autoNextWaiting = false;
+        autoNextActive = false;
+        pendingAutoNextGen = 0;
+        pendingManualNext = false;
+        pageHasNext = false;
+        cancelAutoNextTimeout();
+        stopping = false;
+        seenActive = false;
+        pollFailures = 0;
+        fallbackNoticeShown = false;
+        eventsLastAt = 0;
+        switchResumeMode = true;
+        switchResumePaused = plan.paused;
+        switchResumeVolume = plan.volume;
+        switchResumeVolumeKnown = plan.volumeKnown;
+        switchResumeMuted = plan.muted;
+        active = true;
+        final int g = ++gen;
+        DlnaSender.MediaInfo castInfo;
+        if (!directMode) {
+            String lanIp = DlnaSender.pickLanIp();
+            if (lanIp == null || lanIp.isEmpty()) {
+                abortSwitchResume(g, target, "未找到手机局域网地址，请先连接 Wi-Fi");
+                return;
+            }
+            try {
+                proxy.start(snap.proxyPort);
+                CastMediaProxy.SessionInfo sess = proxy.createSessionRestored(currentInfo, lanIp,
+                        snap.userAgent, snap.referer, snap.proxySessionId, snap.proxyToken, snap.cookie);
+                session = sess;
+                castInfo = proxyCastInfo(sess, title);
+            } catch (Throwable e) {
+                abortSwitchResume(g, target, "准备续播代理会话失败：" + safe(e.getMessage()));
+                return;
+            }
+        } else {
+            session = null;
+            // 3.5.163：进程重建后 LanCastBridge 内存上下文可能丢失，尝试从快照重建共享文件直连 token。
+            if (!LanCastBridge.hasInterruptedLanCast()) {
+                try {
+                    String ip = DlnaSender.pickLanIp();
+                    int p = LanPortal.port();
+                    if (ip != null && !ip.isEmpty() && p > 0) {
+                        LanCastBridge.DirectRestoreResult rr = LanCastBridge.restoreDirectSession(this, snap, ip, p);
+                        if (rr != null && rr.ok && rr.url != null && !rr.url.isEmpty()) {
+                            currentInfo.url = rr.url;
+                            sourceUrl = rr.url;
+                            Log.i(TAG, "switch resume direct token rebuilt from snapshot");
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            castInfo = currentInfo;
+        }
+        acquireLocks();
+        promoteForeground(buildNotification());
+        maybeSaveActiveSnapshot(true);
+        notifyState();
+        updateNotification(true);
+        Log.i(TAG, "switch resume begin gen=" + g + " -> " + target.displayName() + " pos=" + posMs
+                + " paused=" + plan.paused + " direct=" + directMode
+                + " volKnown=" + plan.volumeKnown + " muted=" + plan.muted
+                + " queue=" + histQueue.size());
+        final DlnaSender.Device oldDev = restoreDeviceFromSnapshot(snap);
+        final DlnaSender.MediaInfo finalCastInfo = castInfo;
+        try {
+            exec.execute(() -> {
+                // 旧接收端 best-effort 停止（独立线程，不阻塞新接收端起播；冻结/离线失败忽略）。
+                Thread stopOld = new Thread(() -> {
+                    try { if (oldDev != null) DlnaSender.stop(oldDev); } catch (Throwable ignored) {}
+                }, "cast-switch-stop-old");
+                stopOld.setDaemon(true);
+                stopOld.start();
+                SwitchOutcome out = performSwitchCastSequence(target, finalCastInfo, posMs,
+                        switchResumePaused, switchResumeVolume, switchResumeVolumeKnown, switchResumeMuted);
+                main.post(() -> onSwitchResumeOutcome(g, target, out));
+            });
+        } catch (Throwable e) {
+            abortSwitchResume(g, target, "续播任务启动失败：" + safe(e.getMessage()));
+        }
     }
 
     private DlnaSender.Device restoreDeviceFromSnapshot(CastActiveSessionStore.Snapshot s) {

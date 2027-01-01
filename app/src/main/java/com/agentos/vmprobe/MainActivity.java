@@ -201,6 +201,10 @@ public class MainActivity extends Activity {
     private android.widget.FrameLayout contentHost;
     /** 3.5.140：全局迷你投屏控制条（有活动会话时附着在主界面顶部）。 */
     private CastMiniBar miniBar;
+    /** 3.5.163：投屏中断后续播提示卡（有中断上下文且无活动会话时显示）。 */
+    private View castInterruptedCard;
+    private TextView castInterruptedText;
+    private boolean switchDialogBusy;
     private LinearLayout homeRecent, funcList, homeSvcBox;
     /** 3.5.155：概览顶部的设备状态主卡与投屏/最近使用卡 */
     private TextView homeHeroTitle, homeHeroSub, homeHeroBadge, homeCastTitle, homeCastSub;
@@ -625,6 +629,15 @@ public class MainActivity extends Activity {
         miniLp.bottomMargin = dp(2);
         col.addView(miniBar, miniLp);
 
+        castInterruptedCard = buildCastInterruptedCard();
+        LinearLayout.LayoutParams intLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        intLp.leftMargin = dp(10);
+        intLp.rightMargin = dp(10);
+        intLp.topMargin = dp(4);
+        intLp.bottomMargin = dp(2);
+        col.addView(castInterruptedCard, intLp);
+
         FrameLayout content = new FrameLayout(this);
         contentHost = content;
         content.addView(pageTasks = buildTasksPage());
@@ -717,15 +730,207 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** 3.5.163：投屏中断续播提示卡（中文说明 + 一键选择其他在线接收端）。 */
+    private View buildCastInterruptedCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackgroundColor(PANEL);
+        card.setPadding(dp(14), dp(10), dp(14), dp(10));
+        castInterruptedText = new TextView(this);
+        castInterruptedText.setTextColor(TEXT);
+        castInterruptedText.setTextSize(13);
+        castInterruptedText.setLineSpacing(0, 1.25f);
+        castInterruptedText.setText("检测到投屏中断，可切换到其他在线接收端继续播放");
+        card.addView(castInterruptedText, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        Button b = new Button(this);
+        b.setText("切换设备续播");
+        b.setAllCaps(false);
+        b.setTextColor(0xFFFFFFFF);
+        b.setBackgroundColor(PRIMARY);
+        b.setOnClickListener(v -> showSwitchInterruptedDialog());
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.topMargin = dp(6);
+        card.addView(b, blp);
+        card.setVisibility(View.GONE);
+        card.setOnClickListener(v -> showSwitchInterruptedDialog());
+        return card;
+    }
+
+    private static String switchFmtMs(long ms) {
+        long s = Math.max(0L, ms) / 1000L;
+        long m = s / 60L;
+        long sec = s % 60L;
+        return (m < 10 ? "0" : "") + m + ":" + (sec < 10 ? "0" : "") + sec;
+    }
+
+    /** 3.5.163：刷新中断续播提示卡（有活动会话或上下文过期/已清除时隐藏，不误报）。 */
+    private void refreshInterruptedCard() {
+        if (castInterruptedCard == null || castInterruptedText == null) return;
+        try {
+            CastService.Snapshot cs = CastService.currentSnapshot();
+            if (cs != null && cs.active) {
+                castInterruptedCard.setVisibility(View.GONE);
+                return;
+            }
+            CastActiveSessionStore.Snapshot snap = CastService.loadInterruptedSnapshot(this);
+            if (snap == null) {
+                castInterruptedCard.setVisibility(View.GONE);
+                return;
+            }
+            String title = snap.title == null ? "" : snap.title.trim();
+            if (title.isEmpty()) title = snap.histTitle == null ? "" : snap.histTitle.trim();
+            if (title.isEmpty()) title = snap.histPath == null ? "当前投屏" : snap.histPath;
+            String dev = snap.deviceName == null ? "" : snap.deviceName.trim();
+            if (dev.isEmpty()) dev = snap.deviceIp == null ? "原接收端" : snap.deviceIp;
+            boolean paused = "PAUSED_PLAYBACK".equalsIgnoreCase(snap.rememberedState == null ? "" : snap.rememberedState)
+                    || ((snap.rememberedState == null || snap.rememberedState.isEmpty())
+                        && "PAUSED_PLAYBACK".equalsIgnoreCase(snap.state == null ? "" : snap.state));
+            long pos = Math.max(0L, snap.posMs);
+            StringBuilder sb = new StringBuilder();
+            sb.append("投屏已中断：").append(title)
+                    .append(" · 原接收端 ").append(dev);
+            if (pos > 0) {
+                sb.append(" · 停在 ").append(switchFmtMs(pos));
+                if (snap.durMs > 0) sb.append(" / ").append(switchFmtMs(snap.durMs));
+            }
+            if (paused) sb.append(" · 暂停态");
+            sb.append("\n可选其他在线接收端继续播放（不会自动切回原设备）");
+            castInterruptedText.setText(sb.toString());
+            castInterruptedCard.setVisibility(View.VISIBLE);
+        } catch (Throwable ignored) {
+            castInterruptedCard.setVisibility(View.GONE);
+        }
+    }
+
+    /** 3.5.163：主 App 入口——搜索在线且非原故障设备，中文列表供用户明确选择。 */
+    private void showSwitchInterruptedDialog() {
+        if (switchDialogBusy) return;
+        CastActiveSessionStore.Snapshot snap = CastService.loadInterruptedSnapshot(this);
+        if (snap == null) {
+            Toast.makeText(this, "没有可续播的中断投屏会话", Toast.LENGTH_SHORT).show();
+            refreshInterruptedCard();
+            return;
+        }
+        switchDialogBusy = true;
+        Toast.makeText(MainActivity.this, "正在搜索其他在线的投屏接收端…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            java.util.List<CastDeviceSwitchPolicy.Candidate> ranked = new java.util.ArrayList<>();
+            try {
+                java.util.List<LanCastBridge.DeviceInfo> infos = LanCastBridge.discover(MainActivity.this, true, true);
+                java.util.List<CastDeviceSwitchPolicy.Candidate> all = new java.util.ArrayList<>();
+                if (infos != null) {
+                    for (LanCastBridge.DeviceInfo i : infos) {
+                        if (i == null) continue;
+                        String name = i.displayName == null ? "" : i.displayName.trim();
+                        if (name.isEmpty()) name = i.name == null ? "" : i.name.trim();
+                        if (name.isEmpty()) name = i.originalName == null ? "" : i.originalName.trim();
+                        all.add(new CastDeviceSwitchPolicy.Candidate(i.udn, name, i.ip, i.online,
+                                i.manual, i.lastUsed, i.lastUsedAt, i.latencyMs));
+                    }
+                }
+                ranked = CastDeviceSwitchPolicy.rankCandidates(all, snap.deviceUdn, snap.deviceIp);
+            } catch (Throwable ignored) {
+            }
+            final java.util.List<CastDeviceSwitchPolicy.Candidate> list = ranked;
+            ui.post(() -> {
+                switchDialogBusy = false;
+                if (isFinishing()) return;
+                try {
+                    AlertDialog.Builder b = new AlertDialog.Builder(MainActivity.this);
+                    b.setTitle("切换设备续播");
+                    if (list.isEmpty()) {
+                        b.setMessage(CastDeviceSwitchPolicy.noCandidatesMessage());
+                        b.setPositiveButton("重试", (d, w) -> ui.postDelayed(this::showSwitchInterruptedDialog, 200));
+                        b.setNegativeButton("取消", null);
+                        b.show();
+                        return;
+                    }
+                    String[] labels = new String[list.size()];
+                    for (int i = 0; i < list.size(); i++) {
+                        CastDeviceSwitchPolicy.Candidate c = list.get(i);
+                        StringBuilder lb = new StringBuilder(c.label());
+                        if (!c.ip.isEmpty()) lb.append("（").append(c.ip).append("）");
+                        if (c.manual) lb.append(" · 手动");
+                        if (c.latencyMs > 0) lb.append(" · ").append(c.latencyMs).append(" ms");
+                        labels[i] = lb.toString();
+                    }
+                    b.setItems(labels, (d, i) -> switchInterruptedTo(list.get(i)));
+                    b.setNegativeButton("取消", null);
+                    b.show();
+                } catch (Throwable e) {
+                    Toast.makeText(MainActivity.this, "打开续播设备列表失败，请稍后重试", Toast.LENGTH_LONG).show();
+                }
+            });
+        }, "cast-switch-candidates").start();
+    }
+
+    /** 3.5.163：执行续播切换（共享文件直连走 LanCastBridge；代理会话走 CastService 中断快照恢复）。 */
+    private void switchInterruptedTo(CastDeviceSwitchPolicy.Candidate c) {
+        if (c == null || c.udn == null || c.udn.isEmpty()) {
+            Toast.makeText(this, "目标接收端信息不完整，请重新搜索", Toast.LENGTH_LONG).show();
+            return;
+        }
+        CastActiveSessionStore.Snapshot snap = CastService.loadInterruptedSnapshot(this);
+        if (snap == null) {
+            Toast.makeText(this, "原中断会话已过期或不存在，请重新投屏", Toast.LENGTH_LONG).show();
+            refreshInterruptedCard();
+            return;
+        }
+        final String name = c.label();
+        if (snap.direct) {
+            if (LanCastBridge.hasInterruptedLanCast()) {
+                LanCastBridge.SwitchResult r = LanCastBridge.switchInterrupted(this, c.udn);
+                if (r != null && r.ok) {
+                    Toast.makeText(this, r.message, Toast.LENGTH_SHORT).show();
+                } else {
+                    Toast.makeText(this, r == null || r.error == null ? "切换接收端失败，请稍后重试" : r.error,
+                            Toast.LENGTH_LONG).show();
+                }
+            } else {
+                // 进程重建后直接投屏需重新桥接共享文件；交给 CastService 尝试恢复直连上下文。
+                DlnaSender.Device dev = LanCastBridge.resolveDeviceForResume(this, c.udn);
+                boolean ok = dev != null && CastService.startSwitchResume(this, dev);
+                Toast.makeText(this, ok ? ("正在切换到 " + name + " 继续播放…")
+                        : "切换失败：原中断的共享文件投屏上下文已失效，请回到内网服务台重新投屏", Toast.LENGTH_LONG).show();
+            }
+        } else {
+            DlnaSender.Device dev = LanCastBridge.resolveDeviceForResume(this, c.udn);
+            if (dev == null) {
+                Toast.makeText(this, "未找到目标接收端的控制信息，请重新搜索后再试", Toast.LENGTH_LONG).show();
+            } else {
+                boolean ok = CastService.startSwitchResume(this, dev);
+                Toast.makeText(this, ok ? ("正在切换到 " + name + " 继续播放…")
+                        : "切换失败：原中断会话不存在或当前低电保护中", Toast.LENGTH_LONG).show();
+            }
+        }
+        ui.postDelayed(this::refreshInterruptedCard, 1800);
+    }
+
     /** 3.5.140：把迷你控制条挂到 CastService 状态监听，随快照实时刷新/结束隐藏。 */
     private final CastService.Listener castMiniListener = new CastService.Listener() {
         @Override public void onCastState(CastService.Snapshot snapshot) {
-            if (miniBar != null) ui.post(() -> miniBar.apply(snapshot));
+            if (miniBar != null) ui.post(() -> {
+                miniBar.apply(snapshot);
+                refreshInterruptedCard();
+            });
         }
         @Override public void onCastEnded(CastService.EndInfo end) {
-            if (miniBar != null) ui.post(() -> miniBar.apply(null));
+            if (miniBar != null) ui.post(() -> {
+                miniBar.apply(null);
+                refreshInterruptedCard();
+            });
         }
-        @Override public void onCastNotice(String message) { }
+        @Override public void onCastNotice(String message) {
+            if (message != null && (message.contains("已切换到") || message.contains("切换设备失败")
+                    || message.contains("切换接收端失败") || message.contains("已恢复"))) {
+                ui.post(() -> {
+                    try { Toast.makeText(MainActivity.this, message, Toast.LENGTH_SHORT).show(); } catch (Throwable ignored) {}
+                    refreshInterruptedCard();
+                });
+            }
+        }
         @Override public void onAutoNextRequested(int gen) { }
         @Override public void onNextRequested() { }
     };
@@ -747,6 +952,8 @@ public class MainActivity extends Activity {
         uiVisible = true;
         /* 3.5.108：回前台补读一次电量（后台时广播可能被 ROM 节流） */
         ui.post(this::handleBatteryUpdate);
+        /* 3.5.163：回到前台刷新投屏中断续播提示卡（后台中断也可见）。 */
+        ui.post(this::refreshInterruptedCard);
         /* 回到前台时补一次，让「已跑多久」跟上真实时间 */
         /* 3.5.144：进程重启后先把上次进程留下的「运行中/排队中」收尾：孤儿的 running 标为「已中断 · 可重试」，
            剩余 queued 自动重建 worker 串行续跑（不丢任务、不重复入队） */
