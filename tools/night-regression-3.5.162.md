@@ -37,3 +37,7 @@
 1. V2055A OriginOS 息屏冻结：权限均已放行仍 T+60s `/frozen`，属系统限制；给用户设置路径：设置→电池→后台高耗电（允许）/电池优化（不优化）、设置→应用与权限→权限管理→自启动/悬浮窗/后台弹出界面、最近任务卡片锁定。本轮不再尝试 PIN，音量 0。
 2. 平板 MagicOS、KBUS ColorOS 60/120s 息屏 freezer 冻结（OEM 限制）；2020ba9a 120s 已 PASS；未引入静音外放/耗电 hack。
 3. 主 App 3.5.162 已发布；接收端 1.0.29 不重发；旧 v3.5.161 附件已清理；无其他代码遗留。
+
+
+## 2027-01-01 12:55 后续：OEM 息屏 freezer 保活实验（1.0.30 未发布）
+- 详见 `tools/oem-freezer-keepalive-experiment.md`：V2055A 上 MediaSession（A）与零数据 PCM AudioTrack（B，音量 0、不抢焦点）均未阻止 OEM `/frozen`，MulticastLock 已持有也无改善；按约定不发 1.0.30，接收端保持 1.0.29/30，主 App 保持 3.5.162/453。V2055A 实验包已禁用实验开关并停服务，待解锁后恢复官方 1.0.29 包。

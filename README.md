@@ -8355,3 +8355,9 @@ rootfs.tar.gz 148MB 超 Gitee 单附件 100MB 上限，改「分卷 + manifest�
 - **通知文案真机确认 PASS**：KBUS 3.5.162 → d803 1.0.29，force-stop 后重连中通知正文「连接中断，正在重连…（约 21s）」、恢复后「已重新连接 · 00:09 / 01:20」，失败/中断历史 delta 0，音量 0（`reconnect_recover_console.log`）。
 - **文档**：新增 `tools/release-3.5.162.md`、`tools/night-regression-3.5.162.md`；路线图回填 3.5.162/453 与接收端 1.0.29 升级状态。
 - **最终状态**：2020ba9a 100%、KBUS 100%、d803 88%、V2055A 60%、平板 98%（均充电中），全部 Awake、音量 0；主 App 全 3.5.162/453、接收端全 1.0.29/30。剩余项仅 OEM 息屏冻结说明（V2055A OriginOS / 平板 MagicOS / KBUS ColorOS；2020 120s PASS）与用户白名单设置路径。
+
+
+## 2027-01-01 12:55 补记：OEM 息屏 freezer 保活可行性实验（不发布 1.0.30，接收端保持 1.0.29）
+- 在 V2055A（OriginOS）实测方案 A（MediaSession active+PLAYING，无音频）与方案 B（全 0 PCM AudioTrack，轨音量 0，不 requestAudioFocus），MulticastLock 全程持有；两者息屏后仍进入 `4:freezer:/frozen`（进程 D、WakeLock DISABLED mIsFrozen、`desc.xml`/SOAP 超时），亮屏后解冻恢复 HTTP 200。
+- 按约定不引入该 hack、不发 1.0.30；cast-receiver 源码还原至 `aaa44ac` 干净工作树，接收端保持 1.0.29/30；主 App 保持 3.5.162/453 不重发。实验代码/APK/日志归档 `artifacts/castreceiver-exp-1030/`，完整结论见 `tools/oem-freezer-keepalive-experiment.md`。
+- V2055A 实验包因随后进入安全锁屏、按约束未试 PIN 而无法当场卸载回退：已通过 debug `run-as` 关闭实验偏好并 force-stop 接收端，待用户解锁一次后重装官方 1.0.29 APK（其余 2020/KBUS/d803/平板仍为官方 1.0.29/30）。

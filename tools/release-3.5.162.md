@@ -58,3 +58,7 @@
 2. 平板 MagicOS、KBUS ColorOS 长时息屏（60/120s）系统 freezer 冻结；2020ba9a 已 120s Asleep PASS；1.0.29 未改锁/前台服务逻辑，不引入静音外放/耗电 hack。
 3. d803 1.0.29 跨源 A/B/C 已 PASS；无重复回归项。
 4. 接收端 1.0.29 已发布，不再重发；主 App 3.5.162 已发布，旧 v3.5.161 附件已清理。
+
+
+## 2027-01-01 12:55 后续：OEM 息屏 freezer 保活实验（1.0.30 未发布）
+- 详见 `tools/oem-freezer-keepalive-experiment.md`：V2055A 上 MediaSession（A）与零数据 PCM AudioTrack（B，音量 0、不抢焦点）均未阻止 OEM `/frozen`，MulticastLock 已持有也无改善；按约定不发 1.0.30，接收端保持 1.0.29/30，主 App 保持 3.5.162/453。V2055A 实验包已禁用实验开关并停服务，待解锁后恢复官方 1.0.29 包。
