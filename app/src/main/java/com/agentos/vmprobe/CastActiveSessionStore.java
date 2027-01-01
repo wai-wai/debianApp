@@ -106,6 +106,9 @@ public final class CastActiveSessionStore {
         /** 3.5.163：中断上下文写入时间与原因（仅用于本地续播与诊断，不含敏感信息）。 */
         public long interruptedAtMs;
         public String interruptReason = "";
+        /** 3.5.164：AutoNext 开关与页面下一集线索（中断续播上下文持久化）。 */
+        public boolean autoNextEnabled = true;
+        public boolean pageHasNext;
         public int volume = -1;
         public boolean volumeKnown;
         public boolean volumeUnsupported;
@@ -312,6 +315,8 @@ public final class CastActiveSessionStore {
         p.setProperty("rememberedState", safe(s.rememberedState));
         p.setProperty("interruptedAtMs", String.valueOf(Math.max(0L, s.interruptedAtMs)));
         p.setProperty("interruptReason", safe(s.interruptReason));
+        p.setProperty("autoNextEnabled", String.valueOf(s.autoNextEnabled));
+        p.setProperty("pageHasNext", String.valueOf(s.pageHasNext));
         p.setProperty("volume", String.valueOf(s.volume));
         p.setProperty("volumeKnown", String.valueOf(s.volumeKnown));
         p.setProperty("volumeUnsupported", String.valueOf(s.volumeUnsupported));
@@ -385,6 +390,8 @@ public final class CastActiveSessionStore {
             s.rememberedState = p.getProperty("rememberedState", "");
             s.interruptedAtMs = Math.max(0L, parseLong(p.getProperty("interruptedAtMs"), 0));
             s.interruptReason = p.getProperty("interruptReason", "");
+            s.autoNextEnabled = !"false".equalsIgnoreCase(safe(p.getProperty("autoNextEnabled", "true")).trim());
+            s.pageHasNext = parseBool(p.getProperty("pageHasNext"));
             s.volume = parseInt(p.getProperty("volume"), -1);
             s.volumeKnown = parseBool(p.getProperty("volumeKnown"));
             s.volumeUnsupported = parseBool(p.getProperty("volumeUnsupported"));

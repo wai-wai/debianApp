@@ -8407,3 +8407,11 @@ rootfs.tar.gz 148MB 超 Gitee 单附件 100MB 上限，改「分卷 + manifest�
 - **真机验证**：播放态 2020ba9a→V2055A 接收端因强制离线触发 25s 重连超时中断后切 d803 续播 **17/17 PASS**（位置 6000ms/PLAYING/音量 0/队列预载/历史）；暂停态经 MainActivity UI 中断卡与弹窗选择 d803 **21/21 PASS**（保持 PAUSED_PLAYBACK/位置 6000ms/音量 0/原设备恢复不自动切回）；截图 `artifacts/3.5.163-main/2020_main_*.png`。
 - **全设备一致**：2020ba9a、d803a8e7、V2055A、KBUS、平板主 App 全部 3.5.163/454（base.apk SHA-256 一致），接收端全部 1.0.32/33（`11096b57…3691cc`），权限无新增、音量 0、接收端默认首页「就绪」、LanPortal 已停（`final-device-verify.log`、`final-state.log`）。
 - **文档**：新增 `tools/release-3.5.163.md`、`tools/night-regression-3.5.163.md`；路线图回填 3.5.163/454。
+
+## 2027-01-01 19:40 补记：主 App 3.5.164/455 中断续播会话持久化与跨重启切换接收端发版收口
+
+- **新增能力**：`CastInterruptedSwitchStore`（私有 JSON `cast_interrupted_switch.json`，version 1 / 24h TTL / 原子写 / 损坏过期未知版本缺字段安全清理）+ 3.5.163 `cast_interrupted_session.properties` 自动迁移删除；覆盖中断保存、切换失败保留、切换成功/放弃/停止/新投屏/过期清理；进程重启后首页中断卡与 LanPortal 面板可显示并重新搜索候选，支持重新获取/回退 token 与共享文件直连代理重建（失败中文提示保留上下文可重试）、恢复位置/队列/音量静音/暂停态/AutoNext；主 App 中断卡与 LanPortal 均新增「放弃续播」及 `/api/cast/switch/abandon`；修复重连不可达时音量/静音被清成未知。
+- **主机测试**：新增 `CastInterruptedSwitchHarness` 116 PASS / 0 FAIL；回归 `CastDeviceSwitchHarness` 63 PASS / 0 FAIL、`SenderRecoveryHarness` 117 PASS / 0 FAIL（通知文案断言适配当前变量名）、`ReconnectMiniBarHarness` 全通过。
+- **真机验证**：2020ba9a 在 3.5.163 产生旧 properties 快照 → force-stop → 升级 3.5.164 重开迁移为 JSON 并显示中断卡/位置 6000ms（7 PASS）；再次 force-stop 重开 UI 弹窗选 d803 续播 10 PASS/0 FAIL（位置 6000ms/音量 0/队列预载/历史）；最终版全新中断 JSON `volume=0/known=true/muted=true` → force-stop 重开 LanPortal `/api/cast/switch` 回退切换 12 PASS/0 FAIL；UI 放弃续播清理（卡/文件/状态消失，接口幂等）。截图 `artifacts/3.5.164-main/2020_*.png`。
+- **构建发版**：clean 离线构建 1m7s；APK 192,337,362 B，SHA-256 `35869739b64136e2b9d438f693c81555899a63f88e5703a452189dd84f938a71`，MD5 `d28cad807a2807776e8951a40e1d6e0a`；12 分卷本地重组一致；权限与 3.5.163 完全一致（无新增危险权限、无 `.so`）；Gitee Release `v3.5.164` 13 附件匿名逐卷校验见 `artifacts/3.5.164-main/release-verify.log`；清理 v3.5.163 旧附件（Release 页面保留）；`dist/app-update.json` 更新 3.5.164/455；接收端保持 1.0.32/33。
+- **全设备一致**：五机主 App 3.5.164/455、base.apk SHA-256 全部一致，接收端 1.0.32/33、`desc.xml` HTTP 200、接收端默认首页、音量 0（`artifacts/3.5.164-main/final-device-verify.log`）。

@@ -743,16 +743,31 @@ public class MainActivity extends Activity {
         castInterruptedText.setText("检测到投屏中断，可切换到其他在线接收端继续播放");
         card.addView(castInterruptedText, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
         Button b = new Button(this);
         b.setText("切换设备续播");
         b.setAllCaps(false);
         b.setTextColor(0xFFFFFFFF);
         b.setBackgroundColor(PRIMARY);
         b.setOnClickListener(v -> showSwitchInterruptedDialog());
+        Button abandon = new Button(this);
+        abandon.setText("放弃续播");
+        abandon.setAllCaps(false);
+        abandon.setTextColor(0xFFFFFFFF);
+        abandon.setBackgroundColor(0xFF64748B);
+        abandon.setOnClickListener(v -> abandonInterruptedResume());
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         blp.topMargin = dp(6);
-        card.addView(b, blp);
+        btnRow.addView(b, blp);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        alp.topMargin = dp(6);
+        alp.leftMargin = dp(8);
+        btnRow.addView(abandon, alp);
+        card.addView(btnRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         card.setVisibility(View.GONE);
         card.setOnClickListener(v -> showSwitchInterruptedDialog());
         return card;
@@ -796,12 +811,21 @@ public class MainActivity extends Activity {
                 if (snap.durMs > 0) sb.append(" / ").append(switchFmtMs(snap.durMs));
             }
             if (paused) sb.append(" · 暂停态");
-            sb.append("\n可选其他在线接收端继续播放（不会自动切回原设备）");
+            sb.append("\n可选其他在线接收端继续播放（不会自动切回原设备）；也可点击“放弃续播”清除中断上下文");
             castInterruptedText.setText(sb.toString());
             castInterruptedCard.setVisibility(View.VISIBLE);
         } catch (Throwable ignored) {
             castInterruptedCard.setVisibility(View.GONE);
         }
+    }
+
+    /** 3.5.164：用户放弃续播——清理持久化 JSON/旧快照与内存态，避免旧中断卡残留。 */
+    private void abandonInterruptedResume() {
+        boolean had = false;
+        try { had = CastService.abandonInterruptedContext(this); } catch (Throwable ignored) {}
+        Toast.makeText(this, had ? "已放弃续播，中断会话已清除" : "当前没有中断会话",
+                Toast.LENGTH_SHORT).show();
+        refreshInterruptedCard();
     }
 
     /** 3.5.163：主 App 入口——搜索在线且非原故障设备，中文列表供用户明确选择。 */
@@ -889,11 +913,17 @@ public class MainActivity extends Activity {
                             Toast.LENGTH_LONG).show();
                 }
             } else {
-                // 进程重建后直接投屏需重新桥接共享文件；交给 CastService 尝试恢复直连上下文。
+                // 3.5.164：进程重启后直接投屏从 JSON 快照重建共享文件代理/token；失败由服务提示并保留上下文可重试。
                 DlnaSender.Device dev = LanCastBridge.resolveDeviceForResume(this, c.udn);
-                boolean ok = dev != null && CastService.startSwitchResume(this, dev);
-                Toast.makeText(this, ok ? ("正在切换到 " + name + " 继续播放…")
-                        : "切换失败：原中断的共享文件投屏上下文已失效，请回到内网服务台重新投屏", Toast.LENGTH_LONG).show();
+                if (dev == null) {
+                    Toast.makeText(this, "未找到目标接收端的控制信息，请重新搜索后再试，原中断会话已保留", Toast.LENGTH_LONG).show();
+                } else {
+                    boolean ok = false;
+                    try { ok = CastService.startSwitchResume(this, dev); } catch (Throwable ignored) {}
+                    Toast.makeText(this, ok ? ("正在切换到 " + name + " 继续播放…")
+                            : CastDeviceSwitchPolicy.failureMessage(name, "无法启动续播（可能处于低电保护或系统限制）"),
+                            Toast.LENGTH_LONG).show();
+                }
             }
         } else {
             DlnaSender.Device dev = LanCastBridge.resolveDeviceForResume(this, c.udn);
@@ -924,7 +954,8 @@ public class MainActivity extends Activity {
         }
         @Override public void onCastNotice(String message) {
             if (message != null && (message.contains("已切换到") || message.contains("切换设备失败")
-                    || message.contains("切换接收端失败") || message.contains("已恢复"))) {
+                    || message.contains("切换接收端失败") || message.contains("已恢复")
+                    || (message.startsWith("切换到 ") && message.contains("失败")))) {
                 ui.post(() -> {
                     try { Toast.makeText(MainActivity.this, message, Toast.LENGTH_SHORT).show(); } catch (Throwable ignored) {}
                     refreshInterruptedCard();

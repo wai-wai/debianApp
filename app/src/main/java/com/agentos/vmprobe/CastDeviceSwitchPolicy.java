@@ -88,6 +88,9 @@ public final class CastDeviceSwitchPolicy {
         public String nextTitle = "";
         public int queueLength;
         public boolean hasNextClue;
+        /** 3.5.164：AutoNext 开关与页面下一集线索（中断持久化续播）。 */
+        public boolean autoNextEnabled = true;
+        public boolean pageHasNext;
 
         public String targetState() {
             return paused ? "PAUSED_PLAYBACK" : "PLAYING";
@@ -228,6 +231,8 @@ public final class CastDeviceSwitchPolicy {
         p.nextTitle = safe(s.nextTitle);
         p.queueLength = p.histQueue.size();
         p.hasNextClue = !p.nextRel.isEmpty() || (p.histPlaylistIndex >= 0 && !p.histQueue.isEmpty());
+        p.autoNextEnabled = s.autoNextEnabled;
+        p.pageHasNext = s.pageHasNext;
         return p;
     }
 

@@ -539,6 +539,11 @@ public final class LanPortal {
                 handleCastSwitch(in, out, hd);
                 return;
             }
+            /* 3.5.164：用户手动放弃中断续播，清理持久化上下文，避免旧中断卡残留 */
+            if ("POST".equals(method) && "/api/cast/switch/abandon".equals(path)) {
+                handleCastSwitchAbandon(out);
+                return;
+            }
             if ("GET".equals(method) && "/api/cast/status".equals(path)) {
                 handleCastStatus(out, h);
                 return;
@@ -3407,6 +3412,19 @@ public final class LanPortal {
         sendJson(out, 200, "OK", sb.toString());
     }
 
+    /** 3.5.164：手动放弃续播（清理 JSON/旧 properties 与内存中断态）。 */
+    private static void handleCastSwitchAbandon(OutputStream out) throws IOException {
+        Context ctx = appCtx;
+        if (ctx == null) {
+            sendJson(out, 503, "Service Unavailable", castErr(503, "内网服务台上下文不可用，请回到手机重试"));
+            return;
+        }
+        boolean had = CastService.abandonInterruptedContext(ctx);
+        String msg = had ? "已放弃续播，中断会话已清除" : "当前没有中断会话";
+        sendJson(out, 200, "OK", "{\"ok\":true,\"hadContext\":" + had
+                + ",\"cleared\":" + had + ",\"message\":\"" + jsStr(msg) + "\"}");
+    }
+
     private static void handleCastStart(InputStream in, OutputStream out, Host h, Map<String, String> hd) throws IOException {
         Map<String, String> form = readForm(in, hd);
         String rawPath = form.get("path");
@@ -6208,6 +6226,7 @@ public final class LanPortal {
                 .append("<div id=\"castInterrupted\" class=\"caststate\" style=\"display:none;border:1px solid #f59e0b;background:#fff8e6\">")
                 .append("<div id=\"castIntText\"></div>")
                 .append("<div class=\"castrow\" id=\"castIntRow\" style=\"display:none\"><span class=\"castlbl\">切换到：</span><select id=\"castIntSel\" aria-label=\"选择续播接收端\"></select><button type=\"button\" id=\"castIntGo\">切换设备续播</button><button type=\"button\" class=\"gray\" id=\"castIntRefresh\">刷新候选</button></div>")
+                .append("<div class=\"castrow\"><button type=\"button\" class=\"gray\" id=\"castIntAbandon\">放弃续播</button><span class=\"castlbl\">放弃后清除中断上下文，原历史记录保留</span></div>")
                 .append("<div id=\"castIntHint\" class=\"castlbl\" style=\"margin-top:6px\"></div></div>")
                 .append("<div id=\"castCtl\" class=\"castctl\" style=\"display:none\">")
                 .append("<div class=\"castrow\" id=\"castProgRow\" style=\"display:none\"><input type=\"range\" id=\"castSeek\" class=\"castseek\" min=\"0\" max=\"0\" step=\"500\" value=\"0\" aria-label=\"投屏进度\"><span id=\"castTime\" class=\"casttime\">00:00 / 00:00</span></div>")
@@ -6225,7 +6244,7 @@ public final class LanPortal {
         sb.append("<script>(function(){var card=document.getElementById('castCard');if(!card)return;")
                 .append("var rel=card.getAttribute('data-rel')||'',isImage=card.getAttribute('data-image')==='1',isAudio=card.getAttribute('data-audio')==='1';")
                 .append("var btnOpen=document.getElementById('castOpen'),devSel=document.getElementById('castDev'),btnStart=document.getElementById('castStart'),msg=document.getElementById('castMsg'),stateBox=document.getElementById('castState'),ctl=document.getElementById('castCtl'),imgTip=document.getElementById('castImgTip'),vivoTip=document.getElementById('castVivoTip'),progRow=document.getElementById('castProgRow'),seek=document.getElementById('castSeek'),timeLabel=document.getElementById('castTime'),btnPause=document.getElementById('castPause'),btnStop=document.getElementById('castStop'),btnVolDown=document.getElementById('castVolDown'),btnMute=document.getElementById('castMute'),btnVolUp=document.getElementById('castVolUp'),volLabel=document.getElementById('castVol'),volRow=document.getElementById('castVolRow'),volRange=document.getElementById('castVolRange'),switchSel=document.getElementById('castSwitchDev'),switchGo=document.getElementById('castSwitchGo'),btnAddManual=document.getElementById('castAddManual'),btnDelManual=document.getElementById('castDelManual'),manualForm=document.getElementById('castManualForm'),manualAddr=document.getElementById('castManualAddr'),manualGo=document.getElementById('castManualGo'),manualCancel=document.getElementById('castManualCancel'),delRow=document.getElementById('castDelRow'),delSel=document.getElementById('castDelSel'),delGo=document.getElementById('castDelGo'),delCancel=document.getElementById('castDelCancel'),renameBtn=document.getElementById('castRenameBtn'),editManualBtn=document.getElementById('castEditManualBtn'),probeBtn=document.getElementById('castProbeBtn'),renameRow=document.getElementById('castRenameRow'),renameSel=document.getElementById('castRenameSel'),renameInput=document.getElementById('castRenameInput'),renameGo=document.getElementById('castRenameGo'),renameCancel=document.getElementById('castRenameCancel'),editRow=document.getElementById('castEditRow'),editSel=document.getElementById('castEditSel'),editAddr=document.getElementById('castEditAddr'),editGo=document.getElementById('castEditGo'),editCancel=document.getElementById('castEditCancel');")
-                .append("var intBox=document.getElementById('castInterrupted'),intText=document.getElementById('castIntText'),intRow=document.getElementById('castIntRow'),intSel=document.getElementById('castIntSel'),intGo=document.getElementById('castIntGo'),intRefresh=document.getElementById('castIntRefresh'),intHint=document.getElementById('castIntHint'),intKey='',intCand=[],intBusy=false;")
+                .append("var intBox=document.getElementById('castInterrupted'),intText=document.getElementById('castIntText'),intRow=document.getElementById('castIntRow'),intSel=document.getElementById('castIntSel'),intGo=document.getElementById('castIntGo'),intRefresh=document.getElementById('castIntRefresh'),intHint=document.getElementById('castIntHint'),intAbandon=document.getElementById('castIntAbandon'),intKey='',intCand=[],intBusy=false;")
                 .append("var btnBack30=document.getElementById('castBack30'),btnBack10=document.getElementById('castBack10'),btnFwd10=document.getElementById('castFwd10'),btnFwd30=document.getElementById('castFwd30'),seekInfo=document.getElementById('castSeekInfo'),skipRow=document.getElementById('castSkipRow');")
                 .append("var skipBusy=false;")
                 .append("var qHead=document.getElementById('castQHead'),qList=document.getElementById('castQList'),qMode=document.getElementById('castQMode'),qRefresh=document.getElementById('castQRefresh'),qInfo=document.getElementById('castQInfo'),queueData=[],queueRev=0,queueBusy=false;")
@@ -6297,6 +6316,7 @@ public final class LanPortal {
                 .append("function showInterrupted(s){if(!intBox)return;lastStatus=s;ctl.style.display='none';stateBox.style.display='none';intBox.style.display='block';var title=s.interruptedTitle||'当前投屏',dev=s.interruptedDevice||'原接收端',pos=Number(s.interruptedPosMs||0),dur=Number(s.interruptedDurMs||0);var txt='⚠️ 投屏已中断：'+title+' · 原接收端 '+dev+(pos>0?(' · 停在 '+fmt(pos)+(dur>0?(' / '+fmt(dur)):'')):'')+(s.interruptedPaused?' · 暂停态':'')+'。可选择下方其他在线接收端继续播放（不会自动切回原设备）。';intText.textContent=txt;var key=String(s.interruptedAt||0)+'|'+dev+'|'+String(pos);if(key!==intKey){intKey=key;loadSwitchCandidates(s,false);}if(!poll)poll=setInterval(pollStatus,1500);}")
                 .append("async function loadSwitchCandidates(s,force){if(intBusy)return;intBusy=true;intGo.disabled=true;intHint.textContent='正在搜索其他在线的投屏接收端…';try{var j=await api('/api/cast/switch/candidates');if(!j||!j.ok){intRow.style.display='none';intHint.textContent=(j&&j.error)||'获取在线接收端失败，请稍后重试';intBusy=false;return;}intCand=j.candidates||[];intSel.innerHTML='';for(var i=0;i<intCand.length;i++){var c=intCand[i]||{};var o=document.createElement('option');o.value=c.udn||'';o.textContent=(c.name||c.ip||c.udn||'未知设备')+(c.ip?('（'+c.ip+'）'):'')+(c.manual?' · 手动':'')+(c.latencyMs>0?' · '+c.latencyMs+' ms':'');intSel.appendChild(o);}if(!intCand.length){intRow.style.display='none';intHint.textContent=j.message||'当前没有其他在线的 DLNA 接收端，请检查设备电源和 Wi-Fi 后再试';}else{intRow.style.display='flex';intGo.disabled=false;intHint.textContent='请选择一个在线接收端续播（仅列出在线且非原故障设备）';}}catch(e){intRow.style.display='none';intHint.textContent='无法连接内网服务台，读取候选接收端失败，请稍后重试';}intBusy=false;}")
                 .append("if(intRefresh)intRefresh.addEventListener('click',function(){if(intBusy||!lastStatus)return;loadSwitchCandidates(lastStatus,true);});")
+                .append("if(intAbandon)intAbandon.addEventListener('click',async function(){if(intBusy)return;intBusy=true;intAbandon.disabled=true;try{var j=await api('/api/cast/switch/abandon',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:''});if(!j||!j.ok){intBusy=false;intAbandon.disabled=false;show((j&&j.error)||'放弃续播失败，请稍后重试',true);return;}switching=false;intBox.style.display='none';intKey='';activeOwned=false;lastStatus=null;handledEndAt=0;intBusy=false;intAbandon.disabled=false;resetPanel();restoreLocal();show(j.message||'已放弃续播，中断会话已清除');}catch(e){intBusy=false;intAbandon.disabled=false;show('无法连接内网服务台，放弃续播失败，请稍后重试',true);}});")
                 .append("if(intGo)intGo.addEventListener('click',async function(){if(intBusy)return;var udn=intSel.value;if(!udn){show('请先选择要切换到的接收端',true);return;}var sel=intSel.options[intSel.selectedIndex];var nm=sel?sel.textContent.split('（')[0]:'新接收端';intBusy=true;switching=true;intGo.disabled=true;intRefresh.disabled=true;show('正在切换到 '+nm+' 继续播放…');try{var j=await api('/api/cast/switch',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'udn='+encodeURIComponent(udn)});if(!j||!j.ok){switching=false;intBusy=false;intGo.disabled=false;intRefresh.disabled=false;show((j&&j.error)||'切换接收端失败，请稍后重试',true);loadSwitchCandidates(lastStatus,true);return;}intBox.style.display='none';intKey='';switching=false;intBusy=false;intGo.disabled=false;intRefresh.disabled=false;lastStatus=null;handledEndAt=0;activeOwned=true;saveUdn(udn);show(j.message||'正在切换接收端续播…');if(!poll)poll=setInterval(pollStatus,1500);setTimeout(pollStatus,400);setTimeout(pollStatus,1200);}catch(e){switching=false;intBusy=false;intGo.disabled=false;intRefresh.disabled=false;show('无法连接内网服务台，切换接收端失败，请稍后重试',true);}});")                .append("async function pollStatus(){if(switching||slideBusy)return;try{var j=await api('/api/cast/status');if(j&&j.ok)screenState(j)}catch(e){}}")
                 .append("async function control(action,params,okText){var body='action='+encodeURIComponent(action)+(params?('&'+params):'');try{var j=await api('/api/cast/control',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body});if(!j.ok){show(j.error||'投屏控制失败',true);setTimeout(pollStatus,300);return null}if(okText)show(okText);else if(j.message)show(j.message);if(j.status)screenState(j.status);return j;}catch(e){show('无法连接内网服务台，投屏控制失败',true);return null;}}")
                 .append("function seekPreview(v){var dur=lastStatus?Number(lastStatus.durationMs||lastStatus.durMs||0):Number(seek.max||0);timeLabel.textContent=fmt(v)+' / '+fmt(dur);if(seekInfo)seekInfo.textContent='松开后跳转到 '+fmt(v);}")

@@ -122,7 +122,9 @@ public class CastService extends Service {
     static final long RESTORE_MAX_MS = CastActiveSessionStore.RESTORE_MAX_MS;
     static final String ACTIVE_STORE_NAME = "cast_active_session.json";
     /** 3.5.163：中断会话上下文（复用 CastActiveSessionStore 序列化格式，独立文件，不触发 START_STICKY 自动恢复）。 */
-    static final String INTERRUPTED_STORE_NAME = "cast_interrupted_session.properties";
+    static final String INTERRUPTED_STORE_NAME = CastInterruptedSwitchStore.FILE_NAME;
+    /** 3.5.163 旧 properties 快照文件名（3.5.164 读取时自动迁移并清理）。 */
+    static final String LEGACY_INTERRUPTED_STORE_NAME = "cast_interrupted_session.properties";
 
     /** 3.5.152：最近一次恢复结果（进程内保留，供诊断/投屏面板显示；不包含任何敏感头）。 */
     private static volatile String lastRestoreResult = "none"; // none / ok / failed
@@ -689,18 +691,21 @@ public class CastService extends Service {
         i.putExtra(EXTRA_DEV_RC_EVENT, dev.rcEventUrl == null ? "" : dev.rcEventUrl);
     }
 
-    /** 3.5.163：读取仍新鲜的中断上下文快照；无/损坏/过期返回 null（不主动删除调用方可能仍需诊断的文件）。 */
+    /** 3.5.164：读取仍新鲜的中断上下文 JSON；旧 3.5.163 properties 自动迁移并清理；损坏/过期/IO 异常安全返回 null。 */
     static CastActiveSessionStore.Snapshot loadInterruptedSnapshot(Context ctx) {
         if (ctx == null) return null;
         try {
-            File f = new File(ctx.getFilesDir(), INTERRUPTED_STORE_NAME);
-            if (!f.isFile()) return null;
-            CastActiveSessionStore.Snapshot s = CastActiveSessionStore.load(f);
-            if (s == null) return null;
-            long now = System.currentTimeMillis();
-            long at = s.interruptedAtMs > 0 ? s.interruptedAtMs : s.savedAtMs;
-            if (!CastDeviceSwitchPolicy.contextFresh(at, now)) return null;
-            return s;
+            File json = new File(ctx.getFilesDir(), INTERRUPTED_STORE_NAME);
+            File legacy = new File(ctx.getFilesDir(), LEGACY_INTERRUPTED_STORE_NAME);
+            CastInterruptedSwitchStore.LoadResult r = CastInterruptedSwitchStore.loadFreshWithLegacy(
+                    json, legacy, System.currentTimeMillis());
+            if (r != null && r.snapshot != null) {
+                if (CastInterruptedSwitchStore.STATUS_MIGRATED.equals(r.status)) {
+                    Log.i(TAG, "interrupted session context migrated legacy->json");
+                }
+                return r.snapshot;
+            }
+            return null;
         } catch (Throwable ignored) {
             return null;
         }
@@ -710,14 +715,32 @@ public class CastService extends Service {
         return loadInterruptedSnapshot(ctx) != null;
     }
 
+    /** 3.5.164：统一清理持久化中断会话（JSON + 旧 properties）及内存中断态。 */
     static void clearInterruptedSnapshot(Context ctx, String reason) {
         if (ctx == null) return;
         try {
-            File f = new File(ctx.getFilesDir(), INTERRUPTED_STORE_NAME);
-            if (f.exists()) f.delete();
-            Log.i(TAG, "interrupted session context cleared reason=" + safe(reason));
+            File json = new File(ctx.getFilesDir(), INTERRUPTED_STORE_NAME);
+            File legacy = new File(ctx.getFilesDir(), LEGACY_INTERRUPTED_STORE_NAME);
+            boolean any = CastInterruptedSwitchStore.clear(json);
+            any = CastInterruptedSwitchStore.clear(legacy) || any;
+            Log.i(TAG, "interrupted session context cleared reason=" + safe(reason) + " hadFile=" + any);
         } catch (Throwable ignored) {
         }
+        try { LanCastBridge.onInterruptedAbandoned(ctx); } catch (Throwable ignored) {}
+    }
+
+    /** 3.5.164：用户手动放弃续播——清理持久化 JSON/旧文件与内存态，返回之前是否存在中断会话。 */
+    static boolean abandonInterruptedContext(Context ctx) {
+        if (ctx == null) return false;
+        boolean had = false;
+        try { had = loadInterruptedSnapshot(ctx) != null; } catch (Throwable ignored) {}
+        try { if (LanCastBridge.hasInterruptedLanCast()) had = true; } catch (Throwable ignored) {}
+        clearInterruptedSnapshot(ctx, "abandon");
+        try {
+            CastService s = instance;
+            if (s != null) s.notifyNotice("已放弃续播，中断会话已清除");
+        } catch (Throwable ignored) {}
+        return had;
     }
 
     static void addListener(Listener l) {
@@ -1678,9 +1701,10 @@ public class CastService extends Service {
 
     private void endSession(String kind, String reason) {
         // 3.5.163：连接中断时在清理字段/关闭代理前保存中断会话上下文，供用户切换其他接收端续播。
-        if ("interrupted".equals(kind)) {
+        String interruptedLifecycle = CastInterruptedSwitchStore.lifecycleAction(kind);
+        if ("save".equals(interruptedLifecycle)) {
             saveInterruptedSnapshot(reason);
-        } else if (!"switch_failed".equals(kind)) {
+        } else if ("clear".equals(interruptedLifecycle)) {
             clearInterruptedSnapshot(this, "end_" + safe(kind));
         }
         // 3.5.152：显式停止/自然结束/失败/低电/导航等任何会话收尾都清理活跃快照，避免重启后恢复已结束会话。
@@ -3127,11 +3151,11 @@ public class CastService extends Service {
                     } else {
                         String ce = CastVolumePolicy.classifyError(rawErr, true);
                         boolean old = CastVolumePolicy.isOldReceiverError(rawErr);
-                        if (!ce.equals(volumeError) || volumeUnsupported != old || volumeKnown) {
+                        // 3.5.164：接收端短暂不可达/超时不代表原音量状态失效；保留最后一次已知音量/静音，
+                        // 供断线重连与中断续播把真实音量同步到新接收端（若从未读到则仍为未知 -1）。
+                        if (!ce.equals(volumeError) || volumeUnsupported != old) {
                             volumeError = ce;
                             volumeUnsupported = old;
-                            volumeKnown = false;
-                            volume = -1;
                             changed = true;
                         }
                         if (changed) notifyState();
@@ -3685,6 +3709,8 @@ public class CastService extends Service {
         o.volumeUnsupported = volumeUnsupported;
         o.muted = muted;
         o.seenActive = seenActive;
+        o.autoNextEnabled = isAutoNextEnabled(this);
+        o.pageHasNext = pageHasNext;
         o.computeNextHint();
         return o;
     }
@@ -3732,7 +3758,7 @@ public class CastService extends Service {
         return "PAUSED_PLAYBACK".equalsIgnoreCase(safe(state).trim());
     }
 
-    /** 3.5.163：中断前同步写入独立中断上下文（复用 CastActiveSessionStore 格式；不写日志敏感信息）。 */
+    /** 3.5.164：中断前同步写入独立中断 JSON（原子替换 + 清旧 properties；不写日志敏感信息）。 */
     private void saveInterruptedSnapshot(String reason) {
         try {
             CastActiveSessionStore.Snapshot o = buildActiveSessionSnapshot();
@@ -3744,11 +3770,16 @@ public class CastService extends Service {
             o.rememberedState = isPausedIntent() ? "PAUSED_PLAYBACK" : "PLAYING";
             o.state = o.rememberedState;
             o.interruptReason = safe(reason);
-            File f = new File(getFilesDir(), INTERRUPTED_STORE_NAME);
-            CastActiveSessionStore.save(f, o);
+            o.autoNextEnabled = isAutoNextEnabled(this);
+            o.pageHasNext = pageHasNext;
+            File dir = getFilesDir();
+            File json = new File(dir, INTERRUPTED_STORE_NAME);
+            File legacy = new File(dir, LEGACY_INTERRUPTED_STORE_NAME);
+            CastInterruptedSwitchStore.applyLifecycle(json, legacy, "interrupted", o, now);
             Log.i(TAG, "interrupted session context saved title=" + safe(o.title).length()
                     + " pos=" + o.posMs + " paused=" + "PAUSED_PLAYBACK".equals(o.rememberedState)
-                    + " queue=" + (o.histQueue == null ? 0 : o.histQueue.size()));
+                    + " queue=" + (o.histQueue == null ? 0 : o.histQueue.size())
+                    + " autoNext=" + o.autoNextEnabled + " pageNext=" + o.pageHasNext);
         } catch (Throwable t) {
             Log.w(TAG, "save interrupted context failed: " + t.getClass().getSimpleName());
         }
@@ -4008,7 +4039,7 @@ public class CastService extends Service {
         autoNextActive = false;
         pendingAutoNextGen = 0;
         pendingManualNext = false;
-        pageHasNext = false;
+        pageHasNext = plan.pageHasNext;
         cancelAutoNextTimeout();
         stopping = false;
         seenActive = false;
@@ -4041,22 +4072,40 @@ public class CastService extends Service {
             }
         } else {
             session = null;
-            // 3.5.163：进程重建后 LanCastBridge 内存上下文可能丢失，尝试从快照重建共享文件直连 token。
-            if (!LanCastBridge.hasInterruptedLanCast()) {
+            // 3.5.164：进程重建后 LanCastBridge 内存上下文可能丢失，从 JSON 快照重建共享文件直连代理/token；
+            // 重建失败时给出中文原因并保留中断上下文可重试，绝不静默用失效旧地址继续。
+            boolean bridgeHasInMemory = false;
+            try { bridgeHasInMemory = LanCastBridge.hasInterruptedLanCast() || LanCastBridge.hasActiveLanCast(); } catch (Throwable ignored) {}
+            if (!bridgeHasInMemory) {
+                String ip = DlnaSender.pickLanIp();
+                int p = LanPortal.port();
+                if (ip == null || ip.isEmpty()) {
+                    abortSwitchResume(g, target, "原共享文件投屏代理需重建，但未找到手机局域网地址，请连接 Wi-Fi 后重试");
+                    return;
+                }
+                if (p <= 0) {
+                    abortSwitchResume(g, target, "原共享文件投屏代理需重建，但内网服务台未启动，请回到主 App 打开内网服务台后重试");
+                    return;
+                }
                 try {
-                    String ip = DlnaSender.pickLanIp();
-                    int p = LanPortal.port();
-                    if (ip != null && !ip.isEmpty() && p > 0) {
-                        LanCastBridge.DirectRestoreResult rr = LanCastBridge.restoreDirectSession(this, snap, ip, p);
-                        if (rr != null && rr.ok && rr.url != null && !rr.url.isEmpty()) {
-                            currentInfo.url = rr.url;
-                            sourceUrl = rr.url;
-                            Log.i(TAG, "switch resume direct token rebuilt from snapshot");
-                        }
+                    LanCastBridge.DirectRestoreResult rr = LanCastBridge.restoreDirectSession(this, snap, ip, p);
+                    if (rr == null || !rr.ok || rr.url == null || rr.url.isEmpty()) {
+                        String why = rr == null || rr.error == null || rr.error.trim().isEmpty()
+                                ? "共享文件或服务台状态不可用" : rr.error.trim();
+                        abortSwitchResume(g, target, "原共享文件投屏代理重建失败：" + why + "，请打开内网服务台后重试");
+                        return;
                     }
-                } catch (Throwable ignored) {
+                    currentInfo.url = rr.url;
+                    sourceUrl = rr.url;
+                    Log.i(TAG, "switch resume direct token rebuilt from snapshot");
+                } catch (Throwable e) {
+                    abortSwitchResume(g, target, "原共享文件投屏代理重建失败：" + safe(e.getMessage()) + "，请稍后重试");
+                    return;
                 }
             }
+            // 目标接收端指向本次选择的新设备（原故障设备信息只保留在诊断/历史中）。
+            try { LanCastBridge.retargetActive(target); } catch (Throwable ignored) {}
+            try { LanCastBridge.ensureDirectRuntime(this); } catch (Throwable ignored) {}
             castInfo = currentInfo;
         }
         acquireLocks();

@@ -189,7 +189,7 @@ public final class LanCastBridge {
         final long startedAt;
         final String path;
         final String kind;
-        final String udn;
+        String udn;
         int playlistIndex;
         // 3.5.138：完整播放列表快照（文件/相对路径/MIME 平行列表，可为空），用于接收端自动推进后继续预载再下一项。
         final List<File> playlistFiles;
@@ -2373,6 +2373,39 @@ public final class LanCastBridge {
         synchronized (LOCK) { return interrupted != null; }
     }
 
+    /** 3.5.164：当前是否仍有已恢复/在用的直连 active（用于区分进程重启恢复与内存已有上下文）。 */
+    static boolean hasActiveLanCast() {
+        synchronized (LOCK) { return active != null; }
+    }
+
+    /** 3.5.164：用户手动放弃续播或显式停止后清理内存中断态，避免旧提示残留。 */
+    static void onInterruptedAbandoned(Context ctx) {
+        synchronized (LOCK) {
+            interrupted = null;
+            if (active == null && lastEnd != null && lastEnd.reason != null
+                    && lastEnd.reason.equals(endReason("interrupted"))) {
+                lastEnd = null;
+            }
+        }
+    }
+
+    /** 3.5.164：进程重启恢复后把 active 目标重定向到用户选择的接收端，供预载/自动连播/历史使用。 */
+    static void retargetActive(DlnaSender.Device target) {
+        if (target == null) return;
+        String key = safeStr(target.udn);
+        if (key.isEmpty()) return;
+        synchronized (LOCK) {
+            if (active != null) active.udn = key;
+        }
+    }
+
+    /** 3.5.164：进程重启恢复直连后重新附着结束监听与后台同步线程（预载/AutoNext 线索继续生效）。 */
+    static void ensureDirectRuntime(Context ctx) {
+        if (ctx != null) appCtx = ctx.getApplicationContext();
+        try { ensureEndListener(); } catch (Throwable ignored) {}
+        try { ensureSyncThread(); } catch (Throwable ignored) {}
+    }
+
     /** 3.5.163：解析切换目标接收端控制信息（缓存/重新扫描/手动设备；供 MainActivity/服务通用）。 */
     static DlnaSender.Device resolveDeviceForResume(Context ctx, String udn) {
         if (ctx == null || udn == null || udn.trim().isEmpty()) return null;
@@ -2430,10 +2463,82 @@ public final class LanCastBridge {
         CastActiveSessionStore.Snapshot snap = CastService.loadInterruptedSnapshot(ctx);
         res.hasContext = st != null || snap != null;
         if (st == null) {
-            res.httpStatus = 409;
-            res.error = res.hasContext
-                    ? "原中断的共享文件投屏上下文已失效，请回到内网服务台重新投屏后再切换"
-                    : "没有可续播的中断投屏会话";
+            if (snap == null) {
+                res.httpStatus = 409;
+                res.error = "没有可续播的中断投屏会话";
+                return res;
+            }
+            // 3.5.164：主 App 进程重启后内存上下文丢失，按私有 JSON 快照校验并让 CastService 重建代理/token。
+            CastService.Snapshot cur = CastService.currentSnapshot();
+            Active curActive;
+            synchronized (LOCK) { curActive = active; }
+            if ((cur != null && cur.active) || curActive != null) {
+                res.httpStatus = 409;
+                res.error = "已有投屏会话进行中，请先停止当前投屏";
+                return res;
+            }
+            long nowRestart = System.currentTimeMillis();
+            long atRestart = snap.interruptedAtMs > 0 ? snap.interruptedAtMs : snap.savedAtMs;
+            if (!CastDeviceSwitchPolicy.contextFresh(atRestart, nowRestart)) {
+                CastService.clearInterruptedSnapshot(ctx, "expired");
+                res.hasContext = false;
+                res.httpStatus = 409;
+                res.error = "中断会话已过期，请重新投屏";
+                return res;
+            }
+            List<DeviceInfo> infosR;
+            try { infosR = discover(ctx, true, true); } catch (Throwable t) { infosR = new ArrayList<>(); }
+            DeviceInfo tiR = null;
+            if (infosR != null) {
+                for (DeviceInfo i : infosR) {
+                    if (i != null && targetUdn.trim().equals(i.udn)) { tiR = i; break; }
+                }
+            }
+            if (tiR == null) {
+                res.httpStatus = 404;
+                res.error = "目标接收端不在当前搜索列表中，请重新搜索后再试";
+                return res;
+            }
+            if (!tiR.online) {
+                res.httpStatus = 409;
+                res.error = "目标接收端当前离线，请重新选择";
+                return res;
+            }
+            if (CastDeviceSwitchPolicy.isSameDevice(tiR.udn, tiR.ip, snap.deviceUdn, snap.deviceIp)) {
+                res.httpStatus = 409;
+                res.error = "请选择其他在线的投屏接收端，不能切换到原设备";
+                return res;
+            }
+            DlnaSender.Device targetR;
+            synchronized (LOCK) { targetR = cacheDevices.get(tiR.udn); }
+            if (targetR == null) {
+                for (DlnaSender.Device m : CastManualStore.list(ctx)) {
+                    if (m != null && deviceMatchesKey(m, tiR.udn)) { targetR = m; break; }
+                }
+            }
+            if (targetR == null) {
+                res.httpStatus = 404;
+                res.error = "未找到目标接收端的控制信息，请重新搜索后再试";
+                return res;
+            }
+            boolean startedR = false;
+            try { startedR = CastService.startSwitchResume(ctx, targetR); } catch (Throwable ignored) {}
+            if (!startedR) {
+                res.httpStatus = 503;
+                res.error = "无法启动续播（可能处于低电保护或系统限制），原中断会话已保留，请稍后重试";
+                return res;
+            }
+            String nameR = targetR.displayName();
+            if (nameR == null || nameR.trim().isEmpty()) nameR = "新接收端";
+            String stR = safeStr(snap.rememberedState).trim().isEmpty() ? safeStr(snap.state) : safeStr(snap.rememberedState);
+            res.ok = true;
+            res.hasContext = true;
+            res.deviceName = nameR;
+            res.deviceIp = safeStr(targetR.ip);
+            res.udn = safeStr(targetR.udn);
+            res.paused = CastDeviceSwitchPolicy.targetPaused(stR);
+            res.message = "正在切换到 " + nameR + (res.paused ? " 并保持暂停…" : " 继续播放…");
+            Log.i(TAG, "switch interrupted (process-restart snapshot) -> " + nameR + " paused=" + res.paused);
             return res;
         }
         Active old = st.active;
