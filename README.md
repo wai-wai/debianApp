@@ -8366,3 +8366,12 @@ rootfs.tar.gz 148MB 超 Gitee 单附件 100MB 上限，改「分卷 + manifest�
 ## 2027-01-01 14:35 结清：V2055A 已恢复官方接收端 1.0.29
 - 14:33 设备解锁后已卸载实验包并 UI 模拟全新安装官方 1.0.29/30：base.apk SHA-256 `2bce2f5c…83c1af`、权限 12 项无新增危险、无 DebugExperiment 接收器/无 debuggable、无旧 prefs 残留；通知/电池优化/后台弹出权限已恢复，音量 0；`desc.xml` HTTP 200、WakeLock ACQ、WiFiLock 持有、FGS `types=00000002`（mediaPlayback）；主 App 3.5.162/453 未受影响。证据 `artifacts/castreceiver-exp-1030/V2055A_restore_verify.log`。
 - 全设备最终状态一致：2020/KBUS/d803/V2055A/平板 主 App 3.5.162/453 + 接收端 1.0.29/30 官方包；1.0.30 不发布。
+
+
+## 2027-01-01 15:05 补记：接收端 1.0.30/31 OEM 息屏冻结检测、中文提醒卡与自动恢复（真机验收，已发版）
+- **检测/记录**：domain `FreezeDetectorPolicy`（5s 心跳、仅息屏区间基线且「息屏保持连接」开启、心跳中断严格 >15s 才记录，估算冻结=中断−5s）+ `FreezeEventRecord`（SharedPreferences 键 `lastFreezeAt/lastFreezeMs/lastGapMs`，无敏感信息）；`ReceiverService` 心跳线程 + SCREEN_OFF/ON/USER_PRESENT 监听；`:domain:test` 226 tests / 0 failures / 0 errors（29 XML，新增 10 防误报/时间差 + 5 序列化）。
+- **首页/自检/诊断**：首页新增「系统后台冻结提醒」卡片（中文说明上次 HH:mm/约 X 秒 + 「应用设置」「电池优化」按钮；无记录不显示）；自检新增「3.6 系统后台冻结记录（息屏心跳检测）」；诊断 header/导出含 `lastFreezeAt/lastFreezeMs/lastGapMs/freezeRecord/lastHeartbeatAt/screenInteractive/freezeRecovery`。
+- **恢复**：检测后重申请 WakeLock/WiFiLock，`ControlServer.restartWatchdog()` + `SsdpAgent.restartWatchdog()` 重启 HTTP/SSDP 看门狗并重新加入组播，刷新 MediaSession/事件，首页显示「已恢复，可继续投屏」；不重置播放/协议/队列，无新增权限/无 `.so`。
+- **真机**：KBUS（ColorOS）20s 息屏实测 `desc.xml` 超时 → 恢复日志 `心跳中断 20341ms / 估算冻结约 15s`、首页卡片/诊断「上次 14:50 约 15s · 已恢复」、自检 3.6、诊断导出与双锁/看门狗恢复全部 PASS；60s 再测记录刷新为「15:00 · 约 48s」；平板息屏 63s 未冻结（HTTP 200、无卡片）不误报；2020ba9a 正常亮屏 + 手动 force-stop 重开无记录；五机（2020/KBUS/d803/V2055A/平板）均 UI 模拟升级 1.0.30/31，设备 `base.apk` SHA-256 全部 `52e43e1c...c05c`，requested 权限 12 项（平板 13 含 Honor 系统注入 `GET_INSTALLED_APPS`，非危险）、无危险权限、无 `.so`，HTTP 200/WakeLock/FGS 正常、音量全 0；主 App 保持 3.5.162/453。
+- **发版**：clean 离线构建 2m5s；APK 5,692,814 B，SHA-256 `52e43e1cdf9007667191499a47462bb52ac38f34ea6578baf759b21f8504c05c`，MD5 `c658833fcc2be96c80a5c332a5953628`；Gitee Release [`castreceiver-v1.0.30`](https://gitee.com/smalleryuan/debian-app-cast-receiver/releases/tag/castreceiver-v1.0.30) 2 附件（APK+SHA256SUMS）匿名下载校验 `ALL_ATTACHMENTS_MATCH=True`；cast-receiver 提交 `dc9736d` / tag `castreceiver-v1.0.30` 已推送。
+- 证据：`artifacts/castreceiver-1.0.30/`（`KBUS_diag_freeze.log`、`KBUS_freezecard_full.png`、`KBUS_selfcheck_freeze.png`、`KBUS_after_60s.xml`、`2020_after_force_stop.png`、`verify-all-1.0.30.log`、`release-verify.log` 等）。
