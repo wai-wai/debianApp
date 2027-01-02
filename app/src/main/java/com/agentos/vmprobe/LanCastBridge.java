@@ -331,6 +331,13 @@ public final class LanCastBridge {
         return discover(ctx, refresh, false);
     }
 
+    /** 3.5.174：只读最近一次设备发现结果（供诊断报告使用，不触发 SSDP/阻塞 probe）。 */
+    static List<DeviceInfo> cachedDeviceInfos() {
+        synchronized (LOCK) {
+            return new ArrayList<>(cache);
+        }
+    }
+
     /** 3.5.126：refresh 为 false 时可命中 15s 设备缓存；forceProbe 为 true 时忽略 10s 连通性缓存。 */
     static List<DeviceInfo> discover(Context ctx, boolean refresh, boolean forceProbe) {
         long now = System.currentTimeMillis();

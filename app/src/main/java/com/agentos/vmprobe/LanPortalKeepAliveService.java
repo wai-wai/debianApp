@@ -179,6 +179,7 @@ public class LanPortalKeepAliveService extends Service {
                     nextFile, nextRel, nextMime, nextKind, playlistFiles, playlistRels, playlistMimes, mode);
         }
         @Override public String castStatusJson() { return LanCastBridge.statusJson(LanPortalKeepAliveService.this); }
+        @Override public String castDiagnostic() { return CastDiagnostics.generate(LanPortalKeepAliveService.this); }
         @Override public boolean castStop() { return LanCastBridge.stopCast(LanPortalKeepAliveService.this); }
         @Override public LanCastBridge.SleepResult castSleep(String action, String minutes) {
             return LanCastBridge.sleepAction(LanPortalKeepAliveService.this, action, minutes);

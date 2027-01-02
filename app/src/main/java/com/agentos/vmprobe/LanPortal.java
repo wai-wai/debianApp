@@ -100,6 +100,8 @@ public final class LanPortal {
                                             java.util.List<File> playlistFiles, java.util.List<String> playlistRels,
                                             java.util.List<String> playlistMimes, String mode);
         String castStatusJson();
+        /** 3.5.174：投屏诊断报告纯文本（脱敏；旧宿主返回 null 时由门户回退到统一采集器）。 */
+        default String castDiagnostic() { return null; }
         boolean castStop();
         /** 3.5.119：投影控制（仅当前 LanPortal 直连共享文件会话） */
         LanCastBridge.ControlResult castControl(String action, boolean hasPos, long posMs,
@@ -563,6 +565,11 @@ public final class LanPortal {
             }
             if ("GET".equals(method) && "/api/cast/status".equals(path)) {
                 handleCastStatus(out, h);
+                return;
+            }
+            /* 3.5.174：投屏诊断报告（脱敏纯文本；?download=1 以附件下载） */
+            if ("GET".equals(method) && "/api/cast/diagnostic".equals(path)) {
+                handleCastDiagnostic(out, h, query);
                 return;
             }
             if ("POST".equals(method) && "/api/cast/stop".equals(path)) {
@@ -3729,6 +3736,37 @@ public final class LanPortal {
         }
         if (st == null || st.isEmpty()) st = "{\"ok\":true,\"active\":false,\"owned\":false}";
         sendJson(out, 200, "OK", st);
+    }
+
+    /** 3.5.174：返回与主 App 相同格式的脱敏投屏诊断文本；?download=1 时作为 txt 附件下载。 */
+    private static void handleCastDiagnostic(OutputStream out, Host h, String query) throws IOException {
+        String text = null;
+        try {
+            if (h != null) text = h.castDiagnostic();
+        } catch (Throwable ignored) {
+            text = null;
+        }
+        if (text == null || text.trim().isEmpty()) {
+            try {
+                Context ctx = appCtx;
+                if (ctx != null) text = CastDiagnostics.generate(ctx);
+            } catch (Throwable ignored) {
+                text = null;
+            }
+        }
+        if (text == null || text.trim().isEmpty()) {
+            text = "===== AgentOS 投屏诊断报告 =====\n投屏诊断报告暂不可用：应用上下文未就绪，请回到手机重试。\n===== END =====\n";
+        }
+        String extra = "";
+        try {
+            Map<String, String> q = parseUrlEncoded(query);
+            if ("1".equals(trim(q.get("download")))) {
+                extra = "Content-Disposition: attachment; filename=\""
+                        + CastDiagnosticsPolicy.reportFileName(System.currentTimeMillis()) + "\"\r\n";
+            }
+        } catch (Throwable ignored) {
+        }
+        send(out, 200, "OK", "text/plain; charset=utf-8", text.getBytes(StandardCharsets.UTF_8), extra);
     }
 
     /** 3.5.165：历史记录换设备续播候选（在线、排除原设备、别名优先，原设备离线给出中文不可选提示）。 */

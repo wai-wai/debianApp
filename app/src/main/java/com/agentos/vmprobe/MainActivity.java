@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.NotificationManager;
 import android.content.Intent;
+import android.content.Context;
 import android.net.Uri;
 import android.provider.Settings;
 import android.content.res.ColorStateList;
@@ -208,6 +209,11 @@ public class MainActivity extends Activity {
     private android.app.AlertDialog castPrefsDialog;
     private TextView castPrefsHintView, castPrefsAspectBtn, castPrefsSizeBtn, castPrefsBgBtn;
     private TextView homeCastPrefsBtn;
+    /* 3.5.174：投屏诊断报告弹窗（后台生成/复制/导出下载/刷新）。 */
+    private android.app.AlertDialog castDiagDialog;
+    private TextView castDiagText, castDiagStatus;
+    private String castDiagReport = "";
+    private boolean castDiagLoading;
     /** 3.5.163：投屏中断后续播提示卡（有中断上下文且无活动会话时显示）。 */
     private View castInterruptedCard;
     private TextView castInterruptedText;
@@ -952,6 +958,188 @@ public class MainActivity extends Activity {
         updateCastPrefsUi();
         castPrefsTransientError = "";
         kickCastPrefsPoll();
+    }
+
+    /** 3.5.174：投屏诊断报告弹窗——后台生成脱敏文本，支持刷新/复制/导出到下载。 */
+    private void showCastDiagDialog() {
+        if (castDiagDialog != null && castDiagDialog.isShowing()) {
+            refreshCastDiag();
+            return;
+        }
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(14), dp(6), dp(14), dp(2));
+
+        ScrollView sv = new ScrollView(this);
+        sv.setFillViewport(false);
+        castDiagText = new TextView(this);
+        castDiagText.setText("正在生成投屏诊断报告…");
+        castDiagText.setTextColor(TEXT);
+        castDiagText.setTextSize(11.5f);
+        castDiagText.setTypeface(Typeface.MONOSPACE);
+        castDiagText.setTextIsSelectable(true);
+        castDiagText.setLineSpacing(dp(2), 1.08f);
+        castDiagText.setPadding(dp(10), dp(8), dp(10), dp(8));
+        castDiagText.setBackground(round(PANEL, LINE, 10));
+        sv.addView(castDiagText, new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        int dh = (int) (getResources().getDisplayMetrics().heightPixels * 0.50f);
+        int minH = dp(220), maxH = dp(430);
+        if (dh < minH) dh = minH;
+        if (dh > maxH) dh = maxH;
+        box.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dh));
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(0, dp(8), 0, 0);
+        TextView refreshBtn = makeCastPrefsRowButton("刷新");
+        refreshBtn.setGravity(Gravity.CENTER);
+        refreshBtn.setTextSize(13f);
+        refreshBtn.setOnClickListener(v -> refreshCastDiag());
+        TextView copyBtn = makeCastPrefsRowButton("复制报告");
+        copyBtn.setGravity(Gravity.CENTER);
+        copyBtn.setTextSize(13f);
+        copyBtn.setOnClickListener(v -> copyCastDiagReport());
+        TextView exportBtn = makeCastPrefsRowButton("导出到下载");
+        exportBtn.setGravity(Gravity.CENTER);
+        exportBtn.setTextSize(13f);
+        exportBtn.setOnClickListener(v -> exportCastDiagReport());
+        LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.72f);
+        LinearLayout.LayoutParams b2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.14f);
+        b2.leftMargin = dp(6);
+        LinearLayout.LayoutParams b3 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.14f);
+        b3.leftMargin = dp(6);
+        row.addView(refreshBtn, b1);
+        row.addView(copyBtn, b2);
+        row.addView(exportBtn, b3);
+        box.addView(row);
+
+        castDiagStatus = new TextView(this);
+        castDiagStatus.setText("后台生成中，请稍候…");
+        castDiagStatus.setTextColor(DIM);
+        castDiagStatus.setTextSize(11f);
+        castDiagStatus.setLineSpacing(0, 1.15f);
+        castDiagStatus.setPadding(dp(2), dp(6), dp(2), dp(2));
+        box.addView(castDiagStatus);
+
+        castDiagDialog = new android.app.AlertDialog.Builder(this)
+                .setTitle("投屏诊断报告（脱敏）")
+                .setView(box)
+                .setNegativeButton("关闭", null)
+                .create();
+        castDiagDialog.setOnDismissListener(d -> {
+            castDiagDialog = null;
+            castDiagText = null;
+            castDiagStatus = null;
+        });
+        castDiagDialog.show();
+        refreshCastDiag();
+    }
+
+    private void refreshCastDiag() {
+        if (castDiagLoading) return;
+        castDiagLoading = true;
+        castDiagReport = "";
+        if (castDiagText != null) castDiagText.setText("正在生成投屏诊断报告…");
+        if (castDiagStatus != null) castDiagStatus.setText("后台生成中，不阻塞界面，请稍候…");
+        final Context app = getApplicationContext();
+        new Thread(() -> {
+            String rep;
+            try {
+                rep = CastDiagnostics.generate(app);
+            } catch (Throwable t) {
+                android.util.Log.w("CastDiagnostics", "generate failed: " + t.getClass().getSimpleName());
+                rep = "投屏诊断报告生成失败，请稍后点「刷新」重试。\n";
+            }
+            final String out = rep == null ? "" : rep;
+            final boolean ok = !out.startsWith("投屏诊断报告生成失败");
+            ui.post(() -> {
+                castDiagLoading = false;
+                castDiagReport = ok ? out : "";
+                if (castDiagText != null) castDiagText.setText(out);
+                if (castDiagStatus != null) {
+                    castDiagStatus.setText(ok
+                            ? ("已生成（" + out.length() + " 字符）· 仅本机生成，不上传")
+                            : "生成失败，可点「刷新」重试");
+                    castDiagStatus.setTextColor(ok ? DIM : WARN);
+                }
+                android.util.Log.i("CastDiagnostics", "generate " + (ok ? "ok" : "fail") + " chars=" + out.length());
+            });
+        }, "cast-diag").start();
+    }
+
+    private void copyCastDiagReport() {
+        if (castDiagLoading) {
+            toast("报告还在生成，请稍候");
+            return;
+        }
+        final String rep = castDiagReport == null ? "" : castDiagReport;
+        if (rep.trim().isEmpty()) {
+            toast("暂无报告可复制，请先点「刷新」");
+            return;
+        }
+        try {
+            android.content.ClipboardManager cm =
+                    (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("投屏诊断报告", rep));
+            toast("已复制：投屏诊断报告（" + rep.length() + " 字符）");
+            if (castDiagStatus != null) {
+                castDiagStatus.setTextColor(OK);
+                castDiagStatus.setText("已复制到剪贴板（" + rep.length() + " 字符）");
+            }
+            android.util.Log.i("CastDiagnostics", "copy ok chars=" + rep.length());
+        } catch (Throwable t) {
+            toast("复制失败：剪贴板不可用");
+            if (castDiagStatus != null) {
+                castDiagStatus.setTextColor(WARN);
+                castDiagStatus.setText("复制失败：剪贴板不可用");
+            }
+        }
+    }
+
+    private void exportCastDiagReport() {
+        if (castDiagLoading) {
+            toast("报告还在生成，请稍候");
+            return;
+        }
+        final String rep = castDiagReport == null ? "" : castDiagReport;
+        if (rep.trim().isEmpty()) {
+            toast("暂无报告可导出，请先点「刷新」");
+            return;
+        }
+        final String name = CastDiagnosticsPolicy.reportFileName(System.currentTimeMillis());
+        if (castDiagStatus != null) {
+            castDiagStatus.setTextColor(DIM);
+            castDiagStatus.setText("正在导出到下载：" + name);
+        }
+        final Context app = getApplicationContext();
+        new Thread(() -> {
+            String saved = null;
+            try {
+                saved = DiagBundle.saveDownloads(app, name, "text/plain",
+                        rep.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            } catch (Throwable t) {
+                saved = null;
+            }
+            final String path = saved;
+            ui.post(() -> {
+                if (path != null && !path.trim().isEmpty()) {
+                    toast("已导出到 " + path);
+                    if (castDiagStatus != null) {
+                        castDiagStatus.setTextColor(OK);
+                        castDiagStatus.setText("已导出：" + path + "（" + name + "，" + rep.length() + " 字符）");
+                    }
+                    android.util.Log.i("CastDiagnostics", "export ok name=" + name + " path=" + path + " bytes=" + rep.length());
+                } else {
+                    toast("导出失败：无法写入下载目录，请检查存储空间后重试");
+                    if (castDiagStatus != null) {
+                        castDiagStatus.setTextColor(WARN);
+                        castDiagStatus.setText("导出失败：无法写入下载目录，请检查存储空间后重试");
+                    }
+                    android.util.Log.w("CastDiagnostics", "export fail name=" + name);
+                }
+            });
+        }, "cast-diag-export").start();
     }
 
     private void cycleCastPrefs(String field) {
@@ -7866,6 +8054,41 @@ public class MainActivity extends Activity {
         return card;
     }
 
+    /** 3.5.174：首页「投屏诊断」入口——后台生成脱敏报告，支持复制/导出下载/刷新。 */
+    private View buildHomeCastDiagEntry() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackground(round(PANEL, LINE, 12));
+        row.setPadding(dp(13), dp(8), dp(11), dp(8));
+        row.setClickable(true);
+        row.setFocusable(true);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        TextView titleTv = new TextView(this);
+        titleTv.setText("投屏诊断");
+        titleTv.setTextColor(ACCENT);
+        titleTv.setTextSize(12.5f);
+        titleTv.setTypeface(Typeface.DEFAULT_BOLD);
+        titleTv.setSingleLine(true);
+        col.addView(titleTv);
+        TextView subTv = new TextView(this);
+        subTv.setText("生成脱敏报告 · 复制 / 导出到下载（不含 token 与完整 URL）");
+        subTv.setTextColor(DIM);
+        subTv.setTextSize(10.5f);
+        subTv.setSingleLine(true);
+        subTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        subTv.setPadding(0, dp(2), 0, 0);
+        col.addView(subTv);
+        row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        android.widget.ImageView arrow = new android.widget.ImageView(this);
+        arrow.setImageDrawable(UiDesign.icon(this, R.drawable.ic_ui_chevron, DIM, 16));
+        arrow.setScaleType(android.widget.ImageView.ScaleType.CENTER);
+        row.addView(arrow, new LinearLayout.LayoutParams(dp(18), dp(18)));
+        row.setOnClickListener(v -> showCastDiagDialog());
+        return row;
+    }
+
     /** 概览：先给三块状态，再给三张新手卡，最后是最近任务；终端降到二级入口 */
     private View buildHomePage() {
         ScrollView sc = new ScrollView(this);
@@ -7883,6 +8106,10 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         homeCastLp.topMargin = dp(10);
         page.addView(buildHomeCastCard(), homeCastLp);
+        LinearLayout.LayoutParams homeCastDiagLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        homeCastDiagLp.topMargin = dp(8);
+        page.addView(buildHomeCastDiagEntry(), homeCastDiagLp);
 
         /* 状态标题行带「一键体检」：新手不知道哪里不对时，先跑一条什么都不改的自检。
            2.3.0 起统一先开那张服务清单（只探端口、读日志尾巴，不动进程），
@@ -27688,6 +27915,11 @@ public class MainActivity extends Activity {
             @Override
             public String castStatusJson() {
                 return LanCastBridge.statusJson(MainActivity.this);
+            }
+
+            @Override
+            public String castDiagnostic() {
+                return CastDiagnostics.generate(MainActivity.this);
             }
 
             @Override
