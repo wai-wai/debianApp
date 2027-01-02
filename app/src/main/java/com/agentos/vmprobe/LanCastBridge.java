@@ -118,6 +118,8 @@ public final class LanCastBridge {
         public long lastUsedAt;
         /** 3.5.167：设备上次失败标记（如「上次连接超时 · 2 分钟前 · 可能被系统后台冻结」），无/过期为空。 */
         public String failureTag = "";
+        /** 3.5.173：收藏（置顶）标记。 */
+        public boolean favorite;
     }
 
     public static final class StartResult {
@@ -402,7 +404,7 @@ public final class LanCastBridge {
                                                   boolean forceProbe) {
         List<DlnaSender.Device> merged = CastManualStore.merge(ctx, discovered);
         probeDevices(merged, forceProbe);
-        sortDevices(merged);
+        sortDevices(ctx, merged);
         return merged;
     }
 
@@ -498,24 +500,27 @@ public final class LanCastBridge {
         }
     }
 
-    private static void sortDevices(List<DlnaSender.Device> list) {
+    /** 3.5.173：主 App 设备弹层收藏切换后无需重新 SSDP，按同一稳定策略立即重排当前列表。 */
+    static void resortDevices(Context ctx, List<DlnaSender.Device> list) {
+        sortDevices(ctx, list);
+    }
+
+    private static void sortDevices(Context ctx, List<DlnaSender.Device> list) {
         if (list == null || list.size() < 2) return;
+        final List<String> favs = CastManualStore.favoriteKeys(ctx);
         Collections.sort(list, (a, b) -> {
             if (a == null || b == null) return a == null ? (b == null ? 0 : 1) : -1;
-            // 1) 上次使用优先
-            if (a.lastUsed != b.lastUsed) return a.lastUsed ? -1 : 1;
-            // 2) 在线优先
-            if (a.online != b.online) return a.online ? -1 : 1;
-            // 3) 延迟低优先（离线/未知延迟排后）
-            int la = (a.online && a.latencyMs > 0) ? a.latencyMs : Integer.MAX_VALUE;
-            int lb = (b.online && b.latencyMs > 0) ? b.latencyMs : Integer.MAX_VALUE;
-            if (la != lb) return Integer.compare(la, lb);
-            // 4) 名称（别名优先）再按稳定 key
             String na = a.alias == null || a.alias.isEmpty() ? a.displayName() : a.alias;
             String nb = b.alias == null || b.alias.isEmpty() ? b.displayName() : b.alias;
-            int c = na.compareToIgnoreCase(nb);
-            if (c != 0) return c;
-            return CastManualStore.keyOf(a).compareToIgnoreCase(CastManualStore.keyOf(b));
+            CastFavoritePolicy.RankItem ra = new CastFavoritePolicy.RankItem(
+                    CastManualStore.keyOf(a), na, a.online,
+                    CastFavoritePolicy.contains(favs, CastManualStore.keyOf(a)),
+                    a.lastUsed, a.lastUsedAt, a.latencyMs);
+            CastFavoritePolicy.RankItem rb = new CastFavoritePolicy.RankItem(
+                    CastManualStore.keyOf(b), nb, b.online,
+                    CastFavoritePolicy.contains(favs, CastManualStore.keyOf(b)),
+                    b.lastUsed, b.lastUsedAt, b.latencyMs);
+            return CastFavoritePolicy.compareRank(ra, rb);
         });
     }
 
@@ -553,6 +558,17 @@ public final class LanCastBridge {
         public String alias = "";
     }
 
+    /** 3.5.173：收藏切换结果（供原生 UI 与 LanPortal 共用）。 */
+    static final class FavoriteResult {
+        public boolean ok;
+        public int httpStatus = 200;
+        public boolean favorite;
+        public boolean changed;
+        public String error = "";
+        public String message = "";
+        public String key = "";
+    }
+
     private static DeviceInfo toInfo(Context ctx, DlnaSender.Device d) {
         if (d == null) return null;
         DeviceInfo info = new DeviceInfo();
@@ -574,6 +590,11 @@ public final class LanCastBridge {
         info.latencyMs = d.latencyMs;
         info.lastUsed = d.lastUsed;
         info.lastUsedAt = d.lastUsedAt;
+        try {
+            info.favorite = CastManualStore.isFavorite(ctx, d);
+        } catch (Throwable ignored) {
+            info.favorite = false;
+        }
         try {
             info.failureTag = CastFailureStore.tagForDevice(ctx, d, System.currentTimeMillis());
         } catch (Throwable ignored) {
@@ -644,6 +665,88 @@ public final class LanCastBridge {
         r.unchanged = sr.unchanged;
         r.message = sr.message;
         Log.i(TAG, "rename ok key=" + sr.key + " aliasLen=" + (sr.alias == null ? 0 : sr.alias.length()));
+        return r;
+    }
+
+    /** 3.5.173：收藏/取消收藏/切换（desiredRaw=1 收藏、0 取消、空=切换）；未知/非法 key 中文错误不崩溃。 */
+    static FavoriteResult favoriteDevice(Context ctx, String udn, String desiredRaw) {
+        FavoriteResult r = new FavoriteResult();
+        if (ctx == null) {
+            r.httpStatus = 500;
+            r.error = "应用上下文不可用";
+            return r;
+        }
+        String raw = udn == null ? "" : udn.trim();
+        if (raw.isEmpty()) {
+            r.httpStatus = 400;
+            r.error = "缺少要收藏的设备标识（UDN）";
+            return r;
+        }
+        if (raw.length() > CastFavoritePolicy.MAX_KEY_LEN) {
+            r.httpStatus = 400;
+            r.error = "设备标识不合法";
+            return r;
+        }
+        String key = CastFavoritePolicy.normalizeKey(raw);
+        if (key.isEmpty()) {
+            r.httpStatus = 400;
+            r.error = "设备标识不合法";
+            return r;
+        }
+        Boolean desired = null;
+        String d = desiredRaw == null ? "" : desiredRaw.trim().toLowerCase(Locale.ROOT);
+        if (!d.isEmpty()) {
+            if ("1".equals(d) || "true".equals(d) || "on".equals(d) || "yes".equals(d) || "fav".equals(d)) desired = Boolean.TRUE;
+            else if ("0".equals(d) || "false".equals(d) || "off".equals(d) || "no".equals(d) || "unfav".equals(d)) desired = Boolean.FALSE;
+            else {
+                r.httpStatus = 400;
+                r.error = "收藏状态参数不合法，请使用 favorite=1 或 0";
+                return r;
+            }
+        }
+        // 解析当前设备：优先手动/上次/已收藏 key；其次使用已缓存设备列表（不主动重新 SSDP，超时短）。
+        boolean known = CastManualStore.hasKnownKey(ctx, key);
+        boolean currentFav = CastManualStore.isFavoriteKey(ctx, key);
+        String canonical = key;
+        try {
+            List<DeviceInfo> infos = discover(ctx, false, false);
+            if (infos != null) {
+                for (DeviceInfo i : infos) {
+                    if (i == null) continue;
+                    boolean match = key.equalsIgnoreCase(safeStr(i.udn))
+                            || (!safeStr(i.location).isEmpty() && key.equals(safeStr(i.location)))
+                            || (!safeStr(i.addr).isEmpty() && key.equals(safeStr(i.addr)));
+                    if (match) {
+                        known = true;
+                        currentFav = i.favorite;
+                        if (!safeStr(i.udn).isEmpty()) canonical = safeStr(i.udn);
+                        break;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        if (!known) {
+            r.httpStatus = 404;
+            r.error = "未找到该投屏设备，可能已离线或被删除，请刷新设备列表后重试";
+            return r;
+        }
+        boolean target = desired != null ? desired : !currentFav;
+        CastManualStore.FavoriteResult sr = CastManualStore.setFavorite(ctx, canonical, target);
+        r.ok = sr.ok;
+        r.httpStatus = sr.httpStatus;
+        r.favorite = sr.favorite;
+        r.changed = sr.changed;
+        r.key = sr.key;
+        r.error = sr.error == null ? "" : sr.error;
+        r.message = sr.message == null ? "" : sr.message;
+        if (r.ok) {
+            synchronized (LOCK) {
+                cacheAt = 0;
+            }
+            if (r.message.isEmpty()) r.message = target ? "已收藏并置顶" : "已取消收藏";
+        }
+        Log.i(TAG, "favorite device key=" + safeStr(r.key) + " favorite=" + r.favorite + " changed=" + r.changed + " ok=" + r.ok);
         return r;
     }
 
@@ -2591,7 +2694,7 @@ public final class LanCastBridge {
                 if (name.isEmpty()) name = safeStr(i.name);
                 if (name.isEmpty()) name = safeStr(i.originalName);
                 out.add(new CastDeviceSwitchPolicy.Candidate(safeStr(i.udn), name, safeStr(i.ip),
-                        i.online, i.manual, i.lastUsed, i.lastUsedAt, i.latencyMs, safeStr(i.failureTag)));
+                        i.online, i.manual, i.lastUsed, i.lastUsedAt, i.latencyMs, safeStr(i.failureTag), i.favorite));
             }
         }
         return CastDeviceSwitchPolicy.rankCandidates(out, failedUdn, failedIp);
@@ -2928,7 +3031,7 @@ public final class LanCastBridge {
                 if (name.isEmpty()) name = safeStr(i.name);
                 if (name.isEmpty()) name = safeStr(i.originalName);
                 out.add(new CastDeviceSwitchPolicy.Candidate(safeStr(i.udn), name, safeStr(i.ip),
-                        i.online, i.manual, i.lastUsed, i.lastUsedAt, i.latencyMs, safeStr(i.failureTag)));
+                        i.online, i.manual, i.lastUsed, i.lastUsedAt, i.latencyMs, safeStr(i.failureTag), i.favorite));
             }
         }
         return out;
@@ -3799,6 +3902,7 @@ public final class LanCastBridge {
                         .append(",\"latencyMs\":").append(d.latencyMs)
                         .append(",\"lastUsed\":").append(d.lastUsed)
                         .append(",\"lastUsedAt\":").append(d.lastUsedAt)
+                        .append(",\"favorite\":").append(d.favorite)
                         .append(",\"failureTag\":\"").append(js(d.failureTag)).append("\"}");
             }
         }

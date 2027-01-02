@@ -2071,6 +2071,16 @@ public class SiteView extends Activity {
                 refreshDiscovery();
             }
         });
+        list.setOnItemLongClickListener((AdapterView<?> parent, View view, int position, long id) -> {
+            if (position >= 0 && position < deviceList.size()) {
+                DlnaSender.Device d = deviceList.get(position);
+                if (d != null) {
+                    toggleFavoriteDevice(d);
+                    return true;
+                }
+            }
+            return false;
+        });
         LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(300));
         box.addView(list, llp);
@@ -2083,6 +2093,8 @@ public class SiteView extends Activity {
         row1.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout row2 = new LinearLayout(this);
         row2.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout row3 = new LinearLayout(this);
+        row3.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         Button addManualBtn = new Button(this);
@@ -2115,14 +2127,21 @@ public class SiteView extends Activity {
         historyBtn.setAllCaps(false);
         historyBtn.setTextSize(12);
         historyBtn.setOnClickListener(v -> showCastHistoryDialog());
+        Button favBtn = new Button(this);
+        favBtn.setText("★ 收藏/取消");
+        favBtn.setAllCaps(false);
+        favBtn.setTextSize(12);
+        favBtn.setOnClickListener(v -> showFavoriteDeviceDialog());
         row1.addView(addManualBtn, blp);
         row1.addView(renameBtn, blp);
         row1.addView(editManualBtn, blp);
         row2.addView(delManualBtn, blp);
         row2.addView(probeBtn, blp);
         row2.addView(historyBtn, blp);
+        row3.addView(favBtn, blp);
         manualActions.addView(row1);
         manualActions.addView(row2);
+        manualActions.addView(row3);
         box.addView(manualActions);
 
         deviceDialog = new AlertDialog.Builder(this)
@@ -2314,6 +2333,59 @@ public class SiteView extends Activity {
                 })
                 .setNegativeButton("取消", null)
                 .show();
+    }
+
+    // 3.5.173：收藏/取消收藏（自动/手动/别名设备统一 key；在线收藏置顶，长按列表也可切换）
+    private void showFavoriteDeviceDialog() {
+        if (isFinishing()) return;
+        if (deviceList.isEmpty()) {
+            toast("请先等待设备搜索完成，或点「检测连通性」");
+            return;
+        }
+        final List<DlnaSender.Device> candidates = new ArrayList<>(deviceList);
+        String[] labels = new String[candidates.size()];
+        for (int i = 0; i < candidates.size(); i++) {
+            DlnaSender.Device d = candidates.get(i);
+            boolean fav = CastManualStore.isFavorite(this, d);
+            String base = CastManualStore.viewLabel(this, d);
+            String ip = d.ip == null || d.ip.isEmpty() ? "" : " · " + d.ip;
+            labels[i] = (fav ? "★ 收藏 · " : "☆ 未收藏 · ") + base + ip
+                    + (d.online ? "" : " · 离线");
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("收藏/取消收藏（★ 收藏置顶）")
+                .setItems(labels, (dlg, which) -> {
+                    if (which < 0 || which >= candidates.size()) return;
+                    toggleFavoriteDevice(candidates.get(which));
+                })
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    private void toggleFavoriteDevice(final DlnaSender.Device d) {
+        if (d == null || isFinishing()) return;
+        final String key = CastManualStore.keyOf(d);
+        final boolean want = !CastManualStore.isFavorite(this, d);
+        final String name = CastManualStore.viewName(this, d);
+        new Thread(() -> {
+            LanCastBridge.FavoriteResult r = LanCastBridge.favoriteDevice(SiteView.this, key, want ? "1" : "0");
+            runOnUiThread(() -> {
+                if (isFinishing()) return;
+                if (r != null && r.ok) {
+                    toast(r.message == null || r.message.isEmpty()
+                            ? CastFavoritePolicy.toggleMessage(want, name) : r.message);
+                    if (deviceDialog != null && deviceDialog.isShowing()) {
+                        // 不重新 SSDP：按同一策略立即重排当前列表并刷新星标/离线标记。
+                        LanCastBridge.resortDevices(SiteView.this, deviceList);
+                        updateDeviceRows();
+                        updateDeviceActionButton();
+                    }
+                } else {
+                    toast(r == null || r.error == null || r.error.isEmpty()
+                            ? "收藏操作失败，请刷新设备列表后重试" : r.error);
+                }
+            });
+        }, "cast-favorite").start();
     }
 
     // 3.5.126：设备别名（自动/手动设备均支持，留空保存=恢复原名）
@@ -2535,7 +2607,7 @@ public class SiteView extends Activity {
             DlnaSender.Device found = matchLastDevice(devices);
             if (found != null) lastSeenDevice = found;
             if (devices != null) {
-                // LanCastBridge 已按 上次使用→在线→延迟→名称 排序，这里保持其稳定顺序
+                // 3.5.173：LanCastBridge 已按 在线收藏→其他在线(上次使用/延迟)→离线收藏→其他离线 稳定排序
                 for (DlnaSender.Device d : devices) {
                     if (d != null) deviceList.add(d);
                 }
@@ -2554,7 +2626,7 @@ public class SiteView extends Activity {
                 for (DlnaSender.Device d : deviceList) if (d != null && d.online) online++;
                 int offline = deviceList.size() - online;
                 String msg = "发现 " + deviceList.size() + " 台设备（在线 " + online
-                        + "，离线 " + offline + "），点击在线设备选择";
+                        + "，离线 " + offline + "），点击在线设备选择；长按或点「★ 收藏/取消」收藏，在线收藏置顶";
                 if (lastSeenDevice != null) {
                     String lastLabel = CastManualStore.viewLabel(this, lastSeenDevice);
                     if (lastSeenDevice.online) {
@@ -2586,11 +2658,13 @@ public class SiteView extends Activity {
             for (DlnaSender.Device d : deviceList) {
                 Map<String, String> row = new LinkedHashMap<>();
                 boolean isLast = d.lastUsed || (lastSeenDevice != null && sameDevice(d, lastSeenDevice));
+                boolean isFav = CastManualStore.isFavorite(this, d);
                 String orig = d.displayName();
                 String alias = d.alias != null && !d.alias.isEmpty()
                         ? d.alias : CastManualStore.aliasOfDevice(this, d);
                 boolean hasAlias = !alias.isEmpty() && !alias.equals(orig);
-                String mainName = (isLast ? "★ 上次使用 · " : "")
+                String mainName = CastFavoritePolicy.starPrefix(isFav)
+                        + (isLast ? "★ 上次使用 · " : "")
                         + (d.manual ? "【手动】" : "")
                         + (hasAlias ? alias + "（" + orig + "）" : orig);
                 String addr = CastManualStore.deviceAddressText(d);

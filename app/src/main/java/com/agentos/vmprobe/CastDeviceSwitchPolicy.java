@@ -37,17 +37,24 @@ public final class CastDeviceSwitchPolicy {
         public int latencyMs = -1;
         /** 3.5.167：设备上次失败标记（如「上次连接超时 · 2 分钟前 · 可能被系统后台冻结」），仅展示不参与过滤/自动排除。 */
         public String failureTag = "";
+        /** 3.5.173：收藏设备在候选过滤后优先排序（仍必须在线且非原故障设备）。 */
+        public boolean favorite;
 
         public Candidate() {
         }
 
         public Candidate(String udn, String name, String ip, boolean online, boolean manual,
                          boolean lastUsed, long lastUsedAt, int latencyMs) {
-            this(udn, name, ip, online, manual, lastUsed, lastUsedAt, latencyMs, "");
+            this(udn, name, ip, online, manual, lastUsed, lastUsedAt, latencyMs, "", false);
         }
 
         public Candidate(String udn, String name, String ip, boolean online, boolean manual,
                          boolean lastUsed, long lastUsedAt, int latencyMs, String failureTag) {
+            this(udn, name, ip, online, manual, lastUsed, lastUsedAt, latencyMs, failureTag, false);
+        }
+
+        public Candidate(String udn, String name, String ip, boolean online, boolean manual,
+                         boolean lastUsed, long lastUsedAt, int latencyMs, String failureTag, boolean favorite) {
             this.udn = udn == null ? "" : udn.trim();
             this.name = name == null ? "" : name.trim();
             this.ip = ip == null ? "" : ip.trim();
@@ -57,6 +64,7 @@ public final class CastDeviceSwitchPolicy {
             this.lastUsedAt = Math.max(0L, lastUsedAt);
             this.latencyMs = latencyMs;
             this.failureTag = failureTag == null ? "" : failureTag.trim();
+            this.favorite = favorite;
         }
 
         public String label() {
@@ -68,6 +76,12 @@ public final class CastDeviceSwitchPolicy {
         /** 候选列表展示用：名称 + 上次失败标记（无标记时与 label() 相同，候选仍允许重试）。 */
         public String labelWithFailure() {
             return failureTag.isEmpty() ? label() : label() + " · " + failureTag;
+        }
+
+        /** 3.5.173：候选/历史换设备 UI 展示文案（收藏优先并带 ★ 标记）。 */
+        public String labelWithFavorite() {
+            String base = CastFavoritePolicy.starPrefix(favorite) + label();
+            return failureTag.isEmpty() ? base : base + " · " + failureTag;
         }
     }
 
@@ -156,26 +170,23 @@ public final class CastDeviceSwitchPolicy {
     private static boolean betterInfo(Candidate a, Candidate b) {
         if (a == null) return false;
         if (b == null) return true;
+        if (a.favorite != b.favorite) return a.favorite;
         if (a.name.length() != b.name.length()) return a.name.length() > b.name.length();
         if (a.latencyMs != b.latencyMs) return a.latencyMs > 0 && (b.latencyMs <= 0 || a.latencyMs < b.latencyMs);
         return a.lastUsedAt > b.lastUsedAt;
     }
 
     /**
-     * 续播候选排序：最近使用时间倒序 → 上次使用标记 → 延迟小优先（未知延迟排后）→ 名称；
-     * 手动添加设备与 SSDP 设备同池按同样规则排序，保证手动/别名设备可用且结果稳定可测。
+     * 续播候选排序：3.5.173 收藏优先 → 最近使用时间倒序 → 上次使用标记 → 延迟小优先（未知延迟排后）→ 名称；
+     * 仅在线且非原故障设备可进入候选，收藏离线/原故障设备仍被过滤，保证无候选/失败提示语义不变。
      */
     public static List<Candidate> rankCandidates(List<Candidate> all, String failedUdn, String failedIp) {
         List<Candidate> out = filterCandidates(all, failedUdn, failedIp);
         Collections.sort(out, new Comparator<Candidate>() {
             @Override public int compare(Candidate a, Candidate b) {
-                if (a.lastUsedAt != b.lastUsedAt) return a.lastUsedAt > b.lastUsedAt ? -1 : 1;
-                if (a.lastUsed != b.lastUsed) return a.lastUsed ? -1 : 1;
-                boolean ak = a.latencyMs > 0;
-                boolean bk = b.latencyMs > 0;
-                if (ak != bk) return ak ? -1 : 1;
-                if (ak && a.latencyMs != b.latencyMs) return a.latencyMs < b.latencyMs ? -1 : 1;
-                return a.label().compareToIgnoreCase(b.label());
+                return CastFavoritePolicy.compareCandidate(
+                        a.favorite, a.lastUsedAt, a.lastUsed, a.latencyMs, a.label(),
+                        b.favorite, b.lastUsedAt, b.lastUsed, b.latencyMs, b.label());
             }
         });
         return out;

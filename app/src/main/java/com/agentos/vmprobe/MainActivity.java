@@ -1145,7 +1145,7 @@ public class MainActivity extends Activity {
                         if (name.isEmpty()) name = i.name == null ? "" : i.name.trim();
                         if (name.isEmpty()) name = i.originalName == null ? "" : i.originalName.trim();
                         all.add(new CastDeviceSwitchPolicy.Candidate(i.udn, name, i.ip, i.online,
-                                i.manual, i.lastUsed, i.lastUsedAt, i.latencyMs, i.failureTag == null ? "" : i.failureTag));
+                                i.manual, i.lastUsed, i.lastUsedAt, i.latencyMs, i.failureTag == null ? "" : i.failureTag, i.favorite));
                     }
                 }
                 ranked = CastDeviceSwitchPolicy.rankCandidates(all, snap.deviceUdn, snap.deviceIp);
@@ -1168,7 +1168,9 @@ public class MainActivity extends Activity {
                     String[] labels = new String[list.size()];
                     for (int i = 0; i < list.size(); i++) {
                         CastDeviceSwitchPolicy.Candidate c = list.get(i);
-                        StringBuilder lb = new StringBuilder(c.label());
+                        StringBuilder lb = new StringBuilder();
+                        if (c.favorite) lb.append("★ 收藏 · ");
+                        lb.append(c.label());
                         if (!c.ip.isEmpty()) lb.append("（").append(c.ip).append("）");
                         if (c.manual) lb.append(" · 手动");
                         if (c.latencyMs > 0) lb.append(" · ").append(c.latencyMs).append(" ms");
@@ -27666,6 +27668,11 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public LanCastBridge.FavoriteResult castFavoriteDevice(String udn, String favorite) {
+                return LanCastBridge.favoriteDevice(MainActivity.this, udn, favorite);
+            }
+
+            @Override
             public LanCastBridge.StartResult castStart(File file, String rel, String mime, String kind,
                                                        long startMs, String udn, String lanIp, int portalPort,
                                                        int playlistIndex, String subtitle,
@@ -28027,7 +28034,7 @@ public class MainActivity extends Activity {
                 for (int i = 0; i < rr.candidates.size(); i++) {
                     CastDeviceSwitchPolicy.Candidate c = rr.candidates.get(i);
                     udns[i] = c.udn;
-                    labels[i] = c.label() + (c.ip.isEmpty() ? "" : "（" + c.ip + "）")
+                    labels[i] = (c.favorite ? "★ 收藏 · " : "") + c.label() + (c.ip.isEmpty() ? "" : "（" + c.ip + "）")
                             + (c.manual ? " · 手动" : "") + (c.latencyMs > 0 ? " · " + c.latencyMs + " ms" : "")
                             + (c.failureTag == null || c.failureTag.isEmpty() ? "" : " · " + c.failureTag);
                     android.widget.RadioButton rb = new android.widget.RadioButton(this);

@@ -167,6 +167,9 @@ public class LanPortalKeepAliveService extends Service {
         @Override public LanCastBridge.RenameResult castRenameDevice(String udn, String alias) {
             return LanCastBridge.renameDevice(LanPortalKeepAliveService.this, udn, alias);
         }
+        @Override public LanCastBridge.FavoriteResult castFavoriteDevice(String udn, String favorite) {
+            return LanCastBridge.favoriteDevice(LanPortalKeepAliveService.this, udn, favorite);
+        }
         @Override public LanCastBridge.StartResult castStart(File file, String rel, String mime, String kind,
                 long startMs, String udn, String lanIp, int portalPort, int playlistIndex, String subtitle,
                 File nextFile, String nextRel, String nextMime, String nextKind,

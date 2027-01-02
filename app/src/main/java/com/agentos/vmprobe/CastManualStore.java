@@ -33,6 +33,8 @@ final class CastManualStore {
     private static final String META_PREF = "cast_device_meta";
     private static final String META_ALIASES = "aliases";
     private static final String META_LAST_USED = "last_used";
+    /** 3.5.173：收藏设备 key 列表（JSON 数组字符串，与别名/上次使用同 meta，旧数据缺失安全回退）。 */
+    private static final String META_FAVORITES = "favorites";
     private static final String META_LAST_KEY = "last_key";
     private static final String META_LAST_AT = "last_at";
     private static final String META_LAST_DEVICE = "last_device";
@@ -65,6 +67,17 @@ final class CastManualStore {
         String message = "";
         String key = "";
         String alias = "";
+    }
+
+    /** 3.5.173：收藏切换/设置结果。 */
+    static final class FavoriteResult {
+        boolean ok;
+        int httpStatus = 200;
+        boolean favorite;
+        boolean changed;
+        String error = "";
+        String message = "";
+        String key = "";
     }
 
     private static final class ProbeOutcome {
@@ -221,6 +234,8 @@ final class CastManualStore {
             boolean removed = false;
             JSONObject aliases = loadAliasesLocked(ctx);
             boolean aliasChanged = false;
+            List<String> favs = loadFavoritesLocked(ctx);
+            boolean favChanged = false;
             for (int i = cur.size() - 1; i >= 0; i--) {
                 DlnaSender.Device d = cur.get(i);
                 if (d == null) continue;
@@ -231,6 +246,12 @@ final class CastManualStore {
                             aliasChanged = true;
                         }
                     }
+                    // 3.5.173：删除手动设备同步清理收藏，避免幽灵收藏 key 残留。
+                    List<String> nextFavs = CastFavoritePolicy.removeKeys(favs, deviceKeys(d));
+                    if (nextFavs.size() != favs.size()) {
+                        favs = nextFavs;
+                        favChanged = true;
+                    }
                     clearLastIfMatchesLocked(ctx, d);
                     try { CastFailureStore.clearForDevice(ctx, d); } catch (Throwable ignored) {}
                     cur.remove(i);
@@ -238,6 +259,7 @@ final class CastManualStore {
                 }
             }
             if (aliasChanged) saveAliasesLocked(ctx, aliases);
+            if (favChanged) saveFavoritesLocked(ctx, favs);
             if (removed) saveLocked(ctx, cur);
             Log.i(TAG, "manual device remove key=" + safeUrl(k) + " removed=" + removed + " left=" + cur.size());
             return removed;
@@ -451,6 +473,106 @@ final class CastManualStore {
             r.alias = alias;
             r.cleared = clear;
             Log.i(TAG, "rename key=" + safeUrl(key) + " clear=" + clear + " len=" + alias.length());
+            return r;
+        }
+    }
+
+    // ---------------- 3.5.173 收藏（统一 key 持久化，与别名/上次使用/手动设备共存） ----------------
+
+    static List<String> favoriteKeys(Context ctx) {
+        if (ctx == null) return new ArrayList<>();
+        synchronized (LOCK) {
+            return loadFavoritesLocked(ctx);
+        }
+    }
+
+    static boolean isFavoriteKey(Context ctx, String rawKey) {
+        if (ctx == null) return false;
+        String k = CastFavoritePolicy.normalizeKey(rawKey);
+        if (k.isEmpty()) return false;
+        synchronized (LOCK) {
+            return CastFavoritePolicy.contains(loadFavoritesLocked(ctx), k);
+        }
+    }
+
+    static boolean isFavorite(Context ctx, DlnaSender.Device d) {
+        if (ctx == null || d == null) return false;
+        synchronized (LOCK) {
+            List<String> favs = loadFavoritesLocked(ctx);
+            for (String k : deviceKeys(d)) {
+                if (CastFavoritePolicy.contains(favs, k)) return true;
+            }
+            return false;
+        }
+    }
+
+    /** 3.5.173：某个 key 是否对应已知设备（手动/上次设备快照，或已收藏 key），用于非法/未知 key 安全回退。 */
+    static boolean hasKnownKey(Context ctx, String rawKey) {
+        if (ctx == null) return false;
+        String key = CastFavoritePolicy.normalizeKey(rawKey);
+        if (key.isEmpty()) return false;
+        synchronized (LOCK) {
+            for (DlnaSender.Device d : loadLocked(ctx)) {
+                if (keyMatches(d, key)) return true;
+            }
+            DlnaSender.Device last = loadLastDeviceLocked(ctx);
+            if (last != null && keyMatches(last, key)) return true;
+            return CastFavoritePolicy.contains(loadFavoritesLocked(ctx), key);
+        }
+    }
+
+    /** 显式收藏/取消收藏；返回规范化后的 key、最终收藏态与中文提示。 */
+    static FavoriteResult setFavorite(Context ctx, String rawKey, boolean favorite) {
+        FavoriteResult r = new FavoriteResult();
+        if (ctx == null) {
+            r.httpStatus = 500;
+            r.error = "应用上下文不可用";
+            return r;
+        }
+        String raw = rawKey == null ? "" : rawKey.trim();
+        if (raw.isEmpty()) {
+            r.httpStatus = 400;
+            r.error = "缺少要收藏的设备标识（UDN）";
+            return r;
+        }
+        if (raw.length() > CastFavoritePolicy.MAX_KEY_LEN) {
+            r.httpStatus = 400;
+            r.error = "设备标识不合法";
+            return r;
+        }
+        String key = CastFavoritePolicy.normalizeKey(raw);
+        if (key.isEmpty()) {
+            r.httpStatus = 400;
+            r.error = "设备标识不合法";
+            return r;
+        }
+        synchronized (LOCK) {
+            // 已存在的设备（手动/上次设备）统一用规范 key，兼容传入 location/控制地址。
+            for (DlnaSender.Device d : loadLocked(ctx)) {
+                if (keyMatches(d, key)) { key = keyOf(d); break; }
+            }
+            DlnaSender.Device last = loadLastDeviceLocked(ctx);
+            if (key.equals(raw) && last != null && keyMatches(last, raw)) key = keyOf(last);
+            key = CastFavoritePolicy.normalizeKey(key);
+            List<String> cur = loadFavoritesLocked(ctx);
+            boolean before = CastFavoritePolicy.contains(cur, key);
+            List<String> next = CastFavoritePolicy.setFavorite(cur, key, favorite);
+            boolean after = CastFavoritePolicy.contains(next, key);
+            boolean changed = before != after;
+            if (changed) saveFavoritesLocked(ctx, next);
+            r.ok = true;
+            r.favorite = after;
+            r.changed = changed;
+            r.key = key;
+            r.message = favorite
+                    ? (after ? (changed ? "已收藏并置顶" : "该设备已在收藏列表") : "收藏数量已达上限（" + CastFavoritePolicy.MAX_FAVORITES + " 台）")
+                    : (changed ? "已取消收藏" : "该设备未收藏");
+            if (favorite && !after) {
+                r.ok = false;
+                r.httpStatus = 409;
+                r.error = "收藏数量已达上限（" + CastFavoritePolicy.MAX_FAVORITES + " 台），请先取消部分收藏";
+            }
+            Log.i(TAG, "favorite key=" + safeUrl(key) + " favorite=" + after + " changed=" + changed);
             return r;
         }
     }
@@ -671,6 +793,13 @@ final class CastManualStore {
         try {
             String oldKey = keyOf(oldD);
             String newKey = keyOf(newD);
+            if (!oldKey.isEmpty() && !newKey.isEmpty() && !oldKey.equalsIgnoreCase(newKey)) {
+                List<String> favs = loadFavoritesLocked(ctx);
+                List<String> next = CastFavoritePolicy.migrate(favs, oldKey, newKey);
+                if (next.size() != favs.size() || !CastFavoritePolicy.sanitize(favs).equals(next)) {
+                    saveFavoritesLocked(ctx, next);
+                }
+            }
             if (oldKey.isEmpty() || newKey.isEmpty() || oldKey.equalsIgnoreCase(newKey)) return;
             JSONObject aliases = loadAliasesLocked(ctx);
             if (!aliases.has(oldKey)) return;
@@ -680,6 +809,24 @@ final class CastManualStore {
             saveAliasesLocked(ctx, aliases);
         } catch (Throwable e) {
             Log.w(TAG, "migrateAlias failed: " + e.getClass().getSimpleName());
+        }
+    }
+
+    private static List<String> loadFavoritesLocked(Context ctx) {
+        try {
+            String raw = metaSp(ctx).getString(META_FAVORITES, "");
+            return CastFavoritePolicy.decode(raw);
+        } catch (Throwable e) {
+            Log.w(TAG, "loadFavorites failed: " + e.getClass().getSimpleName());
+            return new ArrayList<>();
+        }
+    }
+
+    private static void saveFavoritesLocked(Context ctx, List<String> favs) {
+        try {
+            metaSp(ctx).edit().putString(META_FAVORITES, CastFavoritePolicy.encode(favs)).apply();
+        } catch (Throwable e) {
+            Log.w(TAG, "saveFavorites failed: " + e.getClass().getSimpleName());
         }
     }
 
