@@ -3977,6 +3977,10 @@ public final class LanCastBridge {
         String subtitleSizeLabel = "标准";
         boolean subtitleBackground = true;
         String subtitleBackgroundLabel = "开";
+        boolean speedSupported;
+        boolean speedNeedsUpgrade;
+        String playbackSpeed = "1.0x";
+        String playbackSpeedLabel = "1.0x";
     }
 
     private static void copyState(ReceiverPrefsResult r, CastReceiverPrefsPolicy.State st) {
@@ -3988,6 +3992,10 @@ public final class LanCastBridge {
         r.subtitleBackground = st.subtitleBackground;
         r.subtitleBackgroundLabel = st.subtitleBackgroundLabel == null
                 ? CastReceiverPrefsPolicy.backgroundLabel(st.subtitleBackground) : st.subtitleBackgroundLabel;
+        r.speedSupported = st.speedSupported;
+        r.speedNeedsUpgrade = st.speedNeedsUpgrade;
+        r.playbackSpeed = CastReceiverPrefsPolicy.speedLabel(st.playbackSpeed);
+        r.playbackSpeedLabel = r.playbackSpeed;
     }
 
     private static String receiverHostLocked(CastService.Snapshot s, Active a) {
@@ -4056,7 +4064,7 @@ public final class LanCastBridge {
             field = CastReceiverPrefsPolicy.normalizeField(fieldRaw);
             if (field.isEmpty()) {
                 r.httpStatus = 400;
-                r.error = "不支持的设置项，仅支持 videoAspect / subtitleSize / subtitleBackground";
+                r.error = "不支持的设置项，仅支持 videoAspect / subtitleSize / subtitleBackground / playbackSpeed";
                 return r;
             }
             postBody = CastReceiverPrefsPolicy.postBody(field, valueRaw);
@@ -4066,6 +4074,8 @@ public final class LanCastBridge {
                     r.error = "画面比例值不合法，请重新选择";
                 } else if (CastReceiverPrefsPolicy.FIELD_SIZE.equals(field)) {
                     r.error = "字幕大小值不合法，请重新选择";
+                } else if (CastReceiverPrefsPolicy.FIELD_SPEED.equals(field)) {
+                    r.error = "播放速度值不合法，请重新选择";
                 } else {
                     r.error = "字幕背景值不合法，请重新选择";
                 }
@@ -4122,13 +4132,28 @@ public final class LanCastBridge {
                     r.supported = true;
                     r.needsUpgrade = false;
                     r.httpStatus = 200;
+                    r.speedSupported = st.speedSupported;
+                    r.speedNeedsUpgrade = st.speedNeedsUpgrade;
                     copyState(r, st);
+                    if (isPost && CastReceiverPrefsPolicy.FIELD_SPEED.equals(field) && !st.speedSupported) {
+                        // 3.5.176: old receiver ignored the unknown speed field; keep base
+                        // capability, report a speed-only upgrade hint and do not change state.
+                        r.ok = false;
+                        r.supported = true;
+                        r.speedSupported = false;
+                        r.speedNeedsUpgrade = true;
+                        r.needsUpgrade = false;
+                        r.httpStatus = 502;
+                        r.error = CastReceiverPrefsPolicy.OLD_SPEED_HINT;
+                        Log.i(TAG, "receiver prefs speed unsupported action=" + act + " host=" + host);
+                        return r;
+                    }
                     if (isPost) {
                         r.message = st.message != null && !st.message.isEmpty()
                                 ? st.message : CastReceiverPrefsPolicy.messageFor(field, st);
                     }
                     Log.i(TAG, "receiver prefs ok action=" + act + " host=" + host
-                            + " aspect=" + r.videoAspect + " size=" + r.subtitleSize + " bg=" + r.subtitleBackground);
+                            + " aspect=" + r.videoAspect + " size=" + r.subtitleSize + " bg=" + r.subtitleBackground + " speed=" + r.playbackSpeed + " speedSupported=" + r.speedSupported);
                     return r;
                 }
                 if (isPost) {
@@ -4152,10 +4177,21 @@ public final class LanCastBridge {
             }
             if (isPost) {
                 CastReceiverPrefsPolicy.State est = CastReceiverPrefsPolicy.parseStateJson(body);
-                r.ok = false;
-                r.httpStatus = code == 400 ? 400 : 502;
-                r.error = est.error != null && !est.error.isEmpty() ? est.error
-                        : ("接收端拒绝设置请求（HTTP " + code + "）");
+                if (CastReceiverPrefsPolicy.FIELD_SPEED.equals(field)) {
+                    // Old 1.0.38 returns 400 no-fields for unknown playbackSpeed: show speed hint.
+                    r.ok = false;
+                    r.supported = true;
+                    r.speedSupported = false;
+                    r.speedNeedsUpgrade = true;
+                    r.needsUpgrade = false;
+                    r.httpStatus = 502;
+                    r.error = CastReceiverPrefsPolicy.OLD_SPEED_HINT;
+                } else {
+                    r.ok = false;
+                    r.httpStatus = code == 400 ? 400 : 502;
+                    r.error = est.error != null && !est.error.isEmpty() ? est.error
+                            : ("接收端拒绝设置请求（HTTP " + code + "）");
+                }
             } else {
                 r.ok = false;
                 r.httpStatus = 502;
@@ -4166,8 +4202,18 @@ public final class LanCastBridge {
             if (isPost) {
                 r.ok = false;
                 r.httpStatus = 502;
-                r.needsUpgrade = true;
-                r.error = CastReceiverPrefsPolicy.OLD_RECEIVER_HINT;
+                if (CastReceiverPrefsPolicy.FIELD_SPEED.equals(field)) {
+                    // 3.5.176: speed submit failure degrades to a clear speed hint without
+                    // disabling the already-confirmed aspect/subtitle controls; poll resyncs.
+                    r.supported = true;
+                    r.speedSupported = false;
+                    r.speedNeedsUpgrade = true;
+                    r.needsUpgrade = false;
+                    r.error = CastReceiverPrefsPolicy.OLD_SPEED_HINT;
+                } else {
+                    r.needsUpgrade = true;
+                    r.error = CastReceiverPrefsPolicy.OLD_RECEIVER_HINT;
+                }
             } else {
                 r.ok = true;
                 r.supported = false;

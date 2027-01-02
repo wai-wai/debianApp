@@ -207,7 +207,7 @@ public class MainActivity extends Activity {
     private boolean castPrefsBusy, castPrefsPollInFlight;
     private String castPrefsTransientError = "";
     private android.app.AlertDialog castPrefsDialog;
-    private TextView castPrefsHintView, castPrefsAspectBtn, castPrefsSizeBtn, castPrefsBgBtn;
+    private TextView castPrefsHintView, castPrefsAspectBtn, castPrefsSizeBtn, castPrefsBgBtn, castPrefsSpeedBtn, castPrefsSpeedHintView;
     private TextView homeCastPrefsBtn;
     /* 3.5.174：投屏诊断报告弹窗（后台生成/复制/导出下载/刷新）。 */
     private android.app.AlertDialog castDiagDialog;
@@ -834,6 +834,12 @@ public class MainActivity extends Activity {
         st.subtitleSizeLabel = r.subtitleSizeLabel == null ? "" : r.subtitleSizeLabel;
         st.subtitleBackground = r.subtitleBackground;
         st.subtitleBackgroundLabel = r.subtitleBackgroundLabel == null ? "" : r.subtitleBackgroundLabel;
+        // 3.5.176: speed is a separate capability so old 1.0.36-1.0.38 receivers keep
+        // aspect/subtitle controls but show the speed button disabled with upgrade hint.
+        st.speedSupported = st.ok && st.supported && r.speedSupported;
+        st.speedNeedsUpgrade = r.speedNeedsUpgrade || (st.supported && !st.speedSupported);
+        st.playbackSpeed = CastReceiverPrefsPolicy.speedLabel(r.playbackSpeed);
+        st.playbackSpeedLabel = st.playbackSpeed;
         st.error = r.error == null ? "" : r.error;
         st.message = r.message == null ? "" : r.message;
         if (!st.supported) {
@@ -876,6 +882,14 @@ public class MainActivity extends Activity {
             bindCastPrefsButton(castPrefsAspectBtn, CastReceiverPrefsPolicy.nativeAspectButton(castPrefsState), ready);
             bindCastPrefsButton(castPrefsSizeBtn, CastReceiverPrefsPolicy.nativeSizeButton(castPrefsState), ready);
             bindCastPrefsButton(castPrefsBgBtn, CastReceiverPrefsPolicy.nativeBackgroundButton(castPrefsState), ready);
+            boolean speedReady = ready && castPrefsState != null && castPrefsState.speedSupported;
+            bindCastPrefsButton(castPrefsSpeedBtn, CastReceiverPrefsPolicy.nativeSpeedButton(castPrefsState), speedReady);
+            if (castPrefsSpeedHintView != null) {
+                String sh = CastReceiverPrefsPolicy.nativeSpeedHint(castPrefsState);
+                castPrefsSpeedHintView.setText(sh);
+                castPrefsSpeedHintView.setVisibility(sh.isEmpty() ? View.GONE : View.VISIBLE);
+                castPrefsSpeedHintView.setTextColor(WARN);
+            }
         }
         if (homeCastPrefsBtn != null) {
             homeCastPrefsBtn.setVisibility(hasActiveVideoCast() ? View.VISIBLE : View.GONE);
@@ -922,9 +936,11 @@ public class MainActivity extends Activity {
         castPrefsAspectBtn = makeCastPrefsRowButton(CastReceiverPrefsPolicy.nativeAspectButton(castPrefsState));
         castPrefsSizeBtn = makeCastPrefsRowButton(CastReceiverPrefsPolicy.nativeSizeButton(castPrefsState));
         castPrefsBgBtn = makeCastPrefsRowButton(CastReceiverPrefsPolicy.nativeBackgroundButton(castPrefsState));
+        castPrefsSpeedBtn = makeCastPrefsRowButton(CastReceiverPrefsPolicy.nativeSpeedButton(castPrefsState));
         castPrefsAspectBtn.setOnClickListener(v -> cycleCastPrefs(CastReceiverPrefsPolicy.FIELD_ASPECT));
         castPrefsSizeBtn.setOnClickListener(v -> cycleCastPrefs(CastReceiverPrefsPolicy.FIELD_SIZE));
         castPrefsBgBtn.setOnClickListener(v -> cycleCastPrefs(CastReceiverPrefsPolicy.FIELD_BG));
+        castPrefsSpeedBtn.setOnClickListener(v -> cycleCastPrefs(CastReceiverPrefsPolicy.FIELD_SPEED));
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         blp.topMargin = dp(10);
@@ -937,6 +953,18 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         blp3.topMargin = dp(8);
         box.addView(castPrefsBgBtn, blp3);
+        LinearLayout.LayoutParams blp4 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp4.topMargin = dp(8);
+        box.addView(castPrefsSpeedBtn, blp4);
+        castPrefsSpeedHintView = new TextView(this);
+        castPrefsSpeedHintView.setTextSize(11.5f);
+        castPrefsSpeedHintView.setTextColor(WARN);
+        castPrefsSpeedHintView.setLineSpacing(0, 1.2f);
+        castPrefsSpeedHintView.setPadding(dp(4), dp(4), dp(4), 0);
+        castPrefsSpeedHintView.setText(CastReceiverPrefsPolicy.nativeSpeedHint(castPrefsState));
+        box.addView(castPrefsSpeedHintView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         castPrefsDialog = new android.app.AlertDialog.Builder(this)
                 .setTitle("接收端画面与字幕")
                 .setView(box)
@@ -953,6 +981,8 @@ public class MainActivity extends Activity {
             castPrefsAspectBtn = null;
             castPrefsSizeBtn = null;
             castPrefsBgBtn = null;
+            castPrefsSpeedBtn = null;
+            castPrefsSpeedHintView = null;
         });
         castPrefsDialog.show();
         updateCastPrefsUi();
@@ -1150,11 +1180,22 @@ public class MainActivity extends Activity {
             submitCastPrefs(field, CastReceiverPrefsPolicy.nextSize(castPrefsState.subtitleSize));
         } else if (CastReceiverPrefsPolicy.FIELD_BG.equals(field)) {
             submitCastPrefs(field, String.valueOf(CastReceiverPrefsPolicy.nextBackground(castPrefsState.subtitleBackground)));
+        } else if (CastReceiverPrefsPolicy.FIELD_SPEED.equals(field)) {
+            if (!castPrefsState.speedSupported) {
+                Toast.makeText(this, CastReceiverPrefsPolicy.OLD_SPEED_HINT, Toast.LENGTH_SHORT).show();
+                return;
+            }
+            submitCastPrefs(field, CastReceiverPrefsPolicy.nextSpeed(castPrefsState.playbackSpeed));
         }
     }
 
     private void submitCastPrefs(String field, String value) {
         if (castPrefsBusy) return;
+        if (CastReceiverPrefsPolicy.FIELD_SPEED.equals(field)
+                && (castPrefsState == null || !castPrefsState.supported || !castPrefsState.speedSupported)) {
+            Toast.makeText(this, CastReceiverPrefsPolicy.OLD_SPEED_HINT, Toast.LENGTH_SHORT).show();
+            return;
+        }
         castPrefsBusy = true;
         castPrefsTransientError = "";
         updateCastPrefsUi();

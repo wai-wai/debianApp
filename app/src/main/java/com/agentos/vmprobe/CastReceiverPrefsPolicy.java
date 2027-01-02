@@ -21,13 +21,18 @@ public final class CastReceiverPrefsPolicy {
     public static final String NO_VIDEO_SESSION = "当前没有进行中的视频投屏，无法调节接收端画面与字幕";
     public static final String CONNECT_FAILED = "无法连接接收端设置服务，请确认电视端在线或升级到 1.0.36+";
     public static final String BAD_RESPONSE = "接收端返回的数据异常，请稍后重试";
+    /** 3.5.176: old receivers (1.0.36-1.0.38) support aspect/subtitles but not playbackSpeed. */
+    public static final String OLD_SPEED_HINT = "接收端 1.0.39+ 支持播放速度，请在电视端调整";
+    public static final String SPEED_DEFAULT = "1.0x";
 
     public static final String FIELD_ASPECT = "videoAspect";
     public static final String FIELD_SIZE = "subtitleSize";
     public static final String FIELD_BG = "subtitleBackground";
+    public static final String FIELD_SPEED = "playbackSpeed";
 
     public static final String[] ASPECTS = {"FIT", "FILL", "ZOOM", "FIXED_16_9", "FIXED_4_3"};
     public static final String[] SIZES = {"SMALL", "STANDARD", "LARGE", "EXTRA_LARGE"};
+    public static final String[] SPEEDS = {"0.5x", "0.75x", "1.0x", "1.25x", "1.5x", "2.0x"};
 
     public static final class State {
         public boolean ok;
@@ -41,6 +46,10 @@ public final class CastReceiverPrefsPolicy {
         public String subtitleSizeLabel = "标准";
         public boolean subtitleBackground = true;
         public String subtitleBackgroundLabel = "开";
+        public boolean speedSupported;
+        public boolean speedNeedsUpgrade;
+        public String playbackSpeed = SPEED_DEFAULT;
+        public String playbackSpeedLabel = SPEED_DEFAULT;
         public String error = "";
         public String message = "";
 
@@ -57,6 +66,10 @@ public final class CastReceiverPrefsPolicy {
             s.subtitleSizeLabel = subtitleSizeLabel;
             s.subtitleBackground = subtitleBackground;
             s.subtitleBackgroundLabel = subtitleBackgroundLabel;
+            s.speedSupported = speedSupported;
+            s.speedNeedsUpgrade = speedNeedsUpgrade;
+            s.playbackSpeed = playbackSpeed;
+            s.playbackSpeedLabel = playbackSpeedLabel;
             s.error = error;
             s.message = message;
             return s;
@@ -67,6 +80,7 @@ public final class CastReceiverPrefsPolicy {
         public String videoAspect = "FIT";
         public String subtitleSize = "STANDARD";
         public boolean subtitleBackground = true;
+        public String playbackSpeed = SPEED_DEFAULT;
         public String pendingField = "";
         public String pendingValue = "";
         public boolean busy;
@@ -78,6 +92,7 @@ public final class CastReceiverPrefsPolicy {
             s.videoAspect = videoAspect;
             s.subtitleSize = subtitleSize;
             s.subtitleBackground = subtitleBackground;
+            s.playbackSpeed = playbackSpeed;
             s.pendingField = pendingField;
             s.pendingValue = pendingValue;
             s.busy = busy;
@@ -160,6 +175,9 @@ public final class CastReceiverPrefsPolicy {
         if ("subtitlebackground".equals(key) || "subtitlebg".equals(key) || "background".equals(key) || "bg".equals(key)) {
             return FIELD_BG;
         }
+        if ("playbackspeed".equals(key) || "speed".equals(key) || "rate".equals(key) || "playbackspeedx".equals(key)) {
+            return FIELD_SPEED;
+        }
         return "";
     }
 
@@ -225,6 +243,43 @@ public final class CastReceiverPrefsPolicy {
         return enabled ? "开" : "关";
     }
 
+    /** 3.5.176: canonicalizes receiver playback speed to one of SPEEDS; empty when invalid. */
+    public static String normalizeSpeed(String raw) {
+        if (raw == null || raw.length() > 64) return "";
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c < 0x20 || c == 0x7f) return "";
+        }
+        String t = raw.trim().toLowerCase(Locale.ROOT);
+        if (t.endsWith("倍速")) t = t.substring(0, t.length() - 2).trim();
+        else if (t.endsWith("倍")) t = t.substring(0, t.length() - 1).trim();
+        if (t.endsWith("x")) t = t.substring(0, t.length() - 1).trim();
+        if (t.isEmpty()) return "";
+        double v;
+        try {
+            v = Double.parseDouble(t);
+        } catch (Throwable ignored) {
+            return "";
+        }
+        if (Double.isNaN(v) || Double.isInfinite(v)) return "";
+        double[] allowed = {0.5, 0.75, 1.0, 1.25, 1.5, 2.0};
+        for (int i = 0; i < allowed.length; i++) {
+            if (Math.abs(v - allowed[i]) < 0.001) return SPEEDS[i];
+        }
+        return "";
+    }
+
+    private static String speedValueText(Object raw) {
+        if (raw instanceof String) return (String) raw;
+        if (raw instanceof Number) return Double.toString(((Number) raw).doubleValue());
+        return "";
+    }
+
+    public static String speedLabel(String canonical) {
+        String s = normalizeSpeed(canonical);
+        return s.isEmpty() ? SPEED_DEFAULT : s;
+    }
+
     /** Validates a UI submit and returns the canonical form body, or null on invalid input. */
     public static String postBody(String fieldRaw, String valueRaw) {
         String field = normalizeField(fieldRaw);
@@ -234,6 +289,8 @@ public final class CastReceiverPrefsPolicy {
             value = normalizeAspect(valueRaw);
         } else if (FIELD_SIZE.equals(field)) {
             value = normalizeSize(valueRaw);
+        } else if (FIELD_SPEED.equals(field)) {
+            value = normalizeSpeed(valueRaw);
         } else {
             value = normalizeBackground(valueRaw);
         }
@@ -247,6 +304,7 @@ public final class CastReceiverPrefsPolicy {
         if (FIELD_ASPECT.equals(field)) return "已更新接收端画面比例：" + state.videoAspectLabel;
         if (FIELD_SIZE.equals(field)) return "已更新接收端字幕大小：" + state.subtitleSizeLabel;
         if (FIELD_BG.equals(field)) return "已更新接收端字幕背景：" + state.subtitleBackgroundLabel;
+        if (FIELD_SPEED.equals(field)) return "已更新接收端播放速度：" + speedLabel(state.playbackSpeed);
         return "已更新接收端设置";
     }
 
@@ -327,6 +385,14 @@ public final class CastReceiverPrefsPolicy {
         out.subtitleSizeLabel = sl.isEmpty() ? sizeLabel(out.subtitleSize) : sl;
         String bl = str(map.get("subtitleBackgroundLabel"));
         out.subtitleBackgroundLabel = bl.isEmpty() ? backgroundLabel(out.subtitleBackground) : bl;
+        // 3.5.176: playbackSpeed requires BOTH the capability and a valid value; old
+        // 1.0.36-1.0.38 receivers return aspect/subtitle caps only and degrade safely.
+        boolean hasSpeedCap = caps.contains(FIELD_SPEED);
+        String speed = normalizeSpeed(speedValueText(map.get("playbackSpeed")));
+        out.speedSupported = hasSpeedCap && !speed.isEmpty();
+        out.speedNeedsUpgrade = !out.speedSupported;
+        out.playbackSpeed = out.speedSupported ? speed : SPEED_DEFAULT;
+        out.playbackSpeedLabel = out.playbackSpeed;
         if (out.message.isEmpty()) out.message = "";
         return out;
     }
@@ -337,11 +403,12 @@ public final class CastReceiverPrefsPolicy {
             s.videoAspect = server.videoAspect;
             s.subtitleSize = server.subtitleSize;
             s.subtitleBackground = server.subtitleBackground;
+            if (server.speedSupported) s.playbackSpeed = speedLabel(server.playbackSpeed);
         }
         return s;
     }
 
-    /** User picked a new value; keeps it pending for the debounce timer without confirming it. */
+    /** User picked a new value;' keeps it pending for the debounce timer without confirming it. */
     public static SelectionState onSelect(SelectionState current, String fieldRaw, String valueRaw) {
         SelectionState s = current == null ? new SelectionState() : current.copy();
         String field = normalizeField(fieldRaw);
@@ -349,6 +416,7 @@ public final class CastReceiverPrefsPolicy {
         if (FIELD_ASPECT.equals(field)) value = normalizeAspect(valueRaw);
         else if (FIELD_SIZE.equals(field)) value = normalizeSize(valueRaw);
         else if (FIELD_BG.equals(field)) value = normalizeBackground(valueRaw);
+        else if (FIELD_SPEED.equals(field)) value = normalizeSpeed(valueRaw);
         else value = "";
         if (field.isEmpty() || value.isEmpty()) {
             s.error = "参数不合法";
@@ -382,6 +450,7 @@ public final class CastReceiverPrefsPolicy {
             s.videoAspect = server.videoAspect;
             s.subtitleSize = server.subtitleSize;
             s.subtitleBackground = server.subtitleBackground;
+            if (server.speedSupported) s.playbackSpeed = speedLabel(server.playbackSpeed);
         }
         s.error = "";
         s.message = messageFor(field, server);
@@ -407,12 +476,23 @@ public final class CastReceiverPrefsPolicy {
             s.videoAspect = server.videoAspect;
             s.subtitleSize = server.subtitleSize;
             s.subtitleBackground = server.subtitleBackground;
+            if (server.speedSupported) s.playbackSpeed = speedLabel(server.playbackSpeed);
             s.error = "";
         }
         return s;
     }
 
-    /** 3.5.172: cycles one step through the receiver aspect modes (unknown -> FIT first). */
+    /** 3.5.176: cycles 1.0x -> 1.25x -> 1.5x -> 2.0x -> 0.5x -> 0.75x -> 1.0x; invalid -> 1.25x. */
+    public static String nextSpeed(String current) {
+        String c = normalizeSpeed(current);
+        if (c.isEmpty()) return SPEEDS[3];
+        for (int i = 0; i < SPEEDS.length; i++) {
+            if (SPEEDS[i].equals(c)) return SPEEDS[(i + 1) % SPEEDS.length];
+        }
+        return SPEEDS[3];
+    }
+
+    /** 3.5.172: cycles one step through the receiver aspect modes' (unknown -> FIT first). */
     public static String nextAspect(String current) {
         String c = normalizeAspect(current);
         if (c.isEmpty()) return ASPECTS[0];
@@ -443,7 +523,8 @@ public final class CastReceiverPrefsPolicy {
         if (!state.supported) return OLD_RECEIVER_HINT;
         return "画面：" + aspectLabel(state.videoAspect)
                 + " · 字幕：" + sizeLabel(state.subtitleSize)
-                + " · 背景：" + backgroundLabel(state.subtitleBackground);
+                + " · 背景：" + backgroundLabel(state.subtitleBackground)
+                + (state.speedSupported ? " · 速度：" + speedLabel(state.playbackSpeed) : " · 速度：需 1.0.39+");
     }
 
     /** 3.5.172: dialog subtitle/hint; old or unreachable receivers always show the upgrade fallback. */
@@ -451,7 +532,9 @@ public final class CastReceiverPrefsPolicy {
         if (state == null) return "正在读取接收端设置…";
         if (state.supported) {
             String v = state.version == null ? "" : state.version.trim();
-            return "接收端 " + (v.isEmpty() ? "1.0.36+" : v) + " · 可远程调节画面与字幕";
+            String base = "接收端 " + (v.isEmpty() ? "1.0.36+" : v);
+            if (state.speedSupported) return base + " · 可远程调节画面、字幕与播放速度";
+            return base + " · 可远程调节画面与字幕；" + OLD_SPEED_HINT;
         }
         if (state.needsUpgrade) return OLD_RECEIVER_HINT;
         if (state.error != null && !state.error.trim().isEmpty()) return state.error.trim();
@@ -469,6 +552,17 @@ public final class CastReceiverPrefsPolicy {
 
     public static String nativeBackgroundButton(State state) {
         return "字幕背景：" + backgroundLabel(state == null || state.subtitleBackground);
+    }
+
+    /** 3.5.176: speed button label (confirmed value or default when unsupported). */
+    public static String nativeSpeedButton(State state) {
+        return "播放速度：" + (state != null && state.speedSupported ? speedLabel(state.playbackSpeed) : SPEED_DEFAULT);
+    }
+
+    /** 3.5.176: old/unreachable-receiver hint shown below the disabled speed button; empty when supported. */
+    public static String nativeSpeedHint(State state) {
+        if (state == null) return "";
+        return state.speedSupported ? "" : OLD_SPEED_HINT;
     }
 
     private static String str(Object o) {
