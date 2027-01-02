@@ -41,6 +41,8 @@ public class CastMiniBar extends LinearLayout {
         /** 3.5.168：投屏睡眠定时（设置/取消，仅当前活动会话按墙钟计时）。 */
         default void onSleepTimer() {}
         default void onSleepCancel() {}
+        /** 3.5.171：迷你条快捷加时 15 分钟（仅墙钟定时显示）。 */
+        default void onSleepExtend() {}
     }
 
     private final TextView line1;
@@ -57,6 +59,7 @@ public class CastMiniBar extends LinearLayout {
     private final TextView seekLabel;
     private final LinearLayout seekRow;
     private final TextView btnSleep;
+    private final TextView btnSleepExtend;
     private final TextView btnSleepCancel;
     private final TextView sleepLabel;
     private final LinearLayout sleepRow;
@@ -153,24 +156,33 @@ public class CastMiniBar extends LinearLayout {
         addView(seekRow, new LinearLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
-        // 3.5.168：睡眠定时行（预设 15/30/60/90 + 自定义 1~180 分钟；已设置时展示「将在 HH:mm 停止 · 剩余 mm:ss」）。
+        // 3.5.168/3.5.171：睡眠定时行（按钮行与状态行分开，避免「定时停止 / +15 分钟 / 取消定时」和倒计时在手机上挤压）。
         sleepRow = new LinearLayout(c);
-        sleepRow.setOrientation(HORIZONTAL);
-        sleepRow.setGravity(Gravity.CENTER_VERTICAL);
+        sleepRow.setOrientation(VERTICAL);
         sleepRow.setPadding(0, dp(5), 0, 0);
+        LinearLayout sleepBtns = new LinearLayout(c);
+        sleepBtns.setOrientation(HORIZONTAL);
+        sleepBtns.setGravity(Gravity.CENTER_VERTICAL);
         btnSleep = makeButton("定时停止", accentColor, v -> { if (callbacks != null) callbacks.onSleepTimer(); });
         btnSleep.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11f);
         btnSleep.setPadding(dp(10), dp(3), dp(10), dp(3));
-        sleepLabel = makeLabel(dimColor, 11f, Typeface.NORMAL);
-        LinearLayout.LayoutParams slp2 = new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
-        slp2.leftMargin = dp(8);
-        slp2.rightMargin = dp(8);
+        btnSleepExtend = makeButton("+15 分钟", accentColor, v -> { if (callbacks != null) callbacks.onSleepExtend(); });
+        btnSleepExtend.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11f);
+        btnSleepExtend.setPadding(dp(10), dp(3), dp(10), dp(3));
+        btnSleepExtend.setVisibility(GONE);
         btnSleepCancel = makeButton("取消定时", UiDesign.WARN, v -> { if (callbacks != null) callbacks.onSleepCancel(); });
         btnSleepCancel.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11f);
         btnSleepCancel.setPadding(dp(10), dp(3), dp(10), dp(3));
-        sleepRow.addView(btnSleep);
+        sleepBtns.addView(btnSleep);
+        sleepBtns.addView(btnSleepExtend);
+        sleepBtns.addView(btnSleepCancel);
+        sleepRow.addView(sleepBtns, new LinearLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        sleepLabel = makeLabel(dimColor, 11f, Typeface.NORMAL);
+        LinearLayout.LayoutParams slp2 = new LinearLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        slp2.topMargin = dp(4);
         sleepRow.addView(sleepLabel, slp2);
-        sleepRow.addView(btnSleepCancel);
         addView(sleepRow, new LinearLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
@@ -314,6 +326,7 @@ public class CastMiniBar extends LinearLayout {
         btnNext.setAlpha(s.hasNext ? 1f : 0.4f);
         btnOpen.setTextColor(accentColor);
         // 3.5.168/3.5.169：睡眠定时状态与取消按钮（时长模式倒计时来自持久化截止时间；本集播完模式固定提示）。
+        btnSleepExtend.setVisibility(GONE);
         if (s.sleepTimerActive && (s.sleepEndOfItem || CastSleepTimerPolicy.isEndOfItemMode(s.sleepMode))) {
             sleepLabel.setText(CastSleepTimerPolicy.END_OF_ITEM_STATUS);
             sleepLabel.setTextColor(UiDesign.WARN);
@@ -323,6 +336,7 @@ public class CastMiniBar extends LinearLayout {
             long now = System.currentTimeMillis();
             sleepLabel.setText(CastSleepTimerPolicy.statusText(s.sleepDeadlineMs, now));
             sleepLabel.setTextColor(UiDesign.WARN);
+            btnSleepExtend.setVisibility(VISIBLE);
             btnSleepCancel.setText("取消定时");
             btnSleepCancel.setVisibility(VISIBLE);
         } else {

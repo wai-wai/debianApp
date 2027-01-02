@@ -48,6 +48,17 @@ public final class CastSleepTimerPolicy {
     public static final String ACTION_STOP = "stop";
     public static final String NATURAL_END_NONE = "none";
     public static final String NATURAL_END_STOP = "end_of_item";
+    /** 3.5.171：通知栏/迷你条快捷加时固定步长与结果文案。 */
+    public static final int EXTEND_MINUTES = 15;
+    public static final String EXTEND_OK = "ok";
+    public static final String EXTEND_NO_TIMER = "no_timer";
+    public static final String EXTEND_END_OF_ITEM = "end_of_item";
+    public static final String EXTEND_EXPIRED = "expired";
+    public static final String EXTEND_INVALID = "invalid";
+    public static final String EXTEND_NO_TIMER_MESSAGE = "当前没有设置定时停止，无法加时";
+    public static final String EXTEND_END_OF_ITEM_MESSAGE = "本集播完停止不支持加时，请取消后再设置定时";
+    public static final String EXTEND_EXPIRED_MESSAGE = "定时已到期，无法加时";
+    public static final String EXTEND_AT_LIMIT_MESSAGE = "定时已达 180 分钟上限，无法继续加时";
 
     /** 持久化/内存中的睡眠定时（mode=duration 用 deadline/minutes；mode=end_of_item 仅需 sessionKey/setAtMs）。 */
     public static final class Timer {
@@ -81,6 +92,16 @@ public final class CastSleepTimerPolicy {
     public static final class Recovery {
         public String action = ACTION_NONE;
         public Timer timer;
+        public String message = "";
+    }
+
+    /** 3.5.171：快捷加时结果（只对活动墙钟时长生效；EOI/无定时/已到期明确拒绝，不产生幽灵定时）。 */
+    public static final class ExtendResult {
+        public boolean ok;
+        public String reason = EXTEND_NO_TIMER;
+        public Timer timer;
+        public int extendedMinutes;
+        public boolean capped;
         public String message = "";
     }
 
@@ -308,6 +329,80 @@ public final class CastSleepTimerPolicy {
         t.minutes = 0;
         t.setAtMs = nowMs;
         return t;
+    }
+
+    /**
+     * 3.5.171：在当前截止时间上 +15 分钟，并夹紧到总时长 180 分钟上限。
+     *
+     * <p>规则：仅对未过期的墙钟时长模式生效；保持同一会话标识与原始 setAtMs，新的
+     * {@code deadlineMs = setAtMs + newMinutes * MINUTE_MS}，因此每次加时都让截止时间后移实际加时分钟数，
+     * 多次点击累计不超过 180 分钟；EOI（本集播完）、无记录、已过期或非法记录一律拒绝并返回中文原因，
+     * 绝不创建/复活定时记录。已达到 180 分钟时返回 ok=true、extendedMinutes=0、capped=true，服务层只提示不修改状态。
+     */
+    public static ExtendResult extend(Timer t, long nowMs) {
+        return extendBy(t, nowMs, EXTEND_MINUTES);
+    }
+
+    public static ExtendResult extendBy(Timer t, long nowMs, int deltaMinutes) {
+        ExtendResult r = new ExtendResult();
+        if (t == null) {
+            r.reason = EXTEND_NO_TIMER;
+            r.message = EXTEND_NO_TIMER_MESSAGE;
+            return r;
+        }
+        if (isEndOfItem(t)) {
+            r.reason = EXTEND_END_OF_ITEM;
+            r.message = EXTEND_END_OF_ITEM_MESSAGE;
+            return r;
+        }
+        if (t.deadlineMs <= 0 || t.minutes <= 0 || t.setAtMs <= 0 || t.deadlineMs - t.setAtMs != t.minutes * MINUTE_MS) {
+            r.reason = EXTEND_INVALID;
+            r.message = "定时记录异常，无法加时";
+            return r;
+        }
+        if (nowMs >= t.deadlineMs) {
+            r.reason = EXTEND_EXPIRED;
+            r.message = EXTEND_EXPIRED_MESSAGE;
+            return r;
+        }
+        if (deltaMinutes <= 0) {
+            r.reason = EXTEND_INVALID;
+            r.message = "加时分钟数必须大于 0";
+            return r;
+        }
+        int oldMinutes = t.minutes;
+        if (oldMinutes >= MAX_MINUTES) {
+            r.ok = true;
+            r.reason = EXTEND_OK;
+            r.timer = t.copy();
+            r.extendedMinutes = 0;
+            r.capped = true;
+            r.message = EXTEND_AT_LIMIT_MESSAGE;
+            return r;
+        }
+        long room = MAX_MINUTES - oldMinutes;
+        int added = (int) Math.min((long) deltaMinutes, room);
+        int newMinutes = oldMinutes + added;
+        Timer nt = new Timer();
+        nt.version = VERSION;
+        nt.sessionKey = t.sessionKey == null ? "" : t.sessionKey;
+        nt.mode = MODE_DURATION;
+        nt.minutes = newMinutes;
+        nt.setAtMs = t.setAtMs;
+        nt.deadlineMs = nt.setAtMs + newMinutes * MINUTE_MS;
+        r.ok = true;
+        r.reason = EXTEND_OK;
+        r.timer = nt;
+        r.extendedMinutes = added;
+        r.capped = added < deltaMinutes;
+        if (added <= 0) {
+            r.message = EXTEND_AT_LIMIT_MESSAGE;
+        } else if (r.capped) {
+            r.message = "已加时 " + added + " 分钟并达到 180 分钟上限：" + statusText(nt, nowMs);
+        } else {
+            r.message = "已加时 " + added + " 分钟：" + statusText(nt, nowMs);
+        }
+        return r;
     }
 
     public static String newSessionKey() {

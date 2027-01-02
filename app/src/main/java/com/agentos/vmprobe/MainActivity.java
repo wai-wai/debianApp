@@ -741,6 +741,9 @@ public class MainActivity extends Activity {
             @Override public void onSleepCancel() {
                 cancelSleepTimerFromUi();
             }
+            @Override public void onSleepExtend() {
+                extendSleepTimerFromUi();
+            }
         });
     }
 
@@ -1071,6 +1074,26 @@ public class MainActivity extends Activity {
         } else {
             String err = o != null && o.error != null && !o.error.isEmpty() ? o.error : "设置定时停止失败，请稍后重试";
             Toast.makeText(this, err, Toast.LENGTH_LONG).show();
+        }
+        if (miniBar != null) miniBar.apply(CastService.currentSnapshot());
+    }
+
+    /** 3.5.171：迷你条快捷「+15 分钟」（与通知栏动作共用 CastService 策略，中文提示并刷新迷你条）。 */
+    private void extendSleepTimerFromUi() {
+        CastService s = CastService.peek();
+        if (s == null) {
+            Toast.makeText(this, CastSleepTimerPolicy.NO_ACTIVE_MESSAGE, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        CastService.SleepOutcome o = null;
+        try { o = s.extendSleepTimerBy15(); } catch (Throwable ignored) {}
+        if (o != null && o.ok) {
+            String msg = o.message == null || o.message.isEmpty() ? "已加时 15 分钟" : o.message;
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+        } else {
+            String err = o != null && o.error != null && !o.error.isEmpty()
+                    ? o.error : "加时失败，请稍后重试";
+            Toast.makeText(this, err, Toast.LENGTH_SHORT).show();
         }
         if (miniBar != null) miniBar.apply(CastService.currentSnapshot());
     }

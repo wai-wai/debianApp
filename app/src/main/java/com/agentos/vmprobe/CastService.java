@@ -20,6 +20,7 @@ import android.util.Log;
 import android.content.pm.ServiceInfo;
 import android.graphics.drawable.Icon;
 import android.net.wifi.WifiManager;
+import android.widget.Toast;
 import android.webkit.CookieManager;
 
 import java.io.ByteArrayOutputStream;
@@ -55,6 +56,9 @@ public class CastService extends Service {
     static final String ACTION_SWITCH_RESUME = "com.agentos.vmprobe.action.CAST_SWITCH_RESUME";
     /** 3.5.168：通知栏「定时停止」入口拉起的弹窗 extra（由 MainActivity 处理）。 */
     public static final String EXTRA_SHOW_SLEEP_DIALOG = "show_cast_sleep_dialog";
+    /** 3.5.171：通知栏快捷动作（直接由 Service 处理，不打开 App）：墙钟定时 +15 分钟 / 取消定时。 */
+    static final String ACTION_SLEEP_EXTEND = "com.agentos.vmprobe.action.CAST_SLEEP_EXTEND";
+    static final String ACTION_SLEEP_CANCEL = "com.agentos.vmprobe.action.CAST_SLEEP_CANCEL";
 
     private static final String CHANNEL_ID = "agentos-cast";
     private static final int NOTIFY_ID = 1002;
@@ -463,6 +467,10 @@ public class CastService extends Service {
     /** 3.5.169：空=未设置；duration=墙钟定时；end_of_item=本集播完停止。 */
     private String sleepMode = "";
     private Runnable sleepTickRunnable = null;
+    /** 3.5.171：通知栏快捷动作的短暂正文反馈（通知栏展开时 Toast 位于 SystemUI 下层，正文反馈确保中文可见）。 */
+    private String sleepActionFeedback = "";
+    private long sleepActionFeedbackAtMs = 0L;
+    private Runnable sleepActionFeedbackClear = null;
 
     // 3.5.152：进程被杀后的活跃会话恢复状态机（main 线程口径）与节流持久化。
     private volatile boolean restoring;
@@ -1027,6 +1035,35 @@ public class CastService extends Service {
             Log.i(TAG, "notification next requested");
             handleNotificationNext();
             return active ? START_STICKY : START_NOT_STICKY;
+        }
+        if (ACTION_SLEEP_EXTEND.equals(action)) {
+            Log.i(TAG, "notification sleep extend +15 requested");
+            if (!active) {
+                clearStaleSleepStoreIfInactive();
+                stopForegroundAndSelf();
+                return START_NOT_STICKY;
+            }
+            SleepOutcome out = extendSleepTimerBy15();
+            String msg = out.ok ? out.message : out.error;
+            Log.i(TAG, "notification sleep extend ok=" + out.ok + " msg=" + safe(msg));
+            notifyNotice(msg);
+            showActionToast(msg);
+            try { updateNotification(true); } catch (Throwable ignored) {}
+            return START_STICKY;
+        }
+        if (ACTION_SLEEP_CANCEL.equals(action)) {
+            Log.i(TAG, "notification sleep cancel requested");
+            if (!active) {
+                clearStaleSleepStoreIfInactive();
+                stopForegroundAndSelf();
+                return START_NOT_STICKY;
+            }
+            SleepOutcome out = cancelSleepTimer();
+            String msg = out.ok ? out.message : out.error;
+            Log.i(TAG, "notification sleep cancel ok=" + out.ok + " had=" + out.hadTimer + " msg=" + safe(msg));
+            notifyNotice(msg);
+            showActionToast(msg);
+            return START_STICKY;
         }
         if (ACTION_START.equals(action)) {
             handleStart(intent, startId);
@@ -2233,6 +2270,27 @@ public class CastService extends Service {
         sleepDeadlineMs = 0L;
         sleepMinutes = 0;
         sleepMode = "";
+        sleepActionFeedback = "";
+        sleepActionFeedbackAtMs = 0L;
+        if (sleepActionFeedbackClear != null) {
+            try { main.removeCallbacks(sleepActionFeedbackClear); } catch (Throwable ignored) {}
+        }
+    }
+
+    /** 3.5.171：设置通知正文短暂反馈（5 秒后自动清除并刷新通知，不改变定时状态/持久化）。 */
+    private void setSleepActionFeedback(String feedback) {
+        sleepActionFeedback = feedback == null ? "" : feedback;
+        sleepActionFeedbackAtMs = System.currentTimeMillis();
+        if (sleepActionFeedbackClear != null) {
+            try { main.removeCallbacks(sleepActionFeedbackClear); } catch (Throwable ignored) {}
+        }
+        if (sleepActionFeedback.isEmpty()) return;
+        sleepActionFeedbackClear = () -> {
+            sleepActionFeedback = "";
+            sleepActionFeedbackAtMs = 0L;
+            try { updateNotification(true); } catch (Throwable ignored) {}
+        };
+        try { main.postDelayed(sleepActionFeedbackClear, 5000L); } catch (Throwable ignored) {}
     }
 
     private void clearSleepTimer(String reason) {
@@ -2457,12 +2515,95 @@ public class CastService extends Service {
         if (!had) out.message = CastSleepTimerPolicy.cancelMessage(false);
         else if (wasEndOfItem) out.message = CastSleepTimerPolicy.END_OF_ITEM_CANCEL_MESSAGE;
         else out.message = CastSleepTimerPolicy.cancelMessage(true);
+        if (had && active) {
+            setSleepActionFeedback(wasEndOfItem ? "已取消本集播完停止" : "已取消定时停止");
+        }
         if (active) {
             try { notifyState(); } catch (Throwable ignored) {}
             try { updateNotification(true); } catch (Throwable ignored) {}
         }
         Log.i(TAG, "sleep timer cancel had=" + had + " wasEndOfItem=" + wasEndOfItem);
         return out;
+    }
+
+    /**
+     * 3.5.171：通知栏/迷你条快捷「加时 15 分钟」（主线程调用）。
+     * 当前截止时间 +15 分钟并夹紧总时长 180 分钟；仅活动墙钟时长有效，EOI/无定时/已过期/非法记录返回中文错误，
+     * 不修改运行态也不写入持久化，避免产生幽灵定时。成功立即更新内存运行态、持久化记录、通知与状态监听。
+     */
+    SleepOutcome extendSleepTimerBy15() {
+        final SleepOutcome out = new SleepOutcome();
+        if (!active || device == null) {
+            out.error = CastSleepTimerPolicy.NO_ACTIVE_MESSAGE;
+            return out;
+        }
+        CastSleepTimerPolicy.Timer cur = currentStoredOrRuntimeSleepTimer();
+        long now = System.currentTimeMillis();
+        CastSleepTimerPolicy.ExtendResult er = CastSleepTimerPolicy.extend(cur, now);
+        if (er == null || !er.ok) {
+            out.error = er == null ? "定时记录异常，无法加时" : safe(er.message);
+            out.mode = safe(sleepMode).isEmpty() ? CastSleepTimerPolicy.MODE_DURATION : safe(sleepMode);
+            out.endOfItem = CastSleepTimerPolicy.MODE_END_OF_ITEM.equals(sleepMode);
+            Log.i(TAG, "sleep timer extend rejected reason=" + (er == null ? "null" : safe(er.reason)));
+            return out;
+        }
+        if (er.extendedMinutes > 0) {
+            boolean saved;
+            try { saved = CastSleepStore.save(this, er.timer); } catch (Throwable e) { saved = false; }
+            if (!saved) {
+                out.error = "保存定时停止设置失败，请稍后重试";
+                return out;
+            }
+            armSleepTimer(er.timer, false);
+            Log.i(TAG, "sleep timer extended +" + er.extendedMinutes + "min minutes=" + er.timer.minutes
+                    + " deadline=" + er.timer.deadlineMs + " capped=" + er.capped + " gen=" + gen);
+        } else {
+            Log.i(TAG, "sleep timer extend at 180min limit, no state change gen=" + gen);
+        }
+        out.ok = true;
+        out.hadTimer = true;
+        out.mode = CastSleepTimerPolicy.MODE_DURATION;
+        out.endOfItem = false;
+        out.message = safe(er.message);
+        setSleepActionFeedback(er.extendedMinutes > 0
+                ? "已加时 " + er.extendedMinutes + " 分钟" : "已达 180 分钟上限");
+        try { notifyState(); } catch (Throwable ignored) {}
+        try { updateNotification(true); } catch (Throwable ignored) {}
+        return out;
+    }
+
+    /** 3.5.171：优先读取与当前会话匹配的持久化墙钟记录；缺失时由运行态安全重建，绝不使用过期/其它会话记录。 */
+    private CastSleepTimerPolicy.Timer currentStoredOrRuntimeSleepTimer() {
+        CastSleepTimerPolicy.Timer persisted = null;
+        try { persisted = CastSleepStore.load(this); } catch (Throwable ignored) {}
+        if (persisted != null && CastSleepTimerPolicy.isForSession(persisted, sleepSessionKey)) {
+            if (CastSleepTimerPolicy.isEndOfItem(persisted)
+                    && CastSleepTimerPolicy.MODE_END_OF_ITEM.equals(sleepMode)) {
+                return persisted;
+            }
+            if (CastSleepTimerPolicy.isDuration(persisted) && sleepDeadlineMs > 0) {
+                return persisted;
+            }
+        }
+        if (CastSleepTimerPolicy.MODE_END_OF_ITEM.equals(sleepMode)) {
+            CastSleepTimerPolicy.Timer eoi = CastSleepTimerPolicy.createEndOfItemTimer(
+                    safe(sleepSessionKey), System.currentTimeMillis());
+            if (eoi != null) return eoi;
+        }
+        if (sleepDeadlineMs > 0 && sleepMinutes > 0) {
+            long setAt = sleepDeadlineMs - sleepMinutes * CastSleepTimerPolicy.MINUTE_MS;
+            if (setAt > 0) {
+                CastSleepTimerPolicy.Timer rt = new CastSleepTimerPolicy.Timer();
+                rt.version = CastSleepTimerPolicy.VERSION;
+                rt.sessionKey = safe(sleepSessionKey);
+                rt.mode = CastSleepTimerPolicy.MODE_DURATION;
+                rt.deadlineMs = sleepDeadlineMs;
+                rt.minutes = sleepMinutes;
+                rt.setAtMs = setAt;
+                return rt;
+            }
+        }
+        return null;
     }
 
     /** LanPortal HTTP 线程安全调用：切主线程执行设置并等待完成。 */
@@ -2578,6 +2719,12 @@ public class CastService extends Service {
         for (Listener l : new ArrayList<>(listeners)) {
             try { l.onCastNotice(msg); } catch (Throwable ignored) {}
         }
+    }
+
+    /** 3.5.171：通知栏快捷动作的中文 Toast（Service 可后台直接调用，不依赖 Activity 打开）。 */
+    private void showActionToast(String msg) {
+        if (msg == null || msg.isEmpty()) return;
+        try { Toast.makeText(getApplicationContext(), msg, Toast.LENGTH_SHORT).show(); } catch (Throwable ignored) {}
     }
 
     // ------------------------------------------------------------------
@@ -5674,10 +5821,15 @@ public class CastService extends Service {
                 ? CastSleepTimerPolicy.END_OF_ITEM_STATUS
                 : (sleepDeadlineMs > 0 ? CastSleepTimerPolicy.statusText(sleepDeadlineMs, sleepNow) : "");
         String sleepSuffix = sleepTextNow.isEmpty() ? "" : " · " + sleepTextNow;
-        if (restoring) return "正在恢复上次投屏…" + sleepSuffix;
+        String sleepFeedbackNow = "";
+        if (sleepActionFeedback != null && !sleepActionFeedback.isEmpty()) {
+            long fbAge = sleepNow - sleepActionFeedbackAtMs;
+            if (fbAge >= 0L && fbAge <= 5500L) sleepFeedbackNow = " · " + sleepActionFeedback;
+        }
+        if (restoring) return "正在恢复上次投屏…" + sleepSuffix + sleepFeedbackNow;
         if (reconnecting) {
             long remain = reconnectRemainSeconds();
-            return "连接中断，正在重连…" + (remain > 0 ? "（约 " + remain + "s）" : "") + sleepSuffix;
+            return "连接中断，正在重连…" + (remain > 0 ? "（约 " + remain + "s）" : "") + sleepSuffix + sleepFeedbackNow;
         }
         StringBuilder sb = new StringBuilder();
         long now = System.currentTimeMillis();
@@ -5693,6 +5845,7 @@ public class CastService extends Service {
         } else if (sleepDeadlineMs > 0) {
             sb.append(" · ").append(CastSleepTimerPolicy.statusText(sleepDeadlineMs, now));
         }
+        sb.append(sleepFeedbackNow);
         int port = proxy.port();
         if (port > 0) sb.append(" · 代理 :").append(port);
         if (chain != null && chain.message != null && !chain.message.isEmpty()) {
@@ -5781,6 +5934,20 @@ public class CastService extends Service {
         Notification.Action sleepAction = new Notification.Action.Builder(
                 Icon.createWithResource(this, R.drawable.ic_ui_clock), "定时停止", sleepPi).build();
 
+        // 3.5.171：通知栏快捷动作——墙钟定时「加时 15 分钟」「取消定时」；EOI 显示「取消播完停止」。
+        Intent sleepExtend = new Intent(this, CastService.class).setAction(ACTION_SLEEP_EXTEND);
+        PendingIntent sleepExtendPi = PendingIntent.getService(this, 5, sleepExtend, piFlags);
+        Notification.Action sleepExtendAction = new Notification.Action.Builder(
+                Icon.createWithResource(this, R.drawable.ic_ui_add), "加时 15 分钟", sleepExtendPi).build();
+        Intent sleepCancel = new Intent(this, CastService.class).setAction(ACTION_SLEEP_CANCEL);
+        PendingIntent sleepCancelPi = PendingIntent.getService(this, 6, sleepCancel, piFlags);
+        Notification.Action sleepCancelAction = new Notification.Action.Builder(
+                Icon.createWithResource(this, R.drawable.ic_ui_close), "取消定时", sleepCancelPi).build();
+        Notification.Action sleepEoiCancelAction = new Notification.Action.Builder(
+                Icon.createWithResource(this, R.drawable.ic_ui_close), "取消播完停止", sleepCancelPi).build();
+        boolean sleepEoi = CastSleepTimerPolicy.MODE_END_OF_ITEM.equals(sleepMode);
+        boolean sleepDuration = sleepDeadlineMs > 0;
+
         String nTitle = restoring ? "正在恢复上次投屏…" : "正在投屏到 " + devName;
         if (restoring) {
             Notification.Builder rb = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
@@ -5818,7 +5985,14 @@ public class CastService extends Service {
                 .setVisibility(Notification.VISIBILITY_PUBLIC);
         b.addAction(pauseAction);
         if (canNextAction()) b.addAction(nextAction);
-        b.addAction(sleepAction);
+        if (sleepDuration) {
+            b.addAction(sleepExtendAction);
+            b.addAction(sleepCancelAction);
+        } else if (sleepEoi) {
+            b.addAction(sleepEoiCancelAction);
+        } else {
+            b.addAction(sleepAction);
+        }
         b.addAction(stopAction);
         return b.build();
     }
