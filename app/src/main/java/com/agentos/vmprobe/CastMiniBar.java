@@ -43,6 +43,8 @@ public class CastMiniBar extends LinearLayout {
         default void onSleepCancel() {}
         /** 3.5.171：迷你条快捷加时 15 分钟（仅墙钟定时显示）。 */
         default void onSleepExtend() {}
+        /** 3.5.172：原生迷你条打开接收端画面与字幕设置。 */
+        default void onCastPrefs() {}
     }
 
     private final TextView line1;
@@ -63,6 +65,10 @@ public class CastMiniBar extends LinearLayout {
     private final TextView btnSleepCancel;
     private final TextView sleepLabel;
     private final LinearLayout sleepRow;
+    /** 3.5.172：视频投屏的画质/字幕远程设置入口与当前状态。 */
+    private final LinearLayout prefsRow;
+    private final TextView btnCastPrefs;
+    private final TextView castPrefsLabel;
     private final ProgressBar pb;
     private final Callbacks callbacks;
     private final int dimColor;
@@ -186,7 +192,35 @@ public class CastMiniBar extends LinearLayout {
         addView(sleepRow, new LinearLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
+        // 3.5.172：视频投屏专用「画面与字幕」行（图片/音频与无会话隐藏）。
+        prefsRow = new LinearLayout(c);
+        prefsRow.setOrientation(VERTICAL);
+        prefsRow.setPadding(0, dp(5), 0, 0);
+        btnCastPrefs = makeButton("画面与字幕", accentColor, v -> { if (callbacks != null) callbacks.onCastPrefs(); });
+        btnCastPrefs.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11f);
+        btnCastPrefs.setPadding(dp(10), dp(3), dp(10), dp(3));
+        LinearLayout prefsBtns = new LinearLayout(c);
+        prefsBtns.setOrientation(HORIZONTAL);
+        prefsBtns.addView(btnCastPrefs);
+        prefsRow.addView(prefsBtns, new LinearLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        castPrefsLabel = makeLabel(dimColor, 11f, Typeface.NORMAL);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        plp.topMargin = dp(4);
+        prefsRow.addView(castPrefsLabel, plp);
+        prefsRow.setVisibility(GONE);
+        addView(prefsRow, new LinearLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+
         setVisibility(GONE);
+    }
+
+    /** 3.5.172：由 MainActivity 的轮询/提交结果刷新迷你条中的接收端设置状态。 */
+    public void setCastPrefsStatus(String text, boolean error) {
+        if (castPrefsLabel == null) return;
+        castPrefsLabel.setText(text == null ? "" : text);
+        castPrefsLabel.setTextColor(error ? UiDesign.WARN : dimColor);
     }
 
     private TextView makeLabel(int color, float spUnits, int style) {
@@ -325,6 +359,8 @@ public class CastMiniBar extends LinearLayout {
         btnNext.setVisibility(s.hasNext ? VISIBLE : GONE);
         btnNext.setAlpha(s.hasNext ? 1f : 0.4f);
         btnOpen.setTextColor(accentColor);
+        boolean isVideo = CastReceiverPrefsPolicy.isVideoCast(true, s.mime, "");
+        prefsRow.setVisibility(isVideo ? VISIBLE : GONE);
         // 3.5.168/3.5.169：睡眠定时状态与取消按钮（时长模式倒计时来自持久化截止时间；本集播完模式固定提示）。
         btnSleepExtend.setVisibility(GONE);
         if (s.sleepTimerActive && (s.sleepEndOfItem || CastSleepTimerPolicy.isEndOfItemMode(s.sleepMode))) {

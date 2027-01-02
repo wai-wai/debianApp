@@ -412,6 +412,65 @@ public final class CastReceiverPrefsPolicy {
         return s;
     }
 
+    /** 3.5.172: cycles one step through the receiver aspect modes (unknown -> FIT first). */
+    public static String nextAspect(String current) {
+        String c = normalizeAspect(current);
+        if (c.isEmpty()) return ASPECTS[0];
+        for (int i = 0; i < ASPECTS.length; i++) {
+            if (ASPECTS[i].equals(c)) return ASPECTS[(i + 1) % ASPECTS.length];
+        }
+        return ASPECTS[0];
+    }
+
+    /** 3.5.172: cycles one step through the receiver subtitle sizes. */
+    public static String nextSize(String current) {
+        String c = normalizeSize(current);
+        if (c.isEmpty()) return SIZES[1];
+        for (int i = 0; i < SIZES.length; i++) {
+            if (SIZES[i].equals(c)) return SIZES[(i + 1) % SIZES.length];
+        }
+        return SIZES[1];
+    }
+
+    /** 3.5.172: flips subtitle background on/off. */
+    public static boolean nextBackground(boolean current) {
+        return !current;
+    }
+
+    /** 3.5.172: compact status used by the native mini bar / cast card. */
+    public static String nativeStatusLine(State state) {
+        if (state == null) return "正在读取接收端设置…";
+        if (!state.supported) return OLD_RECEIVER_HINT;
+        return "画面：" + aspectLabel(state.videoAspect)
+                + " · 字幕：" + sizeLabel(state.subtitleSize)
+                + " · 背景：" + backgroundLabel(state.subtitleBackground);
+    }
+
+    /** 3.5.172: dialog subtitle/hint; old or unreachable receivers always show the upgrade fallback. */
+    public static String nativeHint(State state) {
+        if (state == null) return "正在读取接收端设置…";
+        if (state.supported) {
+            String v = state.version == null ? "" : state.version.trim();
+            return "接收端 " + (v.isEmpty() ? "1.0.36+" : v) + " · 可远程调节画面与字幕";
+        }
+        if (state.needsUpgrade) return OLD_RECEIVER_HINT;
+        if (state.error != null && !state.error.trim().isEmpty()) return state.error.trim();
+        return OLD_RECEIVER_HINT;
+    }
+
+    /** 3.5.172: native button labels reflect the confirmed receiver state. */
+    public static String nativeAspectButton(State state) {
+        return "画面比例：" + aspectLabel(state == null ? "FIT" : state.videoAspect);
+    }
+
+    public static String nativeSizeButton(State state) {
+        return "字幕大小：" + sizeLabel(state == null ? "STANDARD" : state.subtitleSize);
+    }
+
+    public static String nativeBackgroundButton(State state) {
+        return "字幕背景：" + backgroundLabel(state == null || state.subtitleBackground);
+    }
+
     private static String str(Object o) {
         return o instanceof String ? (String) o : "";
     }

@@ -3917,7 +3917,9 @@ public final class LanCastBridge {
         synchronized (LOCK) {
             a = active;
         }
-        if (s == null || !s.active || !s.direct || !PAGE_URL.equals(s.pageUrl)
+        // 3.5.172：原生迷你条/投屏卡片对所有活动视频投屏开放（含 maccms 与 LanPortal 直连），
+        // 只要快照有接收端 IP 即可；音频/图片/无会话保持拒绝。
+        if (s == null || !s.active
                 || !CastReceiverPrefsPolicy.isVideoCast(true, s.mime, a == null ? "" : a.kind)) {
             r.httpStatus = 409;
             r.error = CastReceiverPrefsPolicy.NO_VIDEO_SESSION;

@@ -201,6 +201,13 @@ public class MainActivity extends Activity {
     private android.widget.FrameLayout contentHost;
     /** 3.5.140：全局迷你投屏控制条（有活动会话时附着在主界面顶部）。 */
     private CastMiniBar miniBar;
+    /** 3.5.172：主 App 原生接收端画面/字幕远程设置状态与轮询。 */
+    private CastReceiverPrefsPolicy.State castPrefsState;
+    private boolean castPrefsBusy, castPrefsPollInFlight;
+    private String castPrefsTransientError = "";
+    private android.app.AlertDialog castPrefsDialog;
+    private TextView castPrefsHintView, castPrefsAspectBtn, castPrefsSizeBtn, castPrefsBgBtn;
+    private TextView homeCastPrefsBtn;
     /** 3.5.163：投屏中断后续播提示卡（有中断上下文且无活动会话时显示）。 */
     private View castInterruptedCard;
     private TextView castInterruptedText;
@@ -744,7 +751,261 @@ public class MainActivity extends Activity {
             @Override public void onSleepExtend() {
                 extendSleepTimerFromUi();
             }
+            @Override public void onCastPrefs() {
+                showCastPrefsDialog();
+            }
         });
+    }
+
+    /* ===== 3.5.172：原生界面远程控制接收端画面比例 / 字幕大小 / 字幕背景 ===== */
+    private static final long CAST_PREFS_POLL_MS = 2600L;
+
+    private final Runnable castPrefsTick = new Runnable() {
+        @Override public void run() {
+            if (!uiVisible) return;
+            if (!hasActiveVideoCast()) {
+                castPrefsPollInFlight = false;
+                if (castPrefsState != null || castPrefsBusy || !castPrefsTransientError.isEmpty()) {
+                    castPrefsState = null;
+                    castPrefsBusy = false;
+                    castPrefsTransientError = "";
+                    updateCastPrefsUi();
+                }
+                return;
+            }
+            if (castPrefsBusy || castPrefsPollInFlight) {
+                ui.postDelayed(castPrefsTick, CAST_PREFS_POLL_MS);
+                return;
+            }
+            castPrefsPollInFlight = true;
+            new Thread(() -> {
+                LanCastBridge.ReceiverPrefsResult r = null;
+                try {
+                    r = LanCastBridge.receiverPrefs(MainActivity.this, "get", "", "");
+                } catch (Throwable ignored) { }
+                final LanCastBridge.ReceiverPrefsResult fr = r;
+                ui.post(() -> {
+                    castPrefsPollInFlight = false;
+                    if (!castPrefsBusy && hasActiveVideoCast()) {
+                        if (fr != null && fr.ok && fr.supported) {
+                            castPrefsState = castPrefsStateFromResult(fr);
+                            castPrefsTransientError = "";
+                        } else if (fr != null) {
+                            castPrefsState = castPrefsStateFromResult(fr);
+                        }
+                        updateCastPrefsUi();
+                    }
+                    if (uiVisible && hasActiveVideoCast() && !castPrefsBusy) {
+                        ui.postDelayed(castPrefsTick, CAST_PREFS_POLL_MS);
+                    }
+                });
+            }, "cast-prefs-poll").start();
+        }
+    };
+
+    private boolean hasActiveVideoCast() {
+        CastService.Snapshot snap = CastService.currentSnapshot();
+        return snap != null && snap.active
+                && CastReceiverPrefsPolicy.isVideoCast(true, snap.mime, "");
+    }
+
+    private static CastReceiverPrefsPolicy.State castPrefsStateFromResult(LanCastBridge.ReceiverPrefsResult r) {
+        CastReceiverPrefsPolicy.State st = new CastReceiverPrefsPolicy.State();
+        if (r == null) {
+            st.ok = false;
+            st.supported = false;
+            st.needsUpgrade = true;
+            st.message = CastReceiverPrefsPolicy.OLD_RECEIVER_HINT;
+            return st;
+        }
+        st.ok = r.ok;
+        st.supported = r.supported && r.ok;
+        st.needsUpgrade = r.needsUpgrade || !st.supported;
+        st.version = r.version == null ? "" : r.version;
+        st.videoAspect = r.videoAspect == null ? "" : r.videoAspect;
+        st.videoAspectLabel = r.videoAspectLabel == null ? "" : r.videoAspectLabel;
+        st.subtitleSize = r.subtitleSize == null ? "" : r.subtitleSize;
+        st.subtitleSizeLabel = r.subtitleSizeLabel == null ? "" : r.subtitleSizeLabel;
+        st.subtitleBackground = r.subtitleBackground;
+        st.subtitleBackgroundLabel = r.subtitleBackgroundLabel == null ? "" : r.subtitleBackgroundLabel;
+        st.error = r.error == null ? "" : r.error;
+        st.message = r.message == null ? "" : r.message;
+        if (!st.supported) {
+            if (st.needsUpgrade || st.message.isEmpty()) {
+                st.message = st.needsUpgrade ? CastReceiverPrefsPolicy.OLD_RECEIVER_HINT
+                        : (st.error.isEmpty() ? CastReceiverPrefsPolicy.OLD_RECEIVER_HINT : st.error);
+            }
+        }
+        return st;
+    }
+
+    private void kickCastPrefsPoll() {
+        ui.removeCallbacks(castPrefsTick);
+        if (uiVisible && hasActiveVideoCast()) ui.post(castPrefsTick);
+    }
+
+    private void updateCastPrefsUi() {
+        boolean err = castPrefsState != null && !castPrefsState.supported;
+        if (miniBar != null) {
+            miniBar.setCastPrefsStatus(CastReceiverPrefsPolicy.nativeStatusLine(castPrefsState), err);
+        }
+        if (castPrefsDialog != null && castPrefsDialog.isShowing()) {
+            boolean ready = castPrefsState != null && castPrefsState.supported && !castPrefsBusy;
+            String hint;
+            int hintColor = DIM;
+            if (castPrefsBusy) {
+                hint = "正在应用…";
+                hintColor = ACCENT;
+            } else if (!castPrefsTransientError.isEmpty()) {
+                hint = castPrefsTransientError;
+                hintColor = ERR;
+            } else {
+                hint = CastReceiverPrefsPolicy.nativeHint(castPrefsState);
+                if (castPrefsState != null && !castPrefsState.supported) hintColor = WARN;
+            }
+            if (castPrefsHintView != null) {
+                castPrefsHintView.setText(hint);
+                castPrefsHintView.setTextColor(hintColor);
+            }
+            bindCastPrefsButton(castPrefsAspectBtn, CastReceiverPrefsPolicy.nativeAspectButton(castPrefsState), ready);
+            bindCastPrefsButton(castPrefsSizeBtn, CastReceiverPrefsPolicy.nativeSizeButton(castPrefsState), ready);
+            bindCastPrefsButton(castPrefsBgBtn, CastReceiverPrefsPolicy.nativeBackgroundButton(castPrefsState), ready);
+        }
+        if (homeCastPrefsBtn != null) {
+            homeCastPrefsBtn.setVisibility(hasActiveVideoCast() ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    private void bindCastPrefsButton(TextView btn, String text, boolean enabled) {
+        if (btn == null) return;
+        btn.setText(text);
+        btn.setEnabled(enabled);
+        btn.setAlpha(enabled ? 1f : 0.45f);
+    }
+
+    private TextView makeCastPrefsRowButton(String text) {
+        TextView b = new TextView(this);
+        b.setText(text);
+        b.setTextColor(ACCENT);
+        b.setTextSize(14f);
+        b.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        b.setMinHeight(dp(46));
+        b.setPadding(dp(14), dp(8), dp(14), dp(8));
+        b.setBackground(UiDesign.round(this, PANEL, UiDesign.LINE, 12));
+        b.setClickable(true);
+        b.setFocusable(true);
+        return b;
+    }
+
+    private void showCastPrefsDialog() {
+        if (!hasActiveVideoCast()) {
+            Toast.makeText(this, CastReceiverPrefsPolicy.NO_VIDEO_SESSION, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (castPrefsDialog != null && castPrefsDialog.isShowing()) return;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(8), dp(20), dp(4));
+        castPrefsHintView = new TextView(this);
+        castPrefsHintView.setTextSize(12.5f);
+        castPrefsHintView.setTextColor(DIM);
+        castPrefsHintView.setLineSpacing(0, 1.2f);
+        castPrefsHintView.setText(CastReceiverPrefsPolicy.nativeHint(castPrefsState));
+        box.addView(castPrefsHintView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        castPrefsAspectBtn = makeCastPrefsRowButton(CastReceiverPrefsPolicy.nativeAspectButton(castPrefsState));
+        castPrefsSizeBtn = makeCastPrefsRowButton(CastReceiverPrefsPolicy.nativeSizeButton(castPrefsState));
+        castPrefsBgBtn = makeCastPrefsRowButton(CastReceiverPrefsPolicy.nativeBackgroundButton(castPrefsState));
+        castPrefsAspectBtn.setOnClickListener(v -> cycleCastPrefs(CastReceiverPrefsPolicy.FIELD_ASPECT));
+        castPrefsSizeBtn.setOnClickListener(v -> cycleCastPrefs(CastReceiverPrefsPolicy.FIELD_SIZE));
+        castPrefsBgBtn.setOnClickListener(v -> cycleCastPrefs(CastReceiverPrefsPolicy.FIELD_BG));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.topMargin = dp(10);
+        box.addView(castPrefsAspectBtn, blp);
+        LinearLayout.LayoutParams blp2 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp2.topMargin = dp(8);
+        box.addView(castPrefsSizeBtn, blp2);
+        LinearLayout.LayoutParams blp3 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp3.topMargin = dp(8);
+        box.addView(castPrefsBgBtn, blp3);
+        castPrefsDialog = new android.app.AlertDialog.Builder(this)
+                .setTitle("接收端画面与字幕")
+                .setView(box)
+                .setPositiveButton("关闭", null)
+                .setNeutralButton("刷新", (d, w) -> {
+                    castPrefsTransientError = "";
+                    updateCastPrefsUi();
+                    kickCastPrefsPoll();
+                })
+                .create();
+        castPrefsDialog.setOnDismissListener(d -> {
+            castPrefsDialog = null;
+            castPrefsHintView = null;
+            castPrefsAspectBtn = null;
+            castPrefsSizeBtn = null;
+            castPrefsBgBtn = null;
+        });
+        castPrefsDialog.show();
+        updateCastPrefsUi();
+        castPrefsTransientError = "";
+        kickCastPrefsPoll();
+    }
+
+    private void cycleCastPrefs(String field) {
+        if (castPrefsBusy || castPrefsState == null || !castPrefsState.supported) return;
+        if (CastReceiverPrefsPolicy.FIELD_ASPECT.equals(field)) {
+            submitCastPrefs(field, CastReceiverPrefsPolicy.nextAspect(castPrefsState.videoAspect));
+        } else if (CastReceiverPrefsPolicy.FIELD_SIZE.equals(field)) {
+            submitCastPrefs(field, CastReceiverPrefsPolicy.nextSize(castPrefsState.subtitleSize));
+        } else if (CastReceiverPrefsPolicy.FIELD_BG.equals(field)) {
+            submitCastPrefs(field, String.valueOf(CastReceiverPrefsPolicy.nextBackground(castPrefsState.subtitleBackground)));
+        }
+    }
+
+    private void submitCastPrefs(String field, String value) {
+        if (castPrefsBusy) return;
+        castPrefsBusy = true;
+        castPrefsTransientError = "";
+        updateCastPrefsUi();
+        new Thread(() -> {
+            LanCastBridge.ReceiverPrefsResult r = null;
+            try {
+                r = LanCastBridge.receiverPrefs(MainActivity.this, "set", field, value);
+            } catch (Throwable ignored) { }
+            final LanCastBridge.ReceiverPrefsResult fr = r;
+            ui.post(() -> {
+                castPrefsBusy = false;
+                if (fr != null && fr.ok && fr.supported) {
+                    castPrefsState = castPrefsStateFromResult(fr);
+                    castPrefsTransientError = "";
+                    String msg = fr.message != null && !fr.message.isEmpty() ? fr.message
+                            : CastReceiverPrefsPolicy.messageFor(field, castPrefsState);
+                    Toast.makeText(MainActivity.this, msg, Toast.LENGTH_SHORT).show();
+                    updateCastPrefsUi();
+                } else {
+                    String err;
+                    if (fr == null) {
+                        err = "设置失败，已恢复原值";
+                    } else if (fr.error != null && !fr.error.isEmpty()) {
+                        err = fr.error;
+                    } else if (fr.message != null && !fr.message.isEmpty()) {
+                        err = fr.message;
+                    } else {
+                        err = "设置失败，已恢复原值";
+                    }
+                    if (fr != null && (fr.needsUpgrade || !fr.supported)) {
+                        castPrefsState = castPrefsStateFromResult(fr);
+                    }
+                    castPrefsTransientError = err;
+                    Toast.makeText(MainActivity.this, err, Toast.LENGTH_SHORT).show();
+                    updateCastPrefsUi();
+                }
+                kickCastPrefsPoll();
+            });
+        }, "cast-prefs-submit").start();
     }
 
     /** 3.5.163：投屏中断续播提示卡（中文说明 + 一键选择其他在线接收端）。 */
@@ -1152,15 +1413,33 @@ public class MainActivity extends Activity {
     /** 3.5.140：把迷你控制条挂到 CastService 状态监听，随快照实时刷新/结束隐藏。 */
     private final CastService.Listener castMiniListener = new CastService.Listener() {
         @Override public void onCastState(CastService.Snapshot snapshot) {
-            if (miniBar != null) ui.post(() -> {
-                miniBar.apply(snapshot);
+            ui.post(() -> {
+                if (miniBar != null) miniBar.apply(snapshot);
                 refreshInterruptedCard();
+                if (snapshot != null && snapshot.active
+                        && CastReceiverPrefsPolicy.isVideoCast(true, snapshot.mime, "")) {
+                    if (castPrefsState == null) updateCastPrefsUi();
+                    kickCastPrefsPoll();
+                } else {
+                    castPrefsState = null;
+                    castPrefsBusy = false;
+                    castPrefsPollInFlight = false;
+                    castPrefsTransientError = "";
+                    ui.removeCallbacks(castPrefsTick);
+                    updateCastPrefsUi();
+                }
             });
         }
         @Override public void onCastEnded(CastService.EndInfo end) {
-            if (miniBar != null) ui.post(() -> {
-                miniBar.apply(null);
+            ui.post(() -> {
+                if (miniBar != null) miniBar.apply(null);
                 refreshInterruptedCard();
+                castPrefsState = null;
+                castPrefsBusy = false;
+                castPrefsPollInFlight = false;
+                castPrefsTransientError = "";
+                ui.removeCallbacks(castPrefsTick);
+                updateCastPrefsUi();
             });
         }
         @Override public void onCastNotice(String message) {
@@ -1196,6 +1475,8 @@ public class MainActivity extends Activity {
         ui.post(this::handleBatteryUpdate);
         /* 3.5.163：回到前台刷新投屏中断续播提示卡（后台中断也可见）。 */
         ui.post(this::refreshInterruptedCard);
+        /* 3.5.172：回前台立即刷新接收端画面/字幕状态（仅活动视频投屏）。 */
+        if (hasActiveVideoCast()) kickCastPrefsPoll();
         /* 回到前台时补一次，让「已跑多久」跟上真实时间 */
         /* 3.5.144：进程重启后先把上次进程留下的「运行中/排队中」收尾：孤儿的 running 标为「已中断 · 可重试」，
            剩余 queued 自动重建 worker 串行续跑（不丢任务、不重复入队） */
@@ -1242,6 +1523,7 @@ public class MainActivity extends Activity {
         ui.removeCallbacks(homeTick);
         ui.removeCallbacks(peerTick);
         ui.removeCallbacks(tplUiTick);
+        ui.removeCallbacks(castPrefsTick);
     }
 
     /** 停在概览页时每 30 秒重探一次服务，状态和「已跑多久」不用退出重进才更新 */
@@ -5206,6 +5488,8 @@ public class MainActivity extends Activity {
         } catch (Throwable ignored) { }
         // 3.5.140：界面销毁时摘掉迷你控制条监听（会话由 CastService 前台服务继续持有）。
         try { CastService.removeListener(castMiniListener); } catch (Throwable ignored) { }
+        ui.removeCallbacks(castPrefsTick);
+        try { if (castPrefsDialog != null && castPrefsDialog.isShowing()) castPrefsDialog.dismiss(); } catch (Throwable ignored) { }
         // 终端是「常驻会话」，不主动收掉的话监督器一直被占着，
         // 下次进来会看到「[繁忙] 另一个会话还在」，所以退出界面时直接断开
         if (termRunning) {
@@ -7552,6 +7836,25 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         clp.leftMargin = dp(12);
         card.addView(col, clp);
+        // 3.5.172：视频投屏时提供原生「画面与字幕」入口（不触发整卡打开 LanPortal）。
+        homeCastPrefsBtn = new TextView(this);
+        homeCastPrefsBtn.setText("画面与字幕");
+        homeCastPrefsBtn.setTextColor(ACCENT);
+        homeCastPrefsBtn.setTextSize(11.5f);
+        homeCastPrefsBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        homeCastPrefsBtn.setSingleLine(true);
+        homeCastPrefsBtn.setGravity(Gravity.CENTER);
+        homeCastPrefsBtn.setPadding(dp(9), dp(5), dp(9), dp(5));
+        homeCastPrefsBtn.setBackground(round(UiDesign.ACCENT_SOFT, 0, 999));
+        homeCastPrefsBtn.setClickable(true);
+        homeCastPrefsBtn.setFocusable(true);
+        homeCastPrefsBtn.setVisibility(View.GONE);
+        homeCastPrefsBtn.setOnClickListener(v -> showCastPrefsDialog());
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        plp.leftMargin = dp(4);
+        plp.rightMargin = dp(4);
+        card.addView(homeCastPrefsBtn, plp);
         android.widget.ImageView arrow = new android.widget.ImageView(this);
         arrow.setImageDrawable(UiDesign.icon(this, R.drawable.ic_ui_chevron, DIM, 16));
         arrow.setScaleType(android.widget.ImageView.ScaleType.CENTER);
@@ -8659,6 +8962,11 @@ public class MainActivity extends Activity {
                 homeCastTitle.setTextColor(TEXT);
                 homeCastSub.setText("当前未在投屏 · 最近任务与常用服务在下方，点此打开电脑访问与投屏面板");
             }
+        }
+        if (homeCastPrefsBtn != null) {
+            boolean video = cs != null && cs.active
+                    && CastReceiverPrefsPolicy.isVideoCast(true, cs.mime, "");
+            homeCastPrefsBtn.setVisibility(video ? View.VISIBLE : View.GONE);
         }
     }
 
