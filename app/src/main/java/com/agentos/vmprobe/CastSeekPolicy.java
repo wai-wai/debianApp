@@ -155,6 +155,9 @@ public final class CastSeekPolicy {
     public static String classifyError(String raw, boolean image) {
         if (image) return "图片投屏不支持调整进度（仅视频/音频可拖动进度）";
         String r = raw == null ? "" : raw.trim();
+        if (CastFailureHintPolicy.TYPE_BLOCKED.equals(CastFailureHintPolicy.classifyReason(r))) {
+            return CastFailureHintPolicy.title(r);
+        }
         if (isUnsupportedError(r)) {
             return "该设备为旧版接收端，不支持远程进度调整（请升级到 1.0.20+）";
         }

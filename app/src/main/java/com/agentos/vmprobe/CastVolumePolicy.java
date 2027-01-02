@@ -121,6 +121,9 @@ public final class CastVolumePolicy {
             return "该设备不支持远程音量控制（未提供 RenderingControl 服务）";
         }
         String r = raw == null ? "" : raw.trim();
+        if (CastFailureHintPolicy.TYPE_BLOCKED.equals(CastFailureHintPolicy.classifyReason(r))) {
+            return CastFailureHintPolicy.title(r);
+        }
         if (isOldReceiverError(r)) {
             return "该设备为旧版接收端，不支持远程音量/静音（请升级到 1.0.18+）";
         }

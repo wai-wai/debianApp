@@ -3268,7 +3268,7 @@ public class CastService extends Service {
                         notifyState();
                         updateNotification(true);
                     } else {
-                        String msg = (doPause ? "暂停失败：" : "继续失败：") + safe(r.error);
+                        String msg = failureNotice((doPause ? "暂停失败：" : "继续失败：") + safe(r.error));
                         lastError = msg;
                         notifyNotice(msg);
                         notifyState();
@@ -3277,6 +3277,14 @@ public class CastService extends Service {
             });
         } catch (Throwable ignored) {
         }
+    }
+
+    /** 3.5.175：屏蔽类失败统一输出完整中文引导，其他失败保持原有文案。 */
+    private static String failureNotice(String msg) {
+        if (CastFailureHintPolicy.TYPE_BLOCKED.equals(CastFailureHintPolicy.classifyReason(msg))) {
+            return CastFailureHintPolicy.title(msg);
+        }
+        return msg;
     }
 
     /** 3.5.140：全局迷你控制条「下一集」复用现有通知栏下一集链路。 */
@@ -3529,7 +3537,7 @@ public class CastService extends Service {
                                     out.ok = true;
                                     out.message = doPause ? "已暂停" : "继续播放";
                                 } else {
-                                    String msg = (doPause ? "暂停失败：" : "继续失败：") + safe(fr.error);
+                                    String msg = failureNotice((doPause ? "暂停失败：" : "继续失败：") + safe(fr.error));
                                     lastError = msg;
                                     notifyNotice(msg);
                                     notifyState();
@@ -3539,7 +3547,7 @@ public class CastService extends Service {
                         });
                     });
                 } catch (Throwable e) {
-                    out.error = (doPause ? "暂停失败：" : "继续失败：") + safe(e.getMessage());
+                    out.error = failureNotice((doPause ? "暂停失败：" : "继续失败：") + safe(e.getMessage()));
                     latch.countDown();
                 }
                 return;

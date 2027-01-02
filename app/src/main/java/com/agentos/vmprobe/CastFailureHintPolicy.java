@@ -29,6 +29,9 @@ public final class CastFailureHintPolicy {
     public static final String TYPE_REFUSED = "REFUSED";
     public static final String TYPE_OFFLINE = "OFFLINE";
     public static final String TYPE_PROTOCOL = "PROTOCOL_UNSUPPORTED";
+    /** 3.5.175: 接收端 1.0.38+ 屏蔽名单拒绝，HTTP 403 sender_blocked。 */
+    public static final String TYPE_BLOCKED = "SENDER_BLOCKED";
+    public static final String BLOCKED_MESSAGE = "接收端已屏蔽本机，请在接收端首页『屏蔽名单/管理』解除后再试";
     public static final String TYPE_OTHER = "OTHER";
 
     /** 设备上次失败标记展示有效期（7 天）。 */
@@ -78,11 +81,13 @@ public final class CastFailureHintPolicy {
     public static String normalizeType(String raw) {
         String t = safe(raw).trim().toUpperCase(Locale.ROOT);
         if (TYPE_TIMEOUT.equals(t) || TYPE_UNREACHABLE.equals(t) || TYPE_REFUSED.equals(t)
-                || TYPE_OFFLINE.equals(t) || TYPE_PROTOCOL.equals(t) || TYPE_OTHER.equals(t)) {
+                || TYPE_OFFLINE.equals(t) || TYPE_PROTOCOL.equals(t) || TYPE_BLOCKED.equals(t)
+                || TYPE_OTHER.equals(t)) {
             return t;
         }
         if ("TIMEOUT".equals(t) || "FROZEN".equals(t)) return TYPE_TIMEOUT;
         if ("UNSUPPORTED".equals(t) || "PROTOCOL".equals(t)) return TYPE_PROTOCOL;
+        if ("BLOCKED".equals(t) || "HTTP_403_BLOCKED".equals(t) || "SENDER_BLOCKED".equals(t)) return TYPE_BLOCKED;
         return TYPE_OTHER;
     }
 
@@ -102,7 +107,12 @@ public final class CastFailureHintPolicy {
     public static String classifyReason(String raw) {
         String s = sanitizeReason(raw).toLowerCase(Locale.ROOT);
         if (s.isEmpty()) return TYPE_OTHER;
-        // 1) 协议不支持/格式或动作被拒：最高优先，避免把 HTTP 404/UPnP 错误误判为超时。
+        // 0) 3.5.175：接收端屏蔽名单 403 sender_blocked 必须最优先识别，不能被 HTTP 协议分类吞掉。
+        if (containsAny(s, "sender_blocked", "sender blocked", "本机已被接收端屏蔽",
+                "接收端已屏蔽本机", "已屏蔽本机", "屏蔽名单")) {
+            return TYPE_BLOCKED;
+        }
+        // 1) 协议不支持/格式或动作被拒：避免把 HTTP 404/UPnP 错误误判为超时。
         if (containsAny(s, "不支持", "不兼容", "not supported", "unsupported", "illegal mime",
                 "action not implemented", "upnp", "http 404", "http 405", "http 500", "http 501",
                 "status=404", "status=405", "status=500", "status=501", "未在该地址发现",
@@ -145,7 +155,15 @@ public final class CastFailureHintPolicy {
         String type = normalizeType(rawType);
         Hint h = new Hint();
         h.type = type;
-        if (TYPE_TIMEOUT.equals(type)) {
+        if (TYPE_BLOCKED.equals(type)) {
+            h.title = BLOCKED_MESSAGE;
+            h.shortLabel = "本机已被接收端屏蔽";
+            h.frozenLikely = false;
+            h.steps.add("点亮接收端屏幕并打开「AgentOS 投屏」首页，在「最近投屏设备」区域点「屏蔽名单/管理」");
+            h.steps.add("在已屏蔽列表中选择本机 IP 解除屏蔽，或点「清空屏蔽名单」");
+            h.steps.add("解除后无需重启接收端，重新投屏或继续播放/切换设备续播即可恢复");
+            h.steps.add("屏蔽期间接收端正在播放不会被中断；旧接收端 1.0.37 及以下无此限制提示");
+        } else if (TYPE_TIMEOUT.equals(type)) {
             h.title = "连接超时，接收端可能被系统后台冻结";
             h.shortLabel = "上次连接超时";
             h.frozenLikely = true;
@@ -225,7 +243,8 @@ public final class CastFailureHintPolicy {
         String s = safe(message).trim();
         if (s.isEmpty()) return false;
         return containsAny(s.toLowerCase(Locale.ROOT), "失败", "错误", "异常", "超时", "中断",
-                "不支持", "拒绝", "离线", "未找到", "未响应", "无法", "failed", "error", "timeout", "refused", "offline");
+                "不支持", "拒绝", "离线", "未找到", "未响应", "无法", "屏蔽",
+                "failed", "error", "timeout", "refused", "offline", "blocked");
     }
 
     /** 该失败是否应归因到接收端设备（用于设备「上次失败」标记）；本地代理/低电/存储问题不污染设备标记。 */
@@ -280,6 +299,7 @@ public final class CastFailureHintPolicy {
         if (TYPE_REFUSED.equals(t)) return "端口未监听/接收端未打开";
         if (TYPE_OFFLINE.equals(t)) return "请检查电源与 Wi-Fi";
         if (TYPE_PROTOCOL.equals(t)) return "设备可能不支持该投屏";
+        if (TYPE_BLOCKED.equals(t)) return "请在接收端解除屏蔽";
         return "请稍后重试";
     }
 

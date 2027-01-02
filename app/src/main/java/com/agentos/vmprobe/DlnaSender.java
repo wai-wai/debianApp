@@ -826,10 +826,15 @@ public final class DlnaSender {
             }
             r.ok = code / 100 == 2 && !r.isFault();
             if (!r.ok) {
-                String ec = tag(r.body, "errorCode");
-                String ed = tag(r.body, "errorDescription");
-                r.error = "HTTP " + code + (ec.isEmpty() ? "" : " / " + ec)
-                        + (ed.isEmpty() ? "" : " " + ed);
+                if (code == 403 && isSenderBlockedBody(r.body)) {
+                    // 3.5.175: 接收端 1.0.38+ 屏蔽名单明确 403，保留可分类标记与中文文案，便于上层统一提示。
+                    r.error = "HTTP 403 sender_blocked 本机已被接收端屏蔽";
+                } else {
+                    String ec = tag(r.body, "errorCode");
+                    String ed = tag(r.body, "errorDescription");
+                    r.error = "HTTP " + code + (ec.isEmpty() ? "" : " / " + ec)
+                            + (ed.isEmpty() ? "" : " " + ed);
+                }
             }
         } catch (Throwable e) {
             r.ok = false;
@@ -843,6 +848,13 @@ public final class DlnaSender {
             }
         }
         return r;
+    }
+
+    /** 3.5.175: 判断 403 响应体是否为接收端屏蔽名单的标准 sender_blocked 负载。 */
+    public static boolean isSenderBlockedBody(String body) {
+        if (body == null) return false;
+        String s = body.toLowerCase(java.util.Locale.ROOT);
+        return s.contains("sender_blocked") || s.contains("本机已被接收端屏蔽") || s.contains("已屏蔽本机");
     }
 
     private static Result callAv(Device d, String action, String... kv) {

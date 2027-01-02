@@ -442,7 +442,11 @@ public final class CastHistorySwitchPolicy {
         String n = safe(deviceName).trim();
         String r = safe(reason).trim();
         if (r.isEmpty()) r = "接收端未响应";
-        return "切换到 " + (n.isEmpty() ? "新接收端" : n) + " 续播失败：" + r + "；原历史记录已保留，可重试";
+        String base = "切换到 " + (n.isEmpty() ? "新接收端" : n) + " 续播失败：" + r + "；原历史记录已保留，可重试";
+        if (CastFailureHintPolicy.TYPE_BLOCKED.equals(CastFailureHintPolicy.classifyReason(r))) {
+            return base + "。" + CastFailureHintPolicy.BLOCKED_MESSAGE;
+        }
+        return base;
     }
 
     public static String noCandidatesMessage(CandidateResult r) {

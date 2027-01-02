@@ -278,7 +278,11 @@ public final class CastDeviceSwitchPolicy {
         String n = safe(deviceName).trim();
         String r = safe(reason).trim();
         if (r.isEmpty()) r = "接收端未响应";
-        return "切换到 " + (n.isEmpty() ? "新接收端" : n) + " 失败：" + r + "；原中断会话已保留，可重试";
+        String base = "切换到 " + (n.isEmpty() ? "新接收端" : n) + " 失败：" + r + "；原中断会话已保留，可重试";
+        if (CastFailureHintPolicy.TYPE_BLOCKED.equals(CastFailureHintPolicy.classifyReason(r))) {
+            return base + "。" + CastFailureHintPolicy.BLOCKED_MESSAGE;
+        }
+        return base;
     }
 
     /** 切换失败必须保留原中断上下文，便于用户重试或选择其他设备。 */

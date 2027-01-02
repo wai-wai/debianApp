@@ -1635,6 +1635,7 @@ public class MainActivity extends Activity {
         @Override public void onCastNotice(String message) {
             if (message != null && (message.contains("已切换到") || message.contains("切换设备失败")
                     || message.contains("切换接收端失败") || message.contains("已恢复")
+                    || message.contains("屏蔽")
                     || (message.startsWith("切换到 ") && message.contains("失败")))) {
                 ui.post(() -> {
                     try { Toast.makeText(MainActivity.this, message, Toast.LENGTH_SHORT).show(); } catch (Throwable ignored) {}

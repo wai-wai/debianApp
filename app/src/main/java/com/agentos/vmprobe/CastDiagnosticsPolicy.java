@@ -278,6 +278,7 @@ public final class CastDiagnosticsPolicy {
         if (CastFailureHintPolicy.TYPE_REFUSED.equals(t)) return "连接被拒绝/端口未打开";
         if (CastFailureHintPolicy.TYPE_OFFLINE.equals(t)) return "设备离线/不在局域网";
         if (CastFailureHintPolicy.TYPE_PROTOCOL.equals(t)) return "协议或媒体格式不支持";
+        if (CastFailureHintPolicy.TYPE_BLOCKED.equals(t)) return "已被接收端屏蔽本机";
         return "其他/未知失败";
     }
 
