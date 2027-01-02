@@ -90,5 +90,6 @@
 
 ## 7. 提交
 
-- 主仓 `master`：待提交/推送，tag `v3.5.174` 待创建/更新到最终文档提交并推送；Gitee Release `v3.5.174` 说明待用最终版回填。
+- 主仓 `master` 已提交并推送（功能/文档初始提交 `b61ddb7`；文档/notes 最终提交见远端 HEAD），tag `v3.5.174` 已更新到最终文档提交并推送。
 - cast-receiver 仓未改动，HEAD `4f50c05`、tag `castreceiver-v1.0.37` 保持。
+- Gitee Release `v3.5.174` 说明已回填最终附件验证、真机 E2E、SiteView 走查与设备核对结果。
