@@ -38,6 +38,9 @@ public class CastMiniBar extends LinearLayout {
         /** 3.5.149：迷你条快退/快进 10 秒（作用于接收端 AVTransport Seek）。 */
         default void onSeekBack() {}
         default void onSeekForward() {}
+        /** 3.5.168：投屏睡眠定时（设置/取消，仅当前活动会话按墙钟计时）。 */
+        default void onSleepTimer() {}
+        default void onSleepCancel() {}
     }
 
     private final TextView line1;
@@ -53,6 +56,10 @@ public class CastMiniBar extends LinearLayout {
     private final TextView btnSeekFwd;
     private final TextView seekLabel;
     private final LinearLayout seekRow;
+    private final TextView btnSleep;
+    private final TextView btnSleepCancel;
+    private final TextView sleepLabel;
+    private final LinearLayout sleepRow;
     private final ProgressBar pb;
     private final Callbacks callbacks;
     private final int dimColor;
@@ -144,6 +151,27 @@ public class CastMiniBar extends LinearLayout {
         seekRow.addView(seekLabel, slp);
         seekRow.addView(btnSeekFwd);
         addView(seekRow, new LinearLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+
+        // 3.5.168：睡眠定时行（预设 15/30/60/90 + 自定义 1~180 分钟；已设置时展示「将在 HH:mm 停止 · 剩余 mm:ss」）。
+        sleepRow = new LinearLayout(c);
+        sleepRow.setOrientation(HORIZONTAL);
+        sleepRow.setGravity(Gravity.CENTER_VERTICAL);
+        sleepRow.setPadding(0, dp(5), 0, 0);
+        btnSleep = makeButton("定时停止", accentColor, v -> { if (callbacks != null) callbacks.onSleepTimer(); });
+        btnSleep.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11f);
+        btnSleep.setPadding(dp(10), dp(3), dp(10), dp(3));
+        sleepLabel = makeLabel(dimColor, 11f, Typeface.NORMAL);
+        LinearLayout.LayoutParams slp2 = new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
+        slp2.leftMargin = dp(8);
+        slp2.rightMargin = dp(8);
+        btnSleepCancel = makeButton("取消定时", UiDesign.WARN, v -> { if (callbacks != null) callbacks.onSleepCancel(); });
+        btnSleepCancel.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11f);
+        btnSleepCancel.setPadding(dp(10), dp(3), dp(10), dp(3));
+        sleepRow.addView(btnSleep);
+        sleepRow.addView(sleepLabel, slp2);
+        sleepRow.addView(btnSleepCancel);
+        addView(sleepRow, new LinearLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
         setVisibility(GONE);
@@ -285,6 +313,17 @@ public class CastMiniBar extends LinearLayout {
         btnNext.setVisibility(s.hasNext ? VISIBLE : GONE);
         btnNext.setAlpha(s.hasNext ? 1f : 0.4f);
         btnOpen.setTextColor(accentColor);
+        // 3.5.168：睡眠定时状态与取消按钮（倒计时来自持久化截止时间，按墙钟计算）。
+        if (s.sleepTimerActive && s.sleepDeadlineMs > 0) {
+            long now = System.currentTimeMillis();
+            sleepLabel.setText(CastSleepTimerPolicy.statusText(s.sleepDeadlineMs, now));
+            sleepLabel.setTextColor(UiDesign.WARN);
+            btnSleepCancel.setVisibility(VISIBLE);
+        } else {
+            sleepLabel.setText("");
+            sleepLabel.setTextColor(dimColor);
+            btnSleepCancel.setVisibility(GONE);
+        }
     }
 
     private String statusText(CastService.Snapshot s) {

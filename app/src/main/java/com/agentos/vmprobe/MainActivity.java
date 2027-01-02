@@ -566,6 +566,10 @@ public class MainActivity extends Activity {
         // 3.5.140：订阅迷你投屏控制条状态，先按当前快照回填一次。
         CastService.addListener(castMiniListener);
         if (miniBar != null) miniBar.apply(CastService.currentSnapshot());
+        // 3.5.168：进程被强停/重建后重新打开 App 时，如仍有待执行的睡眠定时则拉起服务按快照恢复。
+        CastService.resumePendingSleepTimerOnLaunch(this);
+        // 3.5.168：通知栏「定时停止」动作冷启动进入时打开弹窗。
+        handleCastSleepIntent(getIntent());
         try {
             registerReceiver(watchNetR, new android.content.IntentFilter("android.net.conn.CONNECTIVITY_CHANGE"));
         } catch (Throwable ignored) {
@@ -731,6 +735,12 @@ public class MainActivity extends Activity {
                     s.seekTo(CastSeekPolicy.stepTarget(base, CastSeekPolicy.STEP_SMALL_MS, snap.durMs));
                 }
             }
+            @Override public void onSleepTimer() {
+                showSleepTimerDialog();
+            }
+            @Override public void onSleepCancel() {
+                cancelSleepTimerFromUi();
+            }
         });
     }
 
@@ -770,6 +780,18 @@ public class MainActivity extends Activity {
         alp.topMargin = dp(6);
         alp.leftMargin = dp(8);
         btnRow.addView(abandon, alp);
+        // 3.5.168：中断卡区域也提供「定时停止」入口（无活动投屏时给出中文提示，不误设）。
+        Button sleepBtn = new Button(this);
+        sleepBtn.setText("定时停止");
+        sleepBtn.setAllCaps(false);
+        sleepBtn.setTextColor(0xFF0F172A);
+        sleepBtn.setBackgroundColor(0xFFE2E8F0);
+        sleepBtn.setOnClickListener(v -> showSleepTimerDialog());
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = dp(6);
+        slp.leftMargin = dp(8);
+        btnRow.addView(sleepBtn, slp);
         card.addView(btnRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         card.setVisibility(View.GONE);
@@ -946,6 +968,137 @@ public class MainActivity extends Activity {
             }
         }
         ui.postDelayed(this::refreshInterruptedCard, 1800);
+    }
+
+    /** 3.5.168：投屏睡眠定时入口（主 App 迷你条/通知/中断卡）。仅当前活动投屏可设置，按墙钟计时。 */
+    private void showSleepTimerDialog() {
+        try {
+            final CastService.Snapshot snap = CastService.currentSnapshot();
+            if (snap == null || !snap.active) {
+                Toast.makeText(this, CastSleepTimerPolicy.NO_ACTIVE_MESSAGE, Toast.LENGTH_SHORT).show();
+                return;
+            }
+            StringBuilder title = new StringBuilder("投屏睡眠定时");
+            long now = System.currentTimeMillis();
+            if (snap.sleepTimerActive && snap.sleepDeadlineMs > 0) {
+                // 标题第二行保持短文案，避免 AlertDialog 标题超长被省略号截断；完整剩余时间由迷你条展示。
+                title.append("\n将在 ").append(CastSleepTimerPolicy.formatStopTime(snap.sleepDeadlineMs)).append(" 停止");
+            } else {
+                title.append("\n到点自动停止当前投屏");
+            }
+            final int[] presets = CastSleepTimerPolicy.PRESET_MINUTES;
+            final String[] labels = new String[presets.length + 2];
+            for (int i = 0; i < presets.length; i++) labels[i] = presets[i] + " 分钟后停止";
+            labels[presets.length] = "自定义 1–180 分钟…";
+            labels[presets.length + 1] = "关闭定时（取消当前定时）";
+            AlertDialog.Builder b = new AlertDialog.Builder(this);
+            b.setTitle(title.toString());
+            b.setItems(labels, (d, which) -> {
+                if (which >= 0 && which < presets.length) {
+                    applySleepTimerFromUi(presets[which]);
+                } else if (which == presets.length) {
+                    showCustomSleepTimerDialog();
+                } else if (which == presets.length + 1) {
+                    cancelSleepTimerFromUi();
+                }
+            });
+            b.setNegativeButton("取消", null);
+            b.show();
+        } catch (Throwable e) {
+            Toast.makeText(this, "打开定时停止设置失败，请稍后重试", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    /** 3.5.168：自定义定时 1–180 分钟（非法输入中文提示，不关闭弹窗）。 */
+    private void showCustomSleepTimerDialog() {
+        try {
+            LinearLayout box = new LinearLayout(this);
+            box.setOrientation(LinearLayout.VERTICAL);
+            box.setPadding(dp(20), dp(8), dp(20), 0);
+            TextView tip = new TextView(this);
+            tip.setText("请输入定时分钟数（1–180 分钟），到点自动停止当前投屏");
+            tip.setTextColor(DIM);
+            tip.setTextSize(12);
+            tip.setLineSpacing(0, 1.2f);
+            box.addView(tip, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            final EditText input = new EditText(this);
+            input.setInputType(InputType.TYPE_CLASS_NUMBER);
+            input.setHint("例如 45");
+            input.setTextSize(16);
+            input.setSingleLine(true);
+            box.addView(input, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            AlertDialog dlg = new AlertDialog.Builder(this)
+                    .setTitle("自定义定时停止")
+                    .setView(box)
+                    .setPositiveButton("设定", null)
+                    .setNegativeButton("取消", null)
+                    .create();
+            dlg.setOnShowListener(w -> dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                String raw = input.getText() == null ? "" : input.getText().toString().trim();
+                CastSleepTimerPolicy.ParseResult pr = CastSleepTimerPolicy.parseMinutes(raw);
+                if (pr == null || !pr.ok) {
+                    String err = pr == null || pr.error == null || pr.error.isEmpty()
+                            ? "定时分钟数不合法，请输入 1–180 分钟" : pr.error;
+                    Toast.makeText(MainActivity.this, err, Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                dlg.dismiss();
+                applySleepTimerFromUi(pr.minutes);
+            }));
+            dlg.show();
+        } catch (Throwable e) {
+            Toast.makeText(this, "打开自定义定时失败，请稍后重试", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void applySleepTimerFromUi(int minutes) {
+        CastService s = CastService.peek();
+        if (s == null) {
+            Toast.makeText(this, CastSleepTimerPolicy.NO_ACTIVE_MESSAGE, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        CastService.SleepOutcome o = null;
+        try { o = s.setSleepTimer(minutes); } catch (Throwable ignored) {}
+        if (o != null && o.ok) {
+            Toast.makeText(this, o.message == null ? "已设置定时停止" : o.message, Toast.LENGTH_SHORT).show();
+        } else {
+            String err = o != null && o.error != null && !o.error.isEmpty() ? o.error : "设置定时停止失败，请稍后重试";
+            Toast.makeText(this, err, Toast.LENGTH_LONG).show();
+        }
+        if (miniBar != null) miniBar.apply(CastService.currentSnapshot());
+    }
+
+    private void cancelSleepTimerFromUi() {
+        CastService s = CastService.peek();
+        CastService.SleepOutcome o = null;
+        try {
+            if (s != null) o = s.cancelSleepTimer();
+            else CastSleepStore.clear(this);
+        } catch (Throwable ignored) {}
+        String msg = o != null && o.message != null && !o.message.isEmpty()
+                ? o.message : (s == null ? "当前没有进行中的投屏，定时已清理" : "已取消定时停止");
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+        if (miniBar != null) miniBar.apply(CastService.currentSnapshot());
+    }
+
+    /** 3.5.168：处理通知「定时停止」动作打开睡眠定时弹窗（只消费一次，避免返回前台重复弹窗）。 */
+    private void handleCastSleepIntent(Intent intent) {
+        if (intent == null) return;
+        boolean show = false;
+        try {
+            show = intent.getBooleanExtra(CastService.EXTRA_SHOW_SLEEP_DIALOG, false);
+            if (show) intent.removeExtra(CastService.EXTRA_SHOW_SLEEP_DIALOG);
+        } catch (Throwable ignored) {}
+        if (show) ui.postDelayed(this::showSleepTimerDialog, 350);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        try { setIntent(intent); } catch (Throwable ignored) {}
+        handleCastSleepIntent(intent);
     }
 
     /** 3.5.140：把迷你控制条挂到 CastService 状态监听，随快照实时刷新/结束隐藏。 */
@@ -27177,6 +27330,11 @@ public class MainActivity extends Activity {
             @Override
             public boolean castStop() {
                 return LanCastBridge.stopCast(MainActivity.this);
+            }
+
+            @Override
+            public LanCastBridge.SleepResult castSleep(String action, String minutes) {
+                return LanCastBridge.sleepAction(MainActivity.this, action, minutes);
             }
 
             @Override

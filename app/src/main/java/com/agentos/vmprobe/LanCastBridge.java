@@ -2256,6 +2256,16 @@ public final class LanCastBridge {
         sb.append(",\"chainNextTitle\":\"").append(js(s == null ? "" : s.chainNextTitle)).append("\"");
         sb.append(",\"chainNextEpisode\":\"").append(js(s == null ? "" : s.chainNextEpisode)).append("\"");
         sb.append(",\"chainNextPageUrl\":\"").append(js(s == null ? "" : s.chainNextPageUrl)).append("\"");
+        // 3.5.168：睡眠定时（仅当前活动会话；墙钟剩余时间随每次状态刷新实时计算）。
+        boolean sleepActive = s != null && s.active && s.sleepTimerActive && s.sleepDeadlineMs > 0;
+        long sleepRemain = sleepActive ? CastSleepTimerPolicy.remainingMs(s.sleepDeadlineMs, now) : 0L;
+        sb.append(",\"sleepTimerActive\":").append(sleepActive)
+                .append(",\"sleepMinutes\":").append(sleepActive ? s.sleepMinutes : 0)
+                .append(",\"sleepDeadlineMs\":").append(sleepActive ? s.sleepDeadlineMs : 0L)
+                .append(",\"sleepRemainMs\":").append(sleepRemain)
+                .append(",\"sleepStopAt\":\"").append(js(sleepActive ? CastSleepTimerPolicy.formatStopTime(s.sleepDeadlineMs) : "")).append("\"")
+                .append(",\"sleepRemaining\":\"").append(js(sleepActive ? CastSleepTimerPolicy.formatRemaining(sleepRemain) : "")).append("\"")
+                .append(",\"sleepStatusText\":\"").append(js(sleepActive ? CastSleepTimerPolicy.statusText(s.sleepDeadlineMs, now) : "")).append("\"");
         // 3.5.142：断点续播起始进度 / 落地状态 / 修正提示。
         sb.append(",\"resumedFromMs\":").append(s == null ? 0 : Math.max(0, s.resumedFromMs));
         sb.append(",\"startMsApplied\":").append(s != null && s.startMsApplied);
@@ -3499,6 +3509,125 @@ public final class LanCastBridge {
         }
         Log.i(TAG, "lan cast control action=" + r.action + " ok=" + r.ok + " err=" + r.error);
         return r;
+    }
+
+    /** 3.5.168：睡眠定时设置/查询/取消结果（LanPortal /api/cast/sleep 统一响应）。 */
+    static final class SleepResult {
+        boolean ok;
+        int httpStatus = 200;
+        String error = "";
+        String message = "";
+        boolean active;
+        int minutes;
+        long deadlineMs;
+        long remainMs;
+        String stopAt = "";
+        String remaining = "";
+        String statusText = "";
+        boolean hadTimer;
+    }
+
+    static SleepResult sleepAction(Context ctx, String action, String minutesRaw) {
+        ensureEndListener();
+        SleepResult r = new SleepResult();
+        String act = action == null ? "" : action.trim().toLowerCase(Locale.ROOT);
+        if (act.isEmpty()) act = "status";
+        try {
+            if ("set".equals(act)) {
+                CastSleepTimerPolicy.ParseResult pr = CastSleepTimerPolicy.parseMinutes(minutesRaw);
+                if (!pr.ok) {
+                    r.httpStatus = 400;
+                    r.error = pr.error;
+                    fillSleepFields(r);
+                    return r;
+                }
+                CastService svc = CastService.peek();
+                CastService.Snapshot s0 = CastService.currentSnapshot();
+                if (svc == null || s0 == null || !s0.active) {
+                    r.httpStatus = 409;
+                    r.error = CastSleepTimerPolicy.NO_ACTIVE_MESSAGE;
+                    fillSleepFields(r);
+                    return r;
+                }
+                CastService.SleepOutcome o = svc.setSleepTimerForBridge(pr.minutes);
+                if (o == null || !o.ok) {
+                    r.ok = false;
+                    r.error = o == null || o.error == null || o.error.isEmpty()
+                            ? "设置定时停止失败，请稍后重试" : o.error;
+                    r.httpStatus = r.error.contains("没有进行中") ? 409 : 500;
+                    fillSleepFields(r);
+                    return r;
+                }
+                r.ok = true;
+                r.message = o.message == null ? "" : o.message;
+                r.hadTimer = true;
+            } else if ("cancel".equals(act) || "clear".equals(act) || "off".equals(act) || "disable".equals(act)) {
+                CastService svc = CastService.peek();
+                if (svc != null) {
+                    CastService.SleepOutcome o = svc.cancelSleepTimerForBridge();
+                    if (o == null || !o.ok) {
+                        r.ok = false;
+                        r.error = o == null || o.error == null || o.error.isEmpty()
+                                ? "取消定时停止失败，请稍后重试" : o.error;
+                        r.httpStatus = 500;
+                        fillSleepFields(r);
+                        return r;
+                    }
+                    r.ok = true;
+                    r.hadTimer = o.hadTimer;
+                    r.message = o.message == null || o.message.isEmpty()
+                            ? CastSleepTimerPolicy.cancelMessage(o.hadTimer) : o.message;
+                } else {
+                    boolean had = false;
+                    try { had = CastSleepStore.has(ctx); } catch (Throwable ignored) {}
+                    try { CastSleepStore.clear(ctx); } catch (Throwable ignored) {}
+                    r.ok = true;
+                    r.hadTimer = had;
+                    r.message = CastSleepTimerPolicy.cancelMessage(had);
+                }
+            } else if ("status".equals(act) || "get".equals(act) || "query".equals(act)) {
+                r.ok = true;
+            } else {
+                r.httpStatus = 400;
+                r.error = "不支持的定时操作，仅支持 set/status/cancel";
+                fillSleepFields(r);
+                return r;
+            }
+        } catch (Throwable e) {
+            r.ok = false;
+            r.httpStatus = 500;
+            r.error = "定时停止操作失败，请稍后重试";
+            Log.w(TAG, "sleep action error: " + e.getClass().getSimpleName());
+        }
+        fillSleepFields(r);
+        if (r.ok && (r.message == null || r.message.isEmpty()) && r.active) r.message = r.statusText;
+        Log.i(TAG, "lan cast sleep action=" + act + " ok=" + r.ok + " active=" + r.active
+                + " minutes=" + r.minutes + " remainMs=" + r.remainMs + " err=" + r.error);
+        return r;
+    }
+
+    private static void fillSleepFields(SleepResult r) {
+        if (r == null) return;
+        CastService.Snapshot s = CastService.currentSnapshot();
+        long now = System.currentTimeMillis();
+        if (s != null && s.active && s.sleepTimerActive && s.sleepDeadlineMs > 0) {
+            long remain = CastSleepTimerPolicy.remainingMs(s.sleepDeadlineMs, now);
+            r.active = true;
+            r.minutes = s.sleepMinutes;
+            r.deadlineMs = s.sleepDeadlineMs;
+            r.remainMs = remain;
+            r.stopAt = CastSleepTimerPolicy.formatStopTime(s.sleepDeadlineMs);
+            r.remaining = CastSleepTimerPolicy.formatRemaining(remain);
+            r.statusText = CastSleepTimerPolicy.statusText(s.sleepDeadlineMs, now);
+        } else {
+            r.active = false;
+            r.minutes = 0;
+            r.deadlineMs = 0;
+            r.remainMs = 0;
+            r.stopAt = "";
+            r.remaining = "";
+            r.statusText = "";
+        }
     }
 
     static String devicesJson(List<DeviceInfo> list) {

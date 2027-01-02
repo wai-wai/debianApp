@@ -114,6 +114,8 @@ public final class CastActiveSessionStore {
         public boolean volumeUnsupported;
         public boolean muted;
         public boolean seenActive;
+        /** 3.5.168：睡眠定时绑定的会话标识（进程重建后用于只恢复同一会话的定时，避免误停新投屏）。 */
+        public String sleepSessionKey = "";
 
         /** 下一项快照（来自队列/预载信息，best-effort；敏感 URL 仅本地落盘）。 */
         public String nextRel = "";
@@ -322,6 +324,7 @@ public final class CastActiveSessionStore {
         p.setProperty("volumeUnsupported", String.valueOf(s.volumeUnsupported));
         p.setProperty("muted", String.valueOf(s.muted));
         p.setProperty("seenActive", String.valueOf(s.seenActive));
+        p.setProperty("sleepSessionKey", safe(s.sleepSessionKey));
         p.setProperty("nextRel", safe(s.nextRel));
         p.setProperty("nextTitle", safe(s.nextTitle));
         p.setProperty("nextUrl", safe(s.nextUrl));
@@ -397,6 +400,7 @@ public final class CastActiveSessionStore {
             s.volumeUnsupported = parseBool(p.getProperty("volumeUnsupported"));
             s.muted = parseBool(p.getProperty("muted"));
             s.seenActive = parseBool(p.getProperty("seenActive"));
+            s.sleepSessionKey = p.getProperty("sleepSessionKey", "");
             s.nextRel = p.getProperty("nextRel", "");
             s.nextTitle = p.getProperty("nextTitle", "");
             s.nextUrl = p.getProperty("nextUrl", "");
