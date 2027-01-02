@@ -1,8 +1,8 @@
-# 3.5.167 夜间真机回归与遗留：投屏失败原因识别 + 设备上次失败标记
+# 3.5.167 夜间真机回归与收尾：投屏失败原因识别 + 设备上次失败标记
 
-日期：2027-01-01。主 App 3.5.167/458；接收端保持 1.0.33/34（不改不重发）。全程测试音量按静音/0 管理。
+日期：2027-01-01（初始），2027-01-02 五机收尾完成。主 App 3.5.167/458；接收端保持 1.0.33/34（不改不重发）。全程测试音量按静音/0 管理。
 
-## 1. 已完成实证
+## 1. 已完成实证（2027-01-01）
 
 | 项目 | 结果 | 证据 |
 | --- | --- | --- |
@@ -19,16 +19,29 @@
 | 回归 `CastDeviceSwitchHarness` / `CastInterruptedSwitchHarness` / `CastHistorySwitchHarness` / `CastSenderIdentityHarness` | 63/116/107/25 全 PASS、0 FAIL | 对应 `*-harness.log` |
 | clean 离线构建 + 12 分卷 + Gitee v3.5.167 13 附件匿名逐卷 | PASS | `build.log`、`split.log`、`release-verify.log`（`ALL_ATTACHMENTS_MATCH=True count=13 total_part_bytes=192386514`） |
 
-## 2. 未完成/阻塞（2027-01-01 22:27 起）
+## 2. 2027-01-01 阻塞（2027-01-02 已解除）
 
-- **USB Hub 下游 4 台有线设备同时掉线**：2020ba9a、d803a8e7、KBUSQGGE998HH6R4、平板有线（A3FEUN4104H03842）从 Windows PnP 与 `adb devices` 同时消失；`Get-PnpDevice` 仅剩 USB Hub/键鼠，Android USB 设备不存在；`pnputil /restart-device USB\VID_05E3&PID_0610\5&745DB0D&0&1` 返回 `Access is denied`（当前 PowerShell 非提升令牌）。未做任何重启/禁用系统设备的高风险绕过。
-- 平板无线 `192.168.0.142:5555` 随后也离线（LAN ping 不通，可能 Wi-Fi 休眠/屏幕状态），暂无法重连。
-- V2055A 固定无线 `192.168.0.141:5555` 保持在线（电量 100、音量测试前后已置 0/静音，但最终需复核），因 vivo 人脸/双指上滑安全锁屏无法无人值守解锁：`wm dismiss-keyguard`、锁屏禁用设置、`input swipe`、单/双 `UiAutomator` 注入均未解除；UI 安装停在系统安装确认页，未升级（当前仍 3.5.166/457 + 接收端 1.0.33/34）。
-- 2020ba9a 因 adb 掉线未收尾：主 App 3.5.167 仍在后台/前台残留，首页为中断卡状态；接收端未强制切回首页；注入的手动测试设备（`cast_manual_devices.xml` 中 `离线测试设备`、`超时测试设备`）与 `cast_failure_hints.xml` 测试记录未清理（测试前备份 `_2020_manual_prefs_before.txt`，原为空 `items=[]`）。LanPortal 当前已停止投屏（音量已置 0/静音后停止），2020 接收端进程仍存活（`/desc.xml` 正常）。
+- 01-01 22:27 左右 Windows 外部 USB Hub 下游 4 台有线设备（2020ba9a、d803a8e7、KBUS、平板有线）同时从 PnP/adb 消失，`pnputil /restart-device` 因非提升令牌 `Access is denied`；平板无线随后离线；V2055A 无线在线但 vivo 人脸/双指上滑安全锁屏无法自动解锁，未升级。01-01 仅 2020 升级 3.5.167/458，2020 收尾 prefs/force-stop 待补。
+- 2027-01-02 08:15 五台全部上线（2020 USB、d803 USB、KBUS USB、V2055A 无线 `.141`、平板无线 `.142`；平板 USB offline 未使用），以下补测全部完成。
 
-## 3. 待 USB/设备恢复后的补测清单
+## 3. 2027-01-02 五机收尾与最终核对
 
-1. 恢复 Windows USB Hub 后对 d803a8e7、KBUS、平板、V2055A 安装 `artifacts/3.5.167-main/AgentOS-3.5.167-debug.apk`，核对五台主 App 版本 3.5.167/458、`base.apk` SHA-256 一致（`b40429cb…300034`）、权限 14 项无新增、媒体音量 0/静音。
-2. 2020ba9a：`run-as` 恢复 `cast_manual_devices.xml` 为 `items=[]`，清空 `cast_failure_hints.xml`（或删除测试 key），确认主 App force-stop、接收端 1.0.33 首页前台、`/desc.xml` 200、音量 0。
-3. 补拍五台最终接收端首页截图（`final_*_recv_1.0.33.png`），并把五机核对结果回填 `tools/release-3.5.167.md` / `README.md` / `dist/app-update.json`。
-4. 可选：在真机再次验证「设备列表/切换弹窗/历史弹窗」原生 UI 上的失败标记逐项截图；目前已完成 API 设备列表、首页中断卡与持久化实证。
+| 项目 | 结果 | 证据 |
+| --- | --- | --- |
+| 2020ba9a 清理注入手动测试设备 `cast_manual_devices.xml` → `items=[]`、删除 `cast_failure_hints.xml`、`cast_device_meta.xml` 移除 test manual keys | PASS | `_2020_manual_clean.xml`、`_2020_meta_clean.xml`、`final5-state-20270102.txt` |
+| 2020ba9a `am force-stop com.agentos.vmprobe`，`pidof` 无主 App 进程；接收端 1.0.33 回首页前台 | PASS | `final_2020_recv_1.0.33.png`、`final5-state-20270102.txt` |
+| 平板 HEY2 固定无线 `192.168.0.142:5555` 升级 3.5.167/458（荣耀风险勾选→继续安装→密码 250601→回车→安装成功完成） | PASS | `install-pad-main167-0202.log`、`_pad_chk.xml` |
+| d803a8e7 升级 3.5.167/458（vivo 安全守护「继续安装」） | PASS | `install-d803-main167-0202.log` |
+| KBUSQGGE998HH6R4 升级 3.5.167/458（vivo 安全守护「继续安装」） | PASS | `install-KBUS-main167-0202.log` |
+| V2055A 固定无线升级 3.5.167/458（vivo 安全守护「继续安装」，未再尝试锁屏密码） | PASS | `install-V2055A-main167-0202.log` |
+| 五台主 App 版本均 `3.5.167/458`；`base.apk` SHA-256 均 `b40429cb2add1ffa10ef994074f0eb81781e0b02af8aad3405462cee6b300034` | PASS 5/5 | `final5-sha-perms-20270102.txt` |
+| 五台 manifest 声明权限 14 项无缺失、无新增（Android 13+ 系统隐式 `READ_MEDIA_*`/`ACCESS_MEDIA_LOCATION`/`GET_INSTALLED_APPS` 属系统自动映射） | PASS 5/5 | `final5-sha-perms-20270102.txt`、`_cmp_perms.py`、`permissions.txt` |
+| 五台接收端 1.0.33 均运行、首页前台；`GET /desc.xml` 全部 HTTP 200（1780/1779/1788/1780/1792 B） | PASS 5/5 | `final5-desc-status-20270102.txt`、`final5-desc-*.xml` |
+| 五台 STREAM_MUSIC 静音/Muted true、音量 0；电量 99/96/100/100/72% | PASS 5/5 | `final5-state-20270102.txt`、`final5-sha-perms-20270102.txt` |
+| 五台最终接收端首页截图 | PASS 5/5 | `final_2020_recv_1.0.33.png`、`final_d803_recv_1.0.33.png`、`final_KBUS_recv_1.0.33.png`、`final_V2055A_recv_1.0.33.png`、`final_PAD_recv_1.0.33.png` |
+
+## 4. 遗留/可选
+
+- 01-01 USB Hub/锁屏阻塞已全部解除，五台均升级完成并完成最终核对与清理。
+- 可选补拍：设备列表/切换弹窗/历史弹窗原生 UI 上的 `failureTag` 逐项截图尚未专门补拍；已有 API 设备列表（`fail-timeout-devices.log` 等）、首页中断卡截图（`01_2020_home_after_fail.png`、`02_2020_home_timeout_fail.png`）与 `cast_failure_hints.xml` 持久化证据，不影响验收。
+- 接收端保持 1.0.33/34，无新 Release；本地 APK 与分卷保留在 `artifacts/3.5.167-main/` 与 `artifacts/apk-parts-3.5.167/`。
