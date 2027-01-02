@@ -232,6 +232,8 @@ public final class LanCastBridge {
         String lastPromotedUri = "";
         /** 3.5.165：由投屏历史换设备续播发起，销毁/结束时不得清理 3.5.164 中断上下文。 */
         boolean historySwitch;
+        /** 3.5.169：本集播完停止模式——不向接收端预载下一项并清除已预载 Next，仅当前项自然结束后停止。 */
+        boolean sleepEndOfItem;
 
         Active(TokenMedia media, String url, long startedAt, String path, String kind, String udn, int playlistIndex,
                String subtitleMode, File subtitleFile, String subtitleName, String subtitleMime,
@@ -1009,15 +1011,34 @@ public final class LanCastBridge {
         if (uri == null || uri.isEmpty()) return;
         synchronized (LOCK) {
             if (active != a) return;
-            if (a.nextMedia == null) return;
             if (a.lastPromotedUri.equals(uri)) return;
             if (!sameTokenUrl(uri, a.nextUrl)) return;
+            // 3.5.169：本集播完模式禁止自动推进；若接收端仍推进到下一项，兜底停止并按 EOI 收尾。
+            if (a.sleepEndOfItem) {
+                a.lastPromotedUri = uri;
+                a.prefetchGen++;
+                a.prefetchOk = false;
+                Log.i(TAG, "sleep end_of_item blocked auto-advance uri=" + safeStr(a.nextRel));
+                Thread stop = new Thread(() -> {
+                    try { DlnaSender.stop(dev); } catch (Throwable ignored) {}
+                    CastService.notifySleepEndOfItemReceiverAdvanced();
+                }, "cast-eoi-stop");
+                stop.setDaemon(true);
+                stop.start();
+                return;
+            }
             promoteToNextLocked(a, uri);
         }
     }
 
     /** 接收端已推进到预载下一项：提升为当前项、记录上一项已完成、按策略登记再下一项并预载。调用方持 LOCK。 */
     private static void promoteToNextLocked(Active a, String uri) {
+        // 3.5.169：本集播完模式绝不提升下一项/写 completed/预载再下一项。
+        if (a != null && a.sleepEndOfItem) {
+            Log.i(TAG, "promote blocked: sleep end_of_item active");
+            return;
+        }
+        if (a == null) return;
         final long now = System.currentTimeMillis();
         final int newIdx = a.playlistIndex >= 0 && a.playlistIndex + 1 < a.playlistRels.size()
                 ? a.playlistIndex + 1 : -1;
@@ -1145,15 +1166,27 @@ public final class LanCastBridge {
 
     private static void firePrefetch(final DlnaSender.Device dev, final Active a) {
         if (dev == null || a == null) return;
-        final int gen = a.prefetchGen;
-        final String prefetchUrl = a.nextUrl == null ? "" : a.nextUrl;
-        final String prefetchMime = a.nextMedia == null ? "" : (a.nextMedia.mime == null ? "" : a.nextMedia.mime);
-        final String prefetchTitle = a.nextMedia == null ? ""
-                : (a.nextTitle.isEmpty() ? a.nextMedia.filename : a.nextTitle);
-        final String prefetchSubUrl = a.nextSubtitleUrl == null ? "" : a.nextSubtitleUrl;
-        final String prefetchSubName = a.nextSubtitleName == null ? "" : a.nextSubtitleName;
-        final String prefetchSubMime = a.nextSubtitleMime == null ? "" : a.nextSubtitleMime;
-        final boolean hasNext = a.nextMedia != null && !prefetchUrl.isEmpty();
+        final int gen;
+        final String prefetchUrl;
+        final String prefetchMime;
+        final String prefetchTitle;
+        final String prefetchSubUrl;
+        final String prefetchSubName;
+        final String prefetchSubMime;
+        final boolean blockNext;
+        final boolean hasNext;
+        synchronized (LOCK) {
+            gen = a.prefetchGen;
+            blockNext = a.sleepEndOfItem;
+            prefetchUrl = a.nextUrl == null ? "" : a.nextUrl;
+            prefetchMime = a.nextMedia == null ? "" : (a.nextMedia.mime == null ? "" : a.nextMedia.mime);
+            prefetchTitle = a.nextMedia == null ? ""
+                    : (a.nextTitle.isEmpty() ? a.nextMedia.filename : a.nextTitle);
+            prefetchSubUrl = a.nextSubtitleUrl == null ? "" : a.nextSubtitleUrl;
+            prefetchSubName = a.nextSubtitleName == null ? "" : a.nextSubtitleName;
+            prefetchSubMime = a.nextSubtitleMime == null ? "" : a.nextSubtitleMime;
+            hasNext = !blockNext && a.nextMedia != null && !prefetchUrl.isEmpty();
+        }
         try {
             PREFETCH_EXEC.execute(() -> {
                 try {
@@ -1167,7 +1200,10 @@ public final class LanCastBridge {
                 }
                 try {
                     DlnaSender.Result pr;
-                    if (hasNext) {
+                    if (blockNext) {
+                        // 3.5.169：本集播完模式清除接收端已预载的 NextURI，防止自然结束时静默切集。
+                        pr = DlnaSender.clearNextAVTransportURI(dev);
+                    } else if (hasNext) {
                         String didl = DlnaSender.buildDidlForNext(prefetchTitle, prefetchUrl, prefetchMime,
                                 prefetchSubUrl, prefetchSubName, prefetchSubMime, "zh-CN", "auto");
                         pr = DlnaSender.setNextAVTransportURI(dev, prefetchUrl, didl);
@@ -1186,7 +1222,8 @@ public final class LanCastBridge {
                             }
                         }
                     }
-                    Log.i(TAG, "preload next uri " + (hasNext ? "ok=" : "clear ok=") + pr.ok
+                    Log.i(TAG, "preload next uri "
+                            + (blockNext ? "blocked(eoi) clear ok=" : (hasNext ? "ok=" : "clear ok=")) + pr.ok
                             + (pr.ok ? "" : " err=" + pr.error));
                 } catch (Throwable t) {
                     synchronized (LOCK) {
@@ -1205,6 +1242,37 @@ public final class LanCastBridge {
                 }
             }
         }
+    }
+
+    /**
+     * 3.5.169：切换「本集播完停止」对接收端预载的屏蔽状态。
+     * enabled=true：标记 Active.sleepEndOfItem 并异步清除接收端已预载 NextURI（取消旧预载任务代数）；
+     * enabled=false：取消屏蔽并立即重新预载队列下一项，恢复接收端自动连播；无活动会话返回 false。
+     */
+    static boolean applySleepEndOfItemMode(Context ctx, boolean enabled) {
+        final Active a;
+        DlnaSender.Device dev = null;
+        synchronized (LOCK) {
+            a = active;
+            if (a == null) return false;
+            a.sleepEndOfItem = enabled;
+            a.prefetchGen++;
+            a.prefetchOk = false;
+            dev = cacheDevices.get(a.udn);
+        }
+        if (dev == null) dev = CastService.currentReplayDevice();
+        try {
+            if (dev != null) {
+                firePrefetch(dev, a);
+            } else {
+                Log.i(TAG, "sleep end_of_item bridge mode no cached device, primary=" + enabled);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "sleep end_of_item bridge apply failed: " + t.getClass().getSimpleName());
+            return false;
+        }
+        Log.i(TAG, "sleep end_of_item bridge mode=" + (enabled ? "on" : "off") + " rel=" + safeStr(a.nextRel));
+        return true;
     }
 
     private static boolean deviceMatchesKey(DlnaSender.Device d, String key) {
@@ -1382,6 +1450,13 @@ public final class LanCastBridge {
                 snap.histPlayMode == null ? "seq" : snap.histPlayMode,
                 safeStr(snap.histId), lanIp, portalPort);
         a.subtitleState = hasSub ? "loading" : "none";
+        // 3.5.169：进程重建时若持久化记录为本集播完停止，恢复 Active 即带屏蔽标记并禁止后续预载重放。
+        try {
+            if (CastSleepTimerPolicy.isEndOfItem(CastSleepStore.load(ctx))) {
+                a.sleepEndOfItem = true;
+            }
+        } catch (Throwable ignored) {
+        }
 
         // 恢复 Next 预载 token（优先使用快照推导的 nextRel；不存在则不发 clearNext）。
         String nextRel = snap.nextRel == null ? "" : snap.nextRel.replace('\\', '/').trim();
@@ -1500,11 +1575,13 @@ public final class LanCastBridge {
                 String nsubName = "";
                 String nsubMime = "";
                 int gen;
+                boolean blockNext = false;
                 synchronized (LOCK) {
                     a = active;
                     if (a == null) return false;
                     if (dev == null) dev = cacheDevices.get(a.udn);
                     if (dev == null) return false;
+                    blockNext = a.sleepEndOfItem;
                     nf = a.nextMedia == null ? null : a.nextMedia.file;
                     nrel = a.nextRel == null ? "" : a.nextRel;
                     nmime = a.nextMedia == null ? "" : safeStr(a.nextMedia.mime);
@@ -1518,7 +1595,10 @@ public final class LanCastBridge {
                 }
                 try {
                     DlnaSender.Result pr;
-                    if (nf != null && nf.isFile() && !nurl.isEmpty()) {
+                    if (blockNext) {
+                        // 3.5.169：重下恢复时本集播完模式仍清除 Next 预载。
+                        pr = DlnaSender.clearNextAVTransportURI(dev);
+                    } else if (nf != null && nf.isFile() && !nurl.isEmpty()) {
                         String didl = DlnaSender.buildDidlForNext(ntitle, nurl, nmime, nsubUrl, nsubName, nsubMime,
                                 "zh-CN", "auto");
                         pr = DlnaSender.setNextAVTransportURI(dev, nurl, didl);
@@ -1527,11 +1607,12 @@ public final class LanCastBridge {
                     }
                     synchronized (LOCK) {
                         if (active == a && a.prefetchGen == gen) {
-                            a.prefetchOk = pr.ok && nf != null;
+                            a.prefetchOk = pr.ok && nf != null && !blockNext;
                             a.nextSupported = pr.ok || !pr.isFault();
                         }
                     }
-                    Log.i(TAG, "reload preload next ok=" + pr.ok + " rel=" + nrel + (pr.ok ? "" : " err=" + pr.error));
+                    Log.i(TAG, "reload preload next " + (blockNext ? "(blocked eoi) " : "") + "ok=" + pr.ok
+                            + " rel=" + nrel + (pr.ok ? "" : " err=" + pr.error));
                     return pr.ok || !pr.isFault();
                 } catch (Throwable t) {
                     synchronized (LOCK) {
@@ -1570,6 +1651,12 @@ public final class LanCastBridge {
                 if (dev == null) return false;
                 synchronized (LOCK) {
                     if (active != a) return false;
+                    if (a.sleepEndOfItem) {
+                        // 3.5.169：本集播完模式不重放 Next 预载（接收端已由 applySleepEndOfItemMode 清理）。
+                        a.prefetchGen++;
+                        Log.i(TAG, "restore prefetch replay skipped: sleep end_of_item rel=" + safeStr(a.nextRel));
+                        return true;
+                    }
                     nrel = a.nextRel == null ? "" : a.nextRel;
                     if (!req.nextRel.isEmpty() && !req.nextRel.equals(nrel)) {
                         Log.i(TAG, "restore prefetch stale rel=" + req.nextRel + " current=" + nrel);
@@ -2256,16 +2343,23 @@ public final class LanCastBridge {
         sb.append(",\"chainNextTitle\":\"").append(js(s == null ? "" : s.chainNextTitle)).append("\"");
         sb.append(",\"chainNextEpisode\":\"").append(js(s == null ? "" : s.chainNextEpisode)).append("\"");
         sb.append(",\"chainNextPageUrl\":\"").append(js(s == null ? "" : s.chainNextPageUrl)).append("\"");
-        // 3.5.168：睡眠定时（仅当前活动会话；墙钟剩余时间随每次状态刷新实时计算）。
-        boolean sleepActive = s != null && s.active && s.sleepTimerActive && s.sleepDeadlineMs > 0;
-        long sleepRemain = sleepActive ? CastSleepTimerPolicy.remainingMs(s.sleepDeadlineMs, now) : 0L;
+        // 3.5.168/3.5.169：睡眠定时（仅当前活动会话；时长模式剩余时间随每次状态刷新实时计算，本集播完模式无倒计时）。
+        boolean sleepEndItem = s != null && s.active && s.sleepTimerActive
+                && (s.sleepEndOfItem || CastSleepTimerPolicy.MODE_END_OF_ITEM.equals(s.sleepMode));
+        boolean sleepDur = s != null && s.active && s.sleepTimerActive && !sleepEndItem && s.sleepDeadlineMs > 0;
+        boolean sleepActive = sleepEndItem || sleepDur;
+        long sleepRemain = sleepDur ? CastSleepTimerPolicy.remainingMs(s.sleepDeadlineMs, now) : 0L;
         sb.append(",\"sleepTimerActive\":").append(sleepActive)
-                .append(",\"sleepMinutes\":").append(sleepActive ? s.sleepMinutes : 0)
-                .append(",\"sleepDeadlineMs\":").append(sleepActive ? s.sleepDeadlineMs : 0L)
+                .append(",\"sleepMode\":\"").append(js(sleepEndItem ? CastSleepTimerPolicy.MODE_END_OF_ITEM
+                        : (sleepDur ? CastSleepTimerPolicy.MODE_DURATION : ""))).append("\"")
+                .append(",\"sleepEndOfItem\":").append(sleepEndItem)
+                .append(",\"sleepMinutes\":").append(sleepDur ? s.sleepMinutes : 0)
+                .append(",\"sleepDeadlineMs\":").append(sleepDur ? s.sleepDeadlineMs : 0L)
                 .append(",\"sleepRemainMs\":").append(sleepRemain)
-                .append(",\"sleepStopAt\":\"").append(js(sleepActive ? CastSleepTimerPolicy.formatStopTime(s.sleepDeadlineMs) : "")).append("\"")
-                .append(",\"sleepRemaining\":\"").append(js(sleepActive ? CastSleepTimerPolicy.formatRemaining(sleepRemain) : "")).append("\"")
-                .append(",\"sleepStatusText\":\"").append(js(sleepActive ? CastSleepTimerPolicy.statusText(s.sleepDeadlineMs, now) : "")).append("\"");
+                .append(",\"sleepStopAt\":\"").append(js(sleepDur ? CastSleepTimerPolicy.formatStopTime(s.sleepDeadlineMs) : "")).append("\"")
+                .append(",\"sleepRemaining\":\"").append(js(sleepDur ? CastSleepTimerPolicy.formatRemaining(sleepRemain) : "")).append("\"")
+                .append(",\"sleepStatusText\":\"").append(js(sleepEndItem ? CastSleepTimerPolicy.END_OF_ITEM_STATUS
+                        : (sleepDur ? CastSleepTimerPolicy.statusText(s.sleepDeadlineMs, now) : ""))).append("\"");
         // 3.5.142：断点续播起始进度 / 落地状态 / 修正提示。
         sb.append(",\"resumedFromMs\":").append(s == null ? 0 : Math.max(0, s.resumedFromMs));
         sb.append(",\"startMsApplied\":").append(s != null && s.startMsApplied);
@@ -3525,27 +3619,60 @@ public final class LanCastBridge {
         String remaining = "";
         String statusText = "";
         boolean hadTimer;
+        /** 3.5.169：duration / end_of_item；endOfItem 表示本集播完模式（无截止时间与剩余时长）。 */
+        String mode = CastSleepTimerPolicy.MODE_DURATION;
+        boolean endOfItem;
     }
 
     static SleepResult sleepAction(Context ctx, String action, String minutesRaw) {
+        return sleepAction(ctx, action, minutesRaw, "");
+    }
+
+    static SleepResult sleepAction(Context ctx, String action, String minutesRaw, String modeRaw) {
         ensureEndListener();
         SleepResult r = new SleepResult();
         String act = action == null ? "" : action.trim().toLowerCase(Locale.ROOT);
         if (act.isEmpty()) act = "status";
+        String reqMode = modeRaw == null ? "" : modeRaw.trim().toLowerCase(Locale.ROOT);
+        if (("end_of_item".equals(act) || "end-of-item".equals(act) || "eoi".equals(act)
+                || "set_end_of_item".equals(act)) && reqMode.isEmpty()) {
+            reqMode = CastSleepTimerPolicy.MODE_END_OF_ITEM;
+            act = "set";
+        }
+        boolean wantEndOfItem = CastSleepTimerPolicy.isEndOfItemMode(reqMode);
         try {
             if ("set".equals(act)) {
-                CastSleepTimerPolicy.ParseResult pr = CastSleepTimerPolicy.parseMinutes(minutesRaw);
-                if (!pr.ok) {
-                    r.httpStatus = 400;
-                    r.error = pr.error;
-                    fillSleepFields(r);
-                    return r;
-                }
                 CastService svc = CastService.peek();
                 CastService.Snapshot s0 = CastService.currentSnapshot();
                 if (svc == null || s0 == null || !s0.active) {
                     r.httpStatus = 409;
                     r.error = CastSleepTimerPolicy.NO_ACTIVE_MESSAGE;
+                    fillSleepFields(r);
+                    return r;
+                }
+                if (wantEndOfItem) {
+                    CastService.SleepOutcome o = svc.setSleepTimerEndOfItemForBridge();
+                    if (o == null || !o.ok) {
+                        r.ok = false;
+                        r.error = o == null || o.error == null || o.error.isEmpty()
+                                ? "设置本集播完停止失败，请稍后重试" : o.error;
+                        r.httpStatus = r.error.contains("没有进行中") ? 409 : 500;
+                        fillSleepFields(r);
+                        return r;
+                    }
+                    r.ok = true;
+                    r.message = o.message == null ? "" : o.message;
+                    r.hadTimer = true;
+                    r.mode = CastSleepTimerPolicy.MODE_END_OF_ITEM;
+                    r.endOfItem = true;
+                    fillSleepFields(r);
+                    if (r.message == null || r.message.isEmpty()) r.message = CastSleepTimerPolicy.END_OF_ITEM_SET_MESSAGE;
+                    return r;
+                }
+                CastSleepTimerPolicy.ParseResult pr = CastSleepTimerPolicy.parseMinutes(minutesRaw);
+                if (!pr.ok) {
+                    r.httpStatus = 400;
+                    r.error = pr.error;
                     fillSleepFields(r);
                     return r;
                 }
@@ -3561,6 +3688,8 @@ public final class LanCastBridge {
                 r.ok = true;
                 r.message = o.message == null ? "" : o.message;
                 r.hadTimer = true;
+                r.mode = CastSleepTimerPolicy.MODE_DURATION;
+                r.endOfItem = false;
             } else if ("cancel".equals(act) || "clear".equals(act) || "off".equals(act) || "disable".equals(act)) {
                 CastService svc = CastService.peek();
                 if (svc != null) {
@@ -3578,12 +3707,13 @@ public final class LanCastBridge {
                     r.message = o.message == null || o.message.isEmpty()
                             ? CastSleepTimerPolicy.cancelMessage(o.hadTimer) : o.message;
                 } else {
-                    boolean had = false;
-                    try { had = CastSleepStore.has(ctx); } catch (Throwable ignored) {}
+                    CastSleepTimerPolicy.Timer old = null;
+                    try { old = CastSleepStore.load(ctx); } catch (Throwable ignored) {}
+                    boolean had = old != null;
                     try { CastSleepStore.clear(ctx); } catch (Throwable ignored) {}
                     r.ok = true;
                     r.hadTimer = had;
-                    r.message = CastSleepTimerPolicy.cancelMessage(had);
+                    r.message = CastSleepTimerPolicy.cancelMessageFor(old, had);
                 }
             } else if ("status".equals(act) || "get".equals(act) || "query".equals(act)) {
                 r.ok = true;
@@ -3610,9 +3740,23 @@ public final class LanCastBridge {
         if (r == null) return;
         CastService.Snapshot s = CastService.currentSnapshot();
         long now = System.currentTimeMillis();
-        if (s != null && s.active && s.sleepTimerActive && s.sleepDeadlineMs > 0) {
+        boolean eoi = s != null && s.active && s.sleepTimerActive
+                && (s.sleepEndOfItem || CastSleepTimerPolicy.MODE_END_OF_ITEM.equals(s.sleepMode));
+        if (eoi) {
+            r.active = true;
+            r.mode = CastSleepTimerPolicy.MODE_END_OF_ITEM;
+            r.endOfItem = true;
+            r.minutes = 0;
+            r.deadlineMs = 0;
+            r.remainMs = 0;
+            r.stopAt = "";
+            r.remaining = "";
+            r.statusText = CastSleepTimerPolicy.END_OF_ITEM_STATUS;
+        } else if (s != null && s.active && s.sleepTimerActive && s.sleepDeadlineMs > 0) {
             long remain = CastSleepTimerPolicy.remainingMs(s.sleepDeadlineMs, now);
             r.active = true;
+            r.mode = CastSleepTimerPolicy.MODE_DURATION;
+            r.endOfItem = false;
             r.minutes = s.sleepMinutes;
             r.deadlineMs = s.sleepDeadlineMs;
             r.remainMs = remain;
@@ -3621,6 +3765,8 @@ public final class LanCastBridge {
             r.statusText = CastSleepTimerPolicy.statusText(s.sleepDeadlineMs, now);
         } else {
             r.active = false;
+            r.mode = CastSleepTimerPolicy.MODE_DURATION;
+            r.endOfItem = false;
             r.minutes = 0;
             r.deadlineMs = 0;
             r.remainMs = 0;

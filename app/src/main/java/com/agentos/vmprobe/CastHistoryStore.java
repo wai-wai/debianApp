@@ -248,7 +248,8 @@ public final class CastHistoryStore {
         if ("completed".equals(k) || "complete".equals(k) || "page_gone".equals(k)) return "completed";
         if ("stopped".equals(k) || "manual".equals(k) || "notification".equals(k)
                 || "navigation".equals(k) || "auto_next_end".equals(k)
-                || "sleep_timer".equals(k) || "sleep".equals(k) || "sleep_stop".equals(k)) return "stopped";
+                || "sleep_timer".equals(k) || "sleep".equals(k) || "sleep_stop".equals(k)
+                || "sleep_end_item".equals(k) || "sleep_item_end".equals(k) || "end_of_item".equals(k)) return "stopped";
         if ("failed".equals(k) || "start_failed".equals(k) || "fail".equals(k)) return "failed";
         if ("interrupted".equals(k) || "interrupt".equals(k)) return "interrupted";
         if ("low_battery".equals(k) || "lowbattery".equals(k)) return "low_battery";

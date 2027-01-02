@@ -979,26 +979,31 @@ public class MainActivity extends Activity {
                 return;
             }
             StringBuilder title = new StringBuilder("投屏睡眠定时");
-            long now = System.currentTimeMillis();
-            if (snap.sleepTimerActive && snap.sleepDeadlineMs > 0) {
+            if (snap.sleepTimerActive && (snap.sleepEndOfItem
+                    || CastSleepTimerPolicy.isEndOfItemMode(snap.sleepMode))) {
+                title.append("\n").append(CastSleepTimerPolicy.END_OF_ITEM_STATUS);
+            } else if (snap.sleepTimerActive && snap.sleepDeadlineMs > 0) {
                 // 标题第二行保持短文案，避免 AlertDialog 标题超长被省略号截断；完整剩余时间由迷你条展示。
                 title.append("\n将在 ").append(CastSleepTimerPolicy.formatStopTime(snap.sleepDeadlineMs)).append(" 停止");
             } else {
-                title.append("\n到点自动停止当前投屏");
+                title.append("\n到点自动停止或本集播完停止当前投屏");
             }
             final int[] presets = CastSleepTimerPolicy.PRESET_MINUTES;
-            final String[] labels = new String[presets.length + 2];
-            for (int i = 0; i < presets.length; i++) labels[i] = presets[i] + " 分钟后停止";
-            labels[presets.length] = "自定义 1–180 分钟…";
-            labels[presets.length + 1] = "关闭定时（取消当前定时）";
+            final String[] labels = new String[presets.length + 3];
+            labels[0] = "本集播完停止（不自动连播下一集）";
+            for (int i = 0; i < presets.length; i++) labels[i + 1] = presets[i] + " 分钟后停止";
+            labels[presets.length + 1] = "自定义 1–180 分钟…";
+            labels[presets.length + 2] = "关闭定时（取消当前定时）";
             AlertDialog.Builder b = new AlertDialog.Builder(this);
             b.setTitle(title.toString());
             b.setItems(labels, (d, which) -> {
-                if (which >= 0 && which < presets.length) {
-                    applySleepTimerFromUi(presets[which]);
-                } else if (which == presets.length) {
-                    showCustomSleepTimerDialog();
+                if (which == 0) {
+                    applySleepEndOfItemFromUi();
+                } else if (which >= 1 && which <= presets.length) {
+                    applySleepTimerFromUi(presets[which - 1]);
                 } else if (which == presets.length + 1) {
+                    showCustomSleepTimerDialog();
+                } else if (which == presets.length + 2) {
                     cancelSleepTimerFromUi();
                 }
             });
@@ -1065,6 +1070,26 @@ public class MainActivity extends Activity {
             Toast.makeText(this, o.message == null ? "已设置定时停止" : o.message, Toast.LENGTH_SHORT).show();
         } else {
             String err = o != null && o.error != null && !o.error.isEmpty() ? o.error : "设置定时停止失败，请稍后重试";
+            Toast.makeText(this, err, Toast.LENGTH_LONG).show();
+        }
+        if (miniBar != null) miniBar.apply(CastService.currentSnapshot());
+    }
+
+    /** 3.5.169：从睡眠定时弹窗设置「本集播完停止」。 */
+    private void applySleepEndOfItemFromUi() {
+        CastService s = CastService.peek();
+        if (s == null) {
+            Toast.makeText(this, CastSleepTimerPolicy.NO_ACTIVE_MESSAGE, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        CastService.SleepOutcome o = null;
+        try { o = s.setSleepTimerEndOfItem(); } catch (Throwable ignored) {}
+        if (o != null && o.ok) {
+            Toast.makeText(this, o.message == null ? CastSleepTimerPolicy.END_OF_ITEM_SET_MESSAGE : o.message,
+                    Toast.LENGTH_SHORT).show();
+        } else {
+            String err = o != null && o.error != null && !o.error.isEmpty()
+                    ? o.error : "设置本集播完停止失败，请稍后重试";
             Toast.makeText(this, err, Toast.LENGTH_LONG).show();
         }
         if (miniBar != null) miniBar.apply(CastService.currentSnapshot());
@@ -27335,6 +27360,11 @@ public class MainActivity extends Activity {
             @Override
             public LanCastBridge.SleepResult castSleep(String action, String minutes) {
                 return LanCastBridge.sleepAction(MainActivity.this, action, minutes);
+            }
+
+            @Override
+            public LanCastBridge.SleepResult castSleep(String action, String minutes, String mode) {
+                return LanCastBridge.sleepAction(MainActivity.this, action, minutes, mode);
             }
 
             @Override

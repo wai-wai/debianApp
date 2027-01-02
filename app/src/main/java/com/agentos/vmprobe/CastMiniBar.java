@@ -313,11 +313,17 @@ public class CastMiniBar extends LinearLayout {
         btnNext.setVisibility(s.hasNext ? VISIBLE : GONE);
         btnNext.setAlpha(s.hasNext ? 1f : 0.4f);
         btnOpen.setTextColor(accentColor);
-        // 3.5.168：睡眠定时状态与取消按钮（倒计时来自持久化截止时间，按墙钟计算）。
-        if (s.sleepTimerActive && s.sleepDeadlineMs > 0) {
+        // 3.5.168/3.5.169：睡眠定时状态与取消按钮（时长模式倒计时来自持久化截止时间；本集播完模式固定提示）。
+        if (s.sleepTimerActive && (s.sleepEndOfItem || CastSleepTimerPolicy.isEndOfItemMode(s.sleepMode))) {
+            sleepLabel.setText(CastSleepTimerPolicy.END_OF_ITEM_STATUS);
+            sleepLabel.setTextColor(UiDesign.WARN);
+            btnSleepCancel.setText("取消定时");
+            btnSleepCancel.setVisibility(VISIBLE);
+        } else if (s.sleepTimerActive && s.sleepDeadlineMs > 0) {
             long now = System.currentTimeMillis();
             sleepLabel.setText(CastSleepTimerPolicy.statusText(s.sleepDeadlineMs, now));
             sleepLabel.setTextColor(UiDesign.WARN);
+            btnSleepCancel.setText("取消定时");
             btnSleepCancel.setVisibility(VISIBLE);
         } else {
             sleepLabel.setText("");

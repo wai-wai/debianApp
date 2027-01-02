@@ -180,6 +180,9 @@ public class LanPortalKeepAliveService extends Service {
         @Override public LanCastBridge.SleepResult castSleep(String action, String minutes) {
             return LanCastBridge.sleepAction(LanPortalKeepAliveService.this, action, minutes);
         }
+        @Override public LanCastBridge.SleepResult castSleep(String action, String minutes, String mode) {
+            return LanCastBridge.sleepAction(LanPortalKeepAliveService.this, action, minutes, mode);
+        }
         @Override public LanCastBridge.ControlResult castControl(String action, boolean hasPos, long posMs,
                 int volumeSet, int volumeDelta, int muteTarget) {
             return LanCastBridge.control(LanPortalKeepAliveService.this, action, hasPos, posMs, volumeSet, volumeDelta, muteTarget);

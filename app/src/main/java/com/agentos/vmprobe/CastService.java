@@ -287,6 +287,9 @@ public class CastService extends Service {
         public long sleepRemainMs;
         public String sleepStatusText = "";
         public String sleepSessionKey = "";
+        /** 3.5.169：睡眠定时模式 duration/end_of_item；本集播完模式无截止时间，仅等待自然结束。 */
+        public String sleepMode = "";
+        public boolean sleepEndOfItem;
     }
 
     /** 3.5.119：LanPortal 同步控制结果。 */
@@ -302,6 +305,9 @@ public class CastService extends Service {
         String error = "";
         String message = "";
         boolean hadTimer;
+        /** 3.5.169：设置/取消结果携带的模式（duration / end_of_item）。 */
+        String mode = CastSleepTimerPolicy.MODE_DURATION;
+        boolean endOfItem;
     }
 
     public static final class EndInfo {
@@ -454,6 +460,8 @@ public class CastService extends Service {
     private String sleepSessionKey = "";
     private long sleepDeadlineMs = 0L;
     private int sleepMinutes = 0;
+    /** 3.5.169：空=未设置；duration=墙钟定时；end_of_item=本集播完停止。 */
+    private String sleepMode = "";
     private Runnable sleepTickRunnable = null;
 
     // 3.5.152：进程被杀后的活跃会话恢复状态机（main 线程口径）与节流持久化。
@@ -2142,6 +2150,20 @@ public class CastService extends Service {
         return true;
     }
 
+    /**
+     * 3.5.169：本集播完模式下接收端仍意外推进到下一项（例如清预载失败/旧接收端）时的兜底：
+     * 立即停止接收端并按「本集播完」优雅收尾（历史 stopped + 原因），不轮换历史、不记录 completed。
+     */
+    static void notifySleepEndOfItemReceiverAdvanced() {
+        final CastService s = instance;
+        if (s == null) return;
+        s.main.post(() -> {
+            if (!s.active || !s.isSleepEndOfItemRuntime()) return;
+            Log.i(TAG, "sleep end_of_item fallback: receiver advanced unexpectedly gen=" + s.gen);
+            s.endSession(CastSleepTimerPolicy.KIND_END_OF_ITEM, CastSleepTimerPolicy.END_OF_ITEM_STOP_REASON);
+        });
+    }
+
     /** 由 LanCastBridge 调用：把预载推进通知投递到主线程；服务实例不存在时返回 false 供调用方回退记录。 */
     static boolean notifyPlaylistPromoted(String nextTitle, String nextPath, String nextMime, String nextKind,
                                           String mode, List<String> queue, int nextIndex) {
@@ -2210,10 +2232,11 @@ public class CastService extends Service {
         }
         sleepDeadlineMs = 0L;
         sleepMinutes = 0;
+        sleepMode = "";
     }
 
     private void clearSleepTimer(String reason) {
-        boolean hadRuntime = sleepDeadlineMs > 0L;
+        boolean hadRuntime = sleepDeadlineMs > 0L || CastSleepTimerPolicy.MODE_END_OF_ITEM.equals(sleepMode);
         resetSleepRuntime();
         boolean hadStore = false;
         try { hadStore = CastSleepStore.has(this); } catch (Throwable ignored) {}
@@ -2228,13 +2251,59 @@ public class CastService extends Service {
         try { CastSleepStore.clear(this); } catch (Throwable ignored) {}
     }
 
+    /** 当前睡眠定时运行态（供策略判断；本集播完模式无 deadline 也有效）。 */
+    private CastSleepTimerPolicy.Timer runtimeSleepTimer() {
+        boolean eoi = CastSleepTimerPolicy.MODE_END_OF_ITEM.equals(sleepMode);
+        if (!eoi && sleepDeadlineMs <= 0) return null;
+        CastSleepTimerPolicy.Timer t = new CastSleepTimerPolicy.Timer();
+        t.version = CastSleepTimerPolicy.VERSION;
+        t.sessionKey = safe(sleepSessionKey);
+        t.mode = eoi ? CastSleepTimerPolicy.MODE_END_OF_ITEM : CastSleepTimerPolicy.MODE_DURATION;
+        t.deadlineMs = eoi ? 0L : sleepDeadlineMs;
+        t.minutes = eoi ? 0 : sleepMinutes;
+        t.setAtMs = 0L;
+        return t;
+    }
+
+    /** 3.5.169：当前是否处于「本集播完停止」模式（供恢复预载/桥接屏蔽使用）。 */
+    boolean isSleepEndOfItemRuntime() {
+        return CastSleepTimerPolicy.MODE_END_OF_ITEM.equals(sleepMode);
+    }
+
+    static boolean isSleepEndOfItemRuntimeStatic() {
+        CastService s = instance;
+        return s != null && s.isSleepEndOfItemRuntime();
+    }
+
+    /**
+     * 3.5.169：通知 LanCastBridge 屏蔽/恢复接收端 Next 预载。屏蔽时清除已预载的 NextURI
+     * （接收端 1.0.21+ 支持空 NextURI），取消时重新预载下一项恢复自动连播。
+     */
+    boolean applySleepEndItemModeToBridge(boolean enabled) {
+        try {
+            return LanCastBridge.applySleepEndOfItemMode(this, enabled);
+        } catch (Throwable e) {
+            Log.w(TAG, "apply sleep end-of-item bridge mode failed: " + e.getClass().getSimpleName());
+            return false;
+        }
+    }
+
     private void armSleepTimer(CastSleepTimerPolicy.Timer t, boolean restored) {
         resetSleepRuntime();
-        if (t == null || t.deadlineMs <= 0) return;
+        if (t == null) return;
+        if (CastSleepTimerPolicy.isEndOfItem(t)) {
+            sleepMode = CastSleepTimerPolicy.MODE_END_OF_ITEM;
+            sleepDeadlineMs = 0L;
+            sleepMinutes = 0;
+            Log.i(TAG, "sleep timer armed mode=end_of_item session=" + safe(t.sessionKey) + " restored=" + restored);
+            return;
+        }
+        if (t.deadlineMs <= 0) return;
+        sleepMode = CastSleepTimerPolicy.MODE_DURATION;
         sleepDeadlineMs = t.deadlineMs;
         sleepMinutes = t.minutes;
         scheduleSleepTick();
-        Log.i(TAG, "sleep timer armed minutes=" + t.minutes + " deadline=" + t.deadlineMs
+        Log.i(TAG, "sleep timer armed mode=duration minutes=" + t.minutes + " deadline=" + t.deadlineMs
                 + " remainMs=" + CastSleepTimerPolicy.remainingMs(t.deadlineMs, System.currentTimeMillis())
                 + " restored=" + restored);
     }
@@ -2269,6 +2338,10 @@ public class CastService extends Service {
 
     private void onSleepTimerExpired() {
         if (sleepDeadlineMs <= 0) return;
+        if (!CastSleepTimerPolicy.MODE_DURATION.equals(sleepMode)) {
+            resetSleepRuntime();
+            return;
+        }
         if (!active || device == null) {
             clearSleepTimer("expired_no_session");
             return;
@@ -2276,10 +2349,10 @@ public class CastService extends Service {
         long deadline = sleepDeadlineMs;
         Log.i(TAG, "sleep timer expired deadline=" + deadline + " gen=" + gen);
         // 到期自动优雅停止：发送 Stop、写历史 stopped + 结束位置 + 原因「睡眠定时」、取消队列/自动连播链，且不触发中断换设备。
-        endSession("sleep_timer", CastSleepTimerPolicy.STOP_REASON);
+        endSession(CastSleepTimerPolicy.KIND, CastSleepTimerPolicy.STOP_REASON);
     }
 
-    /** 设置睡眠定时（主线程调用；仅当前活动投屏生效，按墙钟计时）。 */
+    /** 设置墙钟睡眠定时（主线程调用；仅当前活动投屏生效，按墙钟计时）。会覆盖旧的本集播完模式并恢复预载。 */
     SleepOutcome setSleepTimer(int minutes) {
         final SleepOutcome out = new SleepOutcome();
         if (!active || device == null) {
@@ -2300,6 +2373,7 @@ public class CastService extends Service {
             out.error = "定时参数不合法，请输入 1–180 分钟";
             return out;
         }
+        boolean wasEndOfItem = CastSleepTimerPolicy.MODE_END_OF_ITEM.equals(sleepMode);
         boolean saved;
         try { saved = CastSleepStore.save(this, t); } catch (Throwable e) { saved = false; }
         if (!saved) {
@@ -2307,28 +2381,87 @@ public class CastService extends Service {
             return out;
         }
         armSleepTimer(t, false);
+        if (wasEndOfItem) applySleepEndItemModeToBridge(false);
         out.ok = true;
+        out.hadTimer = true;
+        out.mode = CastSleepTimerPolicy.MODE_DURATION;
+        out.endOfItem = false;
         out.message = CastSleepTimerPolicy.setMessage(t, now);
         try { notifyState(); } catch (Throwable ignored) {}
         try { updateNotification(true); } catch (Throwable ignored) {}
-        Log.i(TAG, "sleep timer set minutes=" + pr.minutes + " deadline=" + t.deadlineMs);
+        Log.i(TAG, "sleep timer set mode=duration minutes=" + pr.minutes + " deadline=" + t.deadlineMs);
         return out;
     }
 
-    /** 取消睡眠定时（主线程调用）。 */
+    /**
+     * 3.5.169：设置「本集播完停止」模式（主线程；仅当前活动投屏生效）。
+     * 覆盖旧墙钟定时；立即清除接收端已预载的下一项，阻止队列/自动连播在自然结束时静默切集。
+     */
+    SleepOutcome setSleepTimerEndOfItem() {
+        final SleepOutcome out = new SleepOutcome();
+        if (!active || device == null) {
+            out.error = CastSleepTimerPolicy.NO_ACTIVE_MESSAGE;
+            return out;
+        }
+        if (sleepSessionKey == null || sleepSessionKey.trim().isEmpty()) {
+            sleepSessionKey = CastSleepTimerPolicy.newSessionKey();
+        }
+        long now = System.currentTimeMillis();
+        CastSleepTimerPolicy.Timer t = CastSleepTimerPolicy.createEndOfItemTimer(sleepSessionKey, now);
+        if (t == null) {
+            out.error = "设置为本集播完停止失败，请稍后重试";
+            return out;
+        }
+        boolean saved;
+        try { saved = CastSleepStore.save(this, t); } catch (Throwable e) { saved = false; }
+        if (!saved) {
+            out.error = "保存定时停止设置失败，请稍后重试";
+            return out;
+        }
+        armSleepTimer(t, false);
+        boolean bridgeApplied = applySleepEndItemModeToBridge(true);
+        if (!bridgeApplied) {
+            final DlnaSender.Device dev = device;
+            try {
+                exec.execute(() -> {
+                    try { DlnaSender.clearNextAVTransportURI(dev); } catch (Throwable ignored) {}
+                });
+            } catch (Throwable ignored) {}
+        }
+        out.ok = true;
+        out.hadTimer = true;
+        out.mode = CastSleepTimerPolicy.MODE_END_OF_ITEM;
+        out.endOfItem = true;
+        out.message = CastSleepTimerPolicy.setMessage(t, now);
+        try { notifyState(); } catch (Throwable ignored) {}
+        try { updateNotification(true); } catch (Throwable ignored) {}
+        Log.i(TAG, "sleep timer set mode=end_of_item bridgeApplied=" + bridgeApplied + " gen=" + gen);
+        return out;
+    }
+
+    /** 取消睡眠定时（主线程调用）。本集播完模式取消后恢复接收端 Next 预载，保持原有自动连播能力。 */
     SleepOutcome cancelSleepTimer() {
         final SleepOutcome out = new SleepOutcome();
-        boolean had = sleepDeadlineMs > 0L;
-        try { if (!had) had = CastSleepStore.has(this); } catch (Throwable ignored) {}
+        boolean wasEndOfItem = CastSleepTimerPolicy.MODE_END_OF_ITEM.equals(sleepMode);
+        boolean had = wasEndOfItem || sleepDeadlineMs > 0L;
+        CastSleepTimerPolicy.Timer persisted = null;
+        try { persisted = CastSleepStore.load(this); } catch (Throwable ignored) {}
+        if (!had && persisted != null) had = true;
+        if (CastSleepTimerPolicy.isEndOfItem(persisted)) wasEndOfItem = true;
         clearSleepTimer("user_cancel");
+        if (wasEndOfItem) applySleepEndItemModeToBridge(false);
         out.ok = true;
         out.hadTimer = had;
-        out.message = CastSleepTimerPolicy.cancelMessage(had);
+        out.endOfItem = false;
+        out.mode = CastSleepTimerPolicy.MODE_DURATION;
+        if (!had) out.message = CastSleepTimerPolicy.cancelMessage(false);
+        else if (wasEndOfItem) out.message = CastSleepTimerPolicy.END_OF_ITEM_CANCEL_MESSAGE;
+        else out.message = CastSleepTimerPolicy.cancelMessage(true);
         if (active) {
             try { notifyState(); } catch (Throwable ignored) {}
             try { updateNotification(true); } catch (Throwable ignored) {}
         }
-        Log.i(TAG, "sleep timer cancel had=" + had);
+        Log.i(TAG, "sleep timer cancel had=" + had + " wasEndOfItem=" + wasEndOfItem);
         return out;
     }
 
@@ -2340,6 +2473,7 @@ public class CastService extends Service {
         Runnable r = () -> {
             SleepOutcome o = setSleepTimer(minutes);
             out.ok = o.ok; out.error = o.error; out.message = o.message; out.hadTimer = o.hadTimer;
+            out.mode = o.mode; out.endOfItem = o.endOfItem;
             latch.countDown();
         };
         try {
@@ -2347,6 +2481,26 @@ public class CastService extends Service {
             if (!latch.await(2500, TimeUnit.MILLISECONDS)) out.error = "设置定时停止超时，请稍后重试";
         } catch (Throwable e) {
             out.error = "设置定时停止失败，请稍后重试";
+        }
+        return out;
+    }
+
+    /** 3.5.169：LanPortal HTTP 线程安全调用设置「本集播完停止」。 */
+    SleepOutcome setSleepTimerEndOfItemForBridge() {
+        if (Looper.myLooper() == Looper.getMainLooper()) return setSleepTimerEndOfItem();
+        final SleepOutcome out = new SleepOutcome();
+        final CountDownLatch latch = new CountDownLatch(1);
+        Runnable r = () -> {
+            SleepOutcome o = setSleepTimerEndOfItem();
+            out.ok = o.ok; out.error = o.error; out.message = o.message; out.hadTimer = o.hadTimer;
+            out.mode = o.mode; out.endOfItem = o.endOfItem;
+            latch.countDown();
+        };
+        try {
+            if (!main.post(r)) { out.error = "投屏服务未就绪，请稍后重试"; return out; }
+            if (!latch.await(2500, TimeUnit.MILLISECONDS)) out.error = "设置本集播完停止超时，请稍后重试";
+        } catch (Throwable e) {
+            out.error = "设置本集播完停止失败，请稍后重试";
         }
         return out;
     }
@@ -2359,6 +2513,7 @@ public class CastService extends Service {
         Runnable r = () -> {
             SleepOutcome o = cancelSleepTimer();
             out.ok = o.ok; out.error = o.error; out.message = o.message; out.hadTimer = o.hadTimer;
+            out.mode = o.mode; out.endOfItem = o.endOfItem;
             latch.countDown();
         };
         try {
@@ -2516,6 +2671,15 @@ public class CastService extends Service {
 
     private void handleNaturalEnd() {
         if (!active) return;
+        // 3.5.169：本集播完停止优先于 directMode/自动连播/队列/页面自动连播/后台连播链：仅自然结束触发一次。
+        String eoiDecision = CastSleepTimerPolicy.naturalEndDecision(
+                runtimeSleepTimer(), sleepSessionKey, active, historyRecorded, false);
+        if (CastSleepTimerPolicy.NATURAL_END_STOP.equals(eoiDecision)) {
+            Log.i(TAG, "sleep timer end_of_item triggered gen=" + gen + " pos=" + posMs + " dur=" + durMs
+                    + " historyRecorded=" + historyRecorded + " direct=" + directMode);
+            endSession(CastSleepTimerPolicy.KIND_END_OF_ITEM, CastSleepTimerPolicy.END_OF_ITEM_STOP_REASON);
+            return;
+        }
         boolean enabled = isAutoNextEnabled(this);
         Log.i(TAG, "natural end detected gen=" + gen + " autoNext=" + enabled + " pos=" + posMs + " dur=" + durMs
                 + " direct=" + directMode);
@@ -2620,6 +2784,9 @@ public class CastService extends Service {
         if ("navigation".equals(kind)) return "已离开播放页";
         if ("interrupted".equals(kind)) return "投屏中断";
         if ("sleep_timer".equals(kind)) return CastSleepTimerPolicy.CHAIN_CANCEL_REASON;
+        if (CastSleepTimerPolicy.KIND_END_OF_ITEM.equals(kind)) {
+            return CastSleepTimerPolicy.END_OF_ITEM_CHAIN_CANCEL_REASON;
+        }
         return "投屏已结束";
     }
 
@@ -5141,6 +5308,11 @@ public class CastService extends Service {
         attachEvents(g);
         startPolling(g);
         if (d != null) refreshVolumeAsync(g, d);
+        // 3.5.169：进程重建后若仍为「本集播完停止」，恢复后立即清除接收端可能残留的 Next 预载并保持屏蔽。
+        if (isSleepEndOfItemRuntime()) {
+            boolean applied = applySleepEndItemModeToBridge(true);
+            Log.i(TAG, "restore sleep end_of_item armed bridgeApplied=" + applied + " gen=" + g);
+        }
         notifyNotice("已恢复上次投屏 · " + (title.isEmpty() ? label : title));
         notifyState();
         updateNotification(true);
@@ -5171,6 +5343,14 @@ public class CastService extends Service {
     /** 恢复重下成功后，若 bridge 未附着（未同步下发 Next），把当前会话与 Next 预载暂存待执行队列。 */
     void maybeEnqueueRestorePrefetch(CastActiveSessionStore.Snapshot snap, DlnaSender.Device d) {
         if (!active || !directMode || snap == null || d == null) return;
+        // 3.5.169：本集播完模式恢复期间不得重新预载下一项，否则接收端自然结束会直接切集。
+        if (isSleepEndOfItemRuntime()) {
+            restorePrefetchQueue.cancelAll();
+            restorePrefetchPending = false;
+            restorePrefetchMessage = "";
+            Log.i(TAG, "restore prefetch skipped: sleep end_of_item active gen=" + gen);
+            return;
+        }
         String nextRel = safe(snap.nextRel).replace('\\', '/').trim();
         while (nextRel.startsWith("/")) nextRel = nextRel.substring(1);
         if (nextRel.isEmpty()) return;
@@ -5213,7 +5393,8 @@ public class CastService extends Service {
     }
 
     private boolean replayPendingRestorePrefetchInternal(CastRestorePrefetchQueue.Request req) {
-        if (!active || req.gen != gen || device == null || !directMode) {
+        if (!active || req.gen != gen || device == null || !directMode || isSleepEndOfItemRuntime()) {
+            if (isSleepEndOfItemRuntime()) Log.i(TAG, "restore prefetch replay skipped: sleep end_of_item active");
             restorePrefetchQueue.cancelAll();
             restorePrefetchPending = false;
             restorePrefetchMessage = "";
@@ -5281,10 +5462,20 @@ public class CastService extends Service {
         s.hasNext = pageHasNext && canNextAction();
         s.direct = directMode;
         s.mime = directMode ? directMime : "";
-        // 3.5.168：睡眠定时状态（通知/迷你条/LanPortal 轮询共用；剩余按墙钟实时计算）。
+        // 3.5.168/3.5.169：睡眠定时状态（通知/迷你条/LanPortal 轮询共用；时长模式剩余按墙钟实时计算，本集播完模式无截止时间）。
         long sleepNow = s.updatedAt;
-        if (sleepDeadlineMs > 0) {
+        if (CastSleepTimerPolicy.MODE_END_OF_ITEM.equals(sleepMode)) {
             s.sleepTimerActive = true;
+            s.sleepEndOfItem = true;
+            s.sleepMode = CastSleepTimerPolicy.MODE_END_OF_ITEM;
+            s.sleepDeadlineMs = 0L;
+            s.sleepMinutes = 0;
+            s.sleepRemainMs = 0L;
+            s.sleepStatusText = CastSleepTimerPolicy.END_OF_ITEM_STATUS;
+        } else if (sleepDeadlineMs > 0) {
+            s.sleepTimerActive = true;
+            s.sleepEndOfItem = false;
+            s.sleepMode = CastSleepTimerPolicy.MODE_DURATION;
             s.sleepDeadlineMs = sleepDeadlineMs;
             s.sleepMinutes = sleepMinutes;
             s.sleepRemainMs = CastSleepTimerPolicy.remainingMs(sleepDeadlineMs, sleepNow);
@@ -5479,8 +5670,10 @@ public class CastService extends Service {
      */
     private String notificationBody() {
         long sleepNow = System.currentTimeMillis();
-        String sleepSuffix = sleepDeadlineMs > 0
-                ? " · " + CastSleepTimerPolicy.statusText(sleepDeadlineMs, sleepNow) : "";
+        String sleepTextNow = CastSleepTimerPolicy.MODE_END_OF_ITEM.equals(sleepMode)
+                ? CastSleepTimerPolicy.END_OF_ITEM_STATUS
+                : (sleepDeadlineMs > 0 ? CastSleepTimerPolicy.statusText(sleepDeadlineMs, sleepNow) : "");
+        String sleepSuffix = sleepTextNow.isEmpty() ? "" : " · " + sleepTextNow;
         if (restoring) return "正在恢复上次投屏…" + sleepSuffix;
         if (reconnecting) {
             long remain = reconnectRemainSeconds();
@@ -5495,7 +5688,9 @@ public class CastService extends Service {
         } else if (posMs > 0) {
             sb.append(" · ").append(fmtTime(posMs));
         }
-        if (sleepDeadlineMs > 0) {
+        if (CastSleepTimerPolicy.MODE_END_OF_ITEM.equals(sleepMode)) {
+            sb.append(" · ").append(CastSleepTimerPolicy.END_OF_ITEM_STATUS);
+        } else if (sleepDeadlineMs > 0) {
             sb.append(" · ").append(CastSleepTimerPolicy.statusText(sleepDeadlineMs, now));
         }
         int port = proxy.port();
