@@ -70,3 +70,4 @@
 - 说明：4 台 `dumpsys package` 的 `requested permissions` 均完整包含 APK manifest 的 14 项声明，无缺失；较新 Android 版本额外列出的 `ACCESS_MEDIA_LOCATION`/`READ_MEDIA_*`/`GET_INSTALLED_APPS` 为系统对 targetSdk 28 legacy 存储权限的自动映射/隐式权限，非 App 新增危险权限。APK 清单仍为 14 项。
 - **2020ba9a 待补**：测试期间离线（USB 列表消失、固定无线 `192.168.0.7:5555` 连接超时/被拒），未升级最终 3.5.168 构建、未做此前注入手动测试设备 `10.255.255.1:49152`/`192.168.0.254:49152` 与失败 prefs 清理、未 force-stop 主 App/切接收端回首页、未做最终核对与截图；待其恢复在线后补做。
 - 证据：`artifacts/3.5.168-main/final5-verify-20270102.txt`、`sleep-device-e2e.log`、`final5_{KBUS,d803,V2055A,PAD}_recv_1.0.33.png`、`05*`/`06*`/`07*` 睡眠定时截图。
+- **清理**：已删除过期 `build-35167/` 与 `artifacts/apk-parts-3.5.167/`，保留当前 `build-35168/` 与 `artifacts/apk-parts-3.5.168/`；清理后 D 盘剩余约 52.08 GB。
