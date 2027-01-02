@@ -5,7 +5,11 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.URL;
@@ -3845,5 +3849,239 @@ public final class LanCastBridge {
             }
         }
         return sb.toString();
+    }
+
+    /** 3.5.170: receiver picture/subtitle presets returned from the vendor LAN endpoint. */
+    static final class ReceiverPrefsResult {
+        boolean ok;
+        int httpStatus = 200;
+        boolean supported;
+        boolean needsUpgrade;
+        String version = "";
+        String error = "";
+        String message = "";
+        String videoAspect = "FIT";
+        String videoAspectLabel = "适应";
+        String subtitleSize = "STANDARD";
+        String subtitleSizeLabel = "标准";
+        boolean subtitleBackground = true;
+        String subtitleBackgroundLabel = "开";
+    }
+
+    private static void copyState(ReceiverPrefsResult r, CastReceiverPrefsPolicy.State st) {
+        r.version = st.version == null ? "" : st.version;
+        r.videoAspect = st.videoAspect == null ? "FIT" : st.videoAspect;
+        r.videoAspectLabel = st.videoAspectLabel == null ? CastReceiverPrefsPolicy.aspectLabel(r.videoAspect) : st.videoAspectLabel;
+        r.subtitleSize = st.subtitleSize == null ? "STANDARD" : st.subtitleSize;
+        r.subtitleSizeLabel = st.subtitleSizeLabel == null ? CastReceiverPrefsPolicy.sizeLabel(r.subtitleSize) : st.subtitleSizeLabel;
+        r.subtitleBackground = st.subtitleBackground;
+        r.subtitleBackgroundLabel = st.subtitleBackgroundLabel == null
+                ? CastReceiverPrefsPolicy.backgroundLabel(st.subtitleBackground) : st.subtitleBackgroundLabel;
+    }
+
+    private static String receiverHostLocked(CastService.Snapshot s, Active a) {
+        String host = s == null ? "" : CastReceiverPrefsPolicy.sanitizeHost(s.deviceIp);
+        DlnaSender.Device dev = null;
+        if (a != null) {
+            synchronized (LOCK) {
+                dev = cacheDevices.get(a.udn);
+            }
+        }
+        if (host.isEmpty() && dev != null) host = CastReceiverPrefsPolicy.sanitizeHost(dev.ip);
+        if (host.isEmpty() && dev != null) {
+            String loc = dev.location != null && !dev.location.isEmpty() ? dev.location : dev.avControlUrl;
+            if (loc != null && !loc.isEmpty()) {
+                try {
+                    host = CastReceiverPrefsPolicy.sanitizeHost(new URL(loc).getHost());
+                } catch (Throwable ignored) {
+                    host = "";
+                }
+            }
+        }
+        return host;
+    }
+
+    /** 3.5.170: proxy LanPortal GET/POST to `http://<receiver IP>:49152/__agentos/player-prefs`. */
+    static ReceiverPrefsResult receiverPrefs(Context ctx, String action, String fieldRaw, String valueRaw) {
+        ReceiverPrefsResult r = new ReceiverPrefsResult();
+        String act = action == null ? "" : action.trim().toLowerCase(Locale.ROOT);
+        if (act.isEmpty()) act = "get";
+        boolean isPost = "set".equals(act) || "post".equals(act) || "update".equals(act);
+        if (!isPost && !"get".equals(act) && !"status".equals(act)) {
+            r.httpStatus = 400;
+            r.error = "不支持的接收端设置操作，仅支持 get/set";
+            return r;
+        }
+        CastService.Snapshot s = CastService.currentSnapshot();
+        Active a;
+        synchronized (LOCK) {
+            a = active;
+        }
+        if (s == null || !s.active || !s.direct || !PAGE_URL.equals(s.pageUrl)
+                || !CastReceiverPrefsPolicy.isVideoCast(true, s.mime, a == null ? "" : a.kind)) {
+            r.httpStatus = 409;
+            r.error = CastReceiverPrefsPolicy.NO_VIDEO_SESSION;
+            return r;
+        }
+        String host = receiverHostLocked(s, a);
+        String url = CastReceiverPrefsPolicy.buildUrl(host);
+        if (url.isEmpty()) {
+            r.httpStatus = 502;
+            if (isPost) {
+                r.needsUpgrade = true;
+                r.error = CastReceiverPrefsPolicy.OLD_RECEIVER_HINT;
+            } else {
+                r.ok = true;
+                r.needsUpgrade = true;
+                r.message = CastReceiverPrefsPolicy.OLD_RECEIVER_HINT;
+            }
+            return r;
+        }
+        String field = "";
+        String postBody = "";
+        if (isPost) {
+            field = CastReceiverPrefsPolicy.normalizeField(fieldRaw);
+            if (field.isEmpty()) {
+                r.httpStatus = 400;
+                r.error = "不支持的设置项，仅支持 videoAspect / subtitleSize / subtitleBackground";
+                return r;
+            }
+            postBody = CastReceiverPrefsPolicy.postBody(field, valueRaw);
+            if (postBody == null || postBody.isEmpty()) {
+                r.httpStatus = 400;
+                if (CastReceiverPrefsPolicy.FIELD_ASPECT.equals(field)) {
+                    r.error = "画面比例值不合法，请重新选择";
+                } else if (CastReceiverPrefsPolicy.FIELD_SIZE.equals(field)) {
+                    r.error = "字幕大小值不合法，请重新选择";
+                } else {
+                    r.error = "字幕背景值不合法，请重新选择";
+                }
+                return r;
+            }
+        }
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(url).openConnection();
+            conn.setConnectTimeout(1200);
+            conn.setReadTimeout(1600);
+            conn.setUseCaches(false);
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestProperty("Connection", "close");
+            conn.setRequestProperty("Accept", "application/json");
+            if (isPost) {
+                conn.setRequestMethod("POST");
+                conn.setDoOutput(true);
+                byte[] data = postBody.getBytes("UTF-8");
+                conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=utf-8");
+                conn.setFixedLengthStreamingMode(data.length);
+                OutputStream os = conn.getOutputStream();
+                try {
+                    os.write(data);
+                    os.flush();
+                } finally {
+                    try { os.close(); } catch (Throwable ignored) {}
+                }
+            } else {
+                conn.setRequestMethod("GET");
+            }
+            int code = conn.getResponseCode();
+            InputStream is = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+            String body = readLimited(is, 16384);
+            if (code == 404 || code == 405 || code == 501) {
+                if (isPost) {
+                    r.ok = false;
+                    r.httpStatus = 502;
+                    r.needsUpgrade = true;
+                    r.error = CastReceiverPrefsPolicy.OLD_RECEIVER_HINT;
+                } else {
+                    r.ok = true;
+                    r.supported = false;
+                    r.needsUpgrade = true;
+                    r.message = CastReceiverPrefsPolicy.OLD_RECEIVER_HINT;
+                }
+                Log.i(TAG, "receiver prefs endpoint unsupported http=" + code + " host=" + host);
+                return r;
+            }
+            if (code == 200) {
+                CastReceiverPrefsPolicy.State st = CastReceiverPrefsPolicy.parseStateJson(body);
+                if (st.supported) {
+                    r.ok = true;
+                    r.supported = true;
+                    r.needsUpgrade = false;
+                    r.httpStatus = 200;
+                    copyState(r, st);
+                    if (isPost) {
+                        r.message = st.message != null && !st.message.isEmpty()
+                                ? st.message : CastReceiverPrefsPolicy.messageFor(field, st);
+                    }
+                    Log.i(TAG, "receiver prefs ok action=" + act + " host=" + host
+                            + " aspect=" + r.videoAspect + " size=" + r.subtitleSize + " bg=" + r.subtitleBackground);
+                    return r;
+                }
+                if (isPost) {
+                    r.ok = false;
+                    r.httpStatus = st.needsUpgrade ? 502 : 502;
+                    r.needsUpgrade = st.needsUpgrade;
+                    r.error = st.needsUpgrade ? CastReceiverPrefsPolicy.OLD_RECEIVER_HINT
+                            : (st.error.isEmpty() ? CastReceiverPrefsPolicy.BAD_RESPONSE : st.error);
+                } else if (st.needsUpgrade) {
+                    r.ok = true;
+                    r.supported = false;
+                    r.needsUpgrade = true;
+                    r.message = CastReceiverPrefsPolicy.OLD_RECEIVER_HINT;
+                } else {
+                    r.ok = false;
+                    r.supported = false;
+                    r.httpStatus = 502;
+                    r.error = st.error.isEmpty() ? CastReceiverPrefsPolicy.BAD_RESPONSE : st.error;
+                }
+                return r;
+            }
+            if (isPost) {
+                CastReceiverPrefsPolicy.State est = CastReceiverPrefsPolicy.parseStateJson(body);
+                r.ok = false;
+                r.httpStatus = code == 400 ? 400 : 502;
+                r.error = est.error != null && !est.error.isEmpty() ? est.error
+                        : ("接收端拒绝设置请求（HTTP " + code + "）");
+            } else {
+                r.ok = false;
+                r.httpStatus = 502;
+                r.error = "读取接收端画面与字幕设置失败（HTTP " + code + "）";
+            }
+        } catch (Throwable e) {
+            Log.i(TAG, "receiver prefs network failure action=" + act + " host=" + host + " err=" + e.getClass().getSimpleName());
+            if (isPost) {
+                r.ok = false;
+                r.httpStatus = 502;
+                r.needsUpgrade = true;
+                r.error = CastReceiverPrefsPolicy.OLD_RECEIVER_HINT;
+            } else {
+                r.ok = true;
+                r.supported = false;
+                r.needsUpgrade = true;
+                r.message = CastReceiverPrefsPolicy.OLD_RECEIVER_HINT;
+            }
+        } finally {
+            if (conn != null) {
+                try { conn.disconnect(); } catch (Throwable ignored) {}
+            }
+        }
+        return r;
+    }
+
+    private static String readLimited(InputStream is, int max) throws java.io.IOException {
+        if (is == null) return "";
+        try {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[1024];
+            int n;
+            while ((n = is.read(buf)) > 0) {
+                if (bos.size() + n > max) throw new java.io.IOException("too large");
+                bos.write(buf, 0, n);
+            }
+            return new String(bos.toByteArray(), "UTF-8");
+        } finally {
+            try { is.close(); } catch (Throwable ignored) {}
+        }
     }
 }

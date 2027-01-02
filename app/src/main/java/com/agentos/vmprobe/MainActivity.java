@@ -27368,6 +27368,11 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public LanCastBridge.ReceiverPrefsResult castReceiverPrefs(String action, String field, String value) {
+                return LanCastBridge.receiverPrefs(MainActivity.this, action, field, value);
+            }
+
+            @Override
             public LanCastBridge.ControlResult castControl(String action, boolean hasPos, long posMs,
                                                            int volumeSet, int volumeDelta, int muteTarget) {
                 return LanCastBridge.control(MainActivity.this, action, hasPos, posMs, volumeSet, volumeDelta, muteTarget);
